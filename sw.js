@@ -1,87 +1,107 @@
-// اسم إصدار الكاش (قم بتغيير الرقم عند إجراء تحديثات كبيرة على ملفات HTML/CSS/JS)
-const CACHE_NAME = 'app-cache-v5.1';
+// غيّر رقم الإصدار عند أي تحديث للملفات ليتم مسح الكاش القديم
+const CACHE_NAME = 'masrbokra-v6.0';
+const RUNTIME_CACHE = 'masrbokra-runtime-v1';
 
-// الملفات الأساسية التي نريد الاحتفاظ بها ليعمل التطبيق بدون إنترنت
-const urlsToCache = [
-  '/',
-  '/index.html',
-  '/manifest.json'
-  // يمكنك إضافة مسارات الصور والأيقونات هنا مثل: '/icon-192.png'
+// ملفات التطبيق الأساسية ليعمل بدون إنترنت
+const APP_SHELL = [
+  './',
+  './index.html',
+  './css/style.css',
+  './js/app.js',
+  './manifest.json',
+  './logo.jpg',
+  './icon-192x192.png',
+  './icon-512x512.png'
 ];
 
-// 1. حدث التثبيت (Install) - تخزين الملفات الأساسية
+// مصادر خارجية ثابتة (خطوط وأيقونات ومكتبات) نخزنها لتعمل بدون إنترنت
+const CDN_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdnjs.cloudflare.com', 'cdn.jsdelivr.net'];
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => {
-        console.log('[Service Worker] Caching app shell');
-        return cache.addAll(urlsToCache);
-      })
-  );
-  // إجبار المتصفح على تنشيط النسخة الجديدة فوراً
-  self.skipWaiting(); 
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
+  self.skipWaiting();
 });
 
-// 2. حدث التنشيط (Activate) - مسح الكاش القديم
 self.addEventListener('activate', (event) => {
-  const cacheWhitelist = [CACHE_NAME];
+  const keep = [CACHE_NAME, RUNTIME_CACHE];
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames.map((cacheName) => {
-          if (cacheWhitelist.indexOf(cacheName) === -1) {
-            console.log('[Service Worker] Deleting old cache:', cacheName);
-            return caches.delete(cacheName);
-          }
-        })
-      );
-    })
+    caches.keys().then((names) => Promise.all(names.filter((n) => !keep.includes(n)).map((n) => caches.delete(n))))
   );
-  // السيطرة على كل الصفحات المفتوحة فوراً
   self.clients.claim();
 });
 
-// 3. حدث جلب البيانات (Fetch) - استراتيجية: الشبكة أولاً ثم الكاش (Network First)
 self.addEventListener('fetch', (event) => {
-  // تخطي طلبات الـ POST (مثل الاتصال بـ Google Apps Script) لعدم تعارضها مع الكاش
-  if (event.request.method !== 'GET') {
+  const req = event.request;
+  if (req.method !== 'GET') return; // طلبات Google Apps Script (POST) لا تُخزن
+  const url = new URL(req.url);
+
+  // المكتبات والخطوط: من الكاش أولاً ثم التحديث في الخلفية
+  if (CDN_HOSTS.includes(url.hostname)) {
+    event.respondWith(
+      caches.open(RUNTIME_CACHE).then(async (cache) => {
+        const cached = await cache.match(req);
+        const network = fetch(req).then((res) => {
+          if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone());
+          return res;
+        }).catch(() => cached);
+        return cached || network;
+      })
+    );
     return;
   }
 
-  // تخطي الطلبات التي تذهب إلى روابط خارجية (مثل CDNs و Google Fonts) لتقليل حجم الكاش 
-  // (اختياري: يمكنك إزالة هذا الشرط إذا أردت تخزين مكتبات Tailwind و Alpine)
-  if (!event.request.url.startsWith(self.location.origin)) {
-      return;
+  if (url.origin !== self.location.origin) return;
+
+  // صور الطلاب والمدرسين: من الكاش أولاً لتوفير البيانات
+  if (url.pathname.includes('/images/')) {
+    event.respondWith(
+      caches.open(RUNTIME_CACHE).then(async (cache) => {
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        const res = await fetch(req);
+        if (res.ok) cache.put(req, res.clone());
+        return res;
+      })
+    );
+    return;
   }
 
+  // ملفات التطبيق: الشبكة أولاً (لضمان أحدث نسخة) ثم الكاش عند انقطاع الإنترنت
   event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        // التحقق من صحة الاستجابة
-        if (!response || response.status !== 200 || response.type !== 'basic') {
-          return response;
+    fetch(req)
+      .then((res) => {
+        if (res && res.status === 200 && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
         }
-
-        // استنساخ الاستجابة لحفظها في الكاش وإرجاعها للمستخدم
-        const responseToCache = response.clone();
-        caches.open(CACHE_NAME)
-          .then((cache) => {
-            cache.put(event.request, responseToCache);
-          });
-
-        return response;
+        return res;
       })
-      .catch(() => {
-        // في حالة انقطاع الإنترنت، جلب الملفات من الكاش
-        console.log('[Service Worker] Network failed, serving from cache.');
-        return caches.match(event.request);
-      })
+      .catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('./index.html')))
   );
 });
 
-// 4. الاستماع لرسائل التحديث من الواجهة الأمامية
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.action === 'SKIP_WAITING') {
-    self.skipWaiting();
-  }
+  if (event.data && event.data.action === 'SKIP_WAITING') self.skipWaiting();
+});
+
+// فتح التطبيق عند الضغط على الإشعار
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) { if ('focus' in c) return c.focus(); }
+      return self.clients.openWindow('./index.html');
+    })
+  );
+});
+
+// جاهز لاستقبال إشعارات Push من خادم (انظر backend/README.md)
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) { data = { body: event.data && event.data.text() }; }
+  event.waitUntil(
+    self.registration.showNotification(data.title || 'مصر بكرة', {
+      body: data.body || '', icon: './icon-192x192.png', badge: './icon-192x192.png', dir: 'rtl', lang: 'ar'
+    })
+  );
 });

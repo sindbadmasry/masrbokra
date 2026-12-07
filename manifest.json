@@ -4,8 +4,8 @@
   "description": "تطبيق تسجيل الحضور والغياب لجمعية مصر بكرة",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#f4f7f9",
-  "theme_color": "#4834d4",
+  "background_color": "#f8fafc",
+  "theme_color": "#2563eb",
   "orientation": "portrait",
   "icons": [
     {
@@ -18,5 +18,8 @@
       "sizes": "512x512",
       "type": "image/png"
     }
-  ]
+  ],
+  "lang": "ar",
+  "dir": "rtl",
+  "scope": "./"
 }
