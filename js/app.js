@@ -1,12 +1,10 @@
-'use strict';
 /* =========================================================
    جمعية مصر بكرة للتنمية - منظومة الحضور
+   قاعدة البيانات: Firebase (Auth + Cloud Firestore)
+   كل العمليات تتم داخل التطبيق وتعمل بدون إنترنت.
    ========================================================= */
-
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwupj6HnI4efjUTVRcXhWGyXekVAwNUQMQmCQwz4RCAdtQGhhvpTL12c6QHcqSnC9qyew/exec";
-
-// تُستخدم فقط إذا لم يرسل الخادم صلاحية canViewReport مع بيانات المستخدم
-const REPORT_USERS_FALLBACK = ['mohamed', 'sohaila', 'admin'];
+import * as DB from './data.js';
+import { buildDashboard, isCadre, parseIds, studentsFromCSV } from './logic.js';
 
 const LIBS = {
   chart: 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js',
@@ -24,41 +22,36 @@ const PROGRAMS_LIST = [
 ];
 
 const STORAGE = {
-  user: 'mb_user',
   theme: 'mb_theme',
-  queue: 'mb_offline_queue',
-  dashCache: 'mb_dash_cache',
   lastProgs: 'mb_last_programs',
-  lastTeachers: 'mb_last_teachers',
-  lastPending: 'mb_last_pending_count',
-  leaveStatuses: 'mb_leave_statuses'
+  lastTeachers: 'mb_last_teachers'
 };
 
 const ALL_TIME_START = '2013-01-01';
-const REFRESH_AFTER_MS = 5 * 60 * 1000;
 
-let currentUser = readJSON(STORAGE.user, null);
-let dashboardData = null;
-let lastFetchAt = 0;
+let currentUser = null;      // الملف الشخصي للمستخدم الحالي من Firestore
+let dashboardData = null;    // { status, data } نفس الشكل القديم
 let activeStudentFilters = new Set(['all']);
 let visibleStudents = [];
-let teachersCache = [];
+let teachersCache = [];      // [{ uid, name }]
 let absenceList = [];
 let currentStudent = null;
 let currentReportImageBox = null;
 let charts = {};
 let qrScanner = null;
+let appStarted = false;
+let setupInProgress = false; // أثناء إنشاء أول مدير: الحساب يُنشأ قبل ملفه الشخصي
+
+// البيانات الخام القادمة من Firestore (محدثة لحظياً)
+const raw = { users: [], students: [], activities: [], leaves: [], attendance: [], performance: [] };
+let unsubs = [];
+let rangeUnsubs = [];
+let cacheOnly = false;
+let pendingCount = 0;
 
 /* ================= أدوات مساعدة ================= */
 
 const $ = (id) => document.getElementById(id);
-
-function readJSON(key, fallback) {
-  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
-}
-function writeJSON(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* المساحة ممتلئة */ }
-}
 
 /** حماية من حقن HTML: كل نص قادم من البيانات يمر من هنا قبل وضعه في الصفحة */
 function esc(value) {
@@ -142,15 +135,7 @@ function isAdmin() { return currentUser && currentUser.role === 'Admin'; }
 
 function canViewReport() {
   if (!currentUser) return false;
-  if (typeof currentUser.canViewReport === 'boolean') return currentUser.canViewReport;
-  return REPORT_USERS_FALLBACK.includes(String(currentUser.username || '').toLowerCase());
-}
-
-/** تحديد الكادر: يُفضّل حقل صريح من الخادم، ثم الرجوع للطريقة القديمة (كلمة "كادر" في الاسم أو الفترة) */
-function isCadre(s) {
-  if (typeof s.isCadre === 'boolean') return s.isCadre;
-  if (s.type) return String(s.type).includes('كادر');
-  return (s.name && s.name.includes('كادر')) || (s.shift && String(s.shift).includes('كادر'));
+  return isAdmin() || currentUser.canViewReport === true;
 }
 
 function studentPhone(s) { return s.parentPhone || s.guardianPhone || s.phone || ''; }
@@ -161,101 +146,19 @@ function whatsappLink(phone) {
   return 'https://wa.me/' + p;
 }
 
-/* ================= الاتصال بالخادم ================= */
+/* ================= حالة الاتصال ================= */
 
-class ServerError extends Error {
-  constructor(message, code) { super(message || 'خطأ من الخادم'); this.code = code; }
-}
-
-/**
- * إرسال طلب إلى Google Apps Script.
- * - يضيف رمز الجلسة (token) لكل طلب ليتحقق الخادم من هوية المستخدم وصلاحيته.
- * - يفحص الرد فعلياً بدلاً من افتراض النجاح.
- * - queueable: عند انقطاع الإنترنت يُحفظ الطلب محلياً ويُرسل لاحقاً.
- */
-async function api(payload, { queueable = false } = {}) {
-  const body = Object.assign({}, payload);
-  if (currentUser) {
-    body.token = currentUser.token || '';
-    body.authUser = currentUser.username;
-  }
-
-  if (queueable && !navigator.onLine) {
-    enqueue(body);
-    return { status: 'queued' };
-  }
-
-  let res;
-  try {
-    res = await fetch(SCRIPT_URL, { method: 'POST', body: JSON.stringify(body) });
-  } catch (networkErr) {
-    if (queueable) { enqueue(body); return { status: 'queued' }; }
-    throw new ServerError('تعذر الاتصال بالخادم. تحقق من الإنترنت.', 'NETWORK');
-  }
-  if (!res.ok) throw new ServerError(`خطأ في الخادم (${res.status})`, 'HTTP');
-
-  let data = null;
-  try { data = await res.json(); } catch (e) { data = {}; }
-
-  if (data && (data.status === 'error' || data.status === 'fail')) {
-    if (data.code === 'AUTH' || data.code === 'UNAUTHORIZED') {
-      toast('انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى', 'error');
-      setTimeout(logout, 1500);
-    }
-    throw new ServerError(data.message, data.code);
-  }
-  return data || {};
-}
-
-/* ---------- طابور الطلبات بدون إنترنت ---------- */
-
-function getQueue() { return readJSON(STORAGE.queue, []); }
-
-function enqueue(body) {
-  const q = getQueue();
-  q.push({ body, at: Date.now() });
-  writeJSON(STORAGE.queue, q);
-  updateOfflineBanner();
-}
-
-let flushing = false;
-async function flushQueue() {
-  if (flushing || !navigator.onLine) return;
-  const q = getQueue();
-  if (!q.length) return;
-  flushing = true;
-  const remaining = [];
-  let sent = 0;
-  for (const item of q) {
-    try {
-      const res = await fetch(SCRIPT_URL, { method: 'POST', body: JSON.stringify(item.body) });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      let data = {}; try { data = await res.json(); } catch (e) { /* رد غير JSON */ }
-      if (data.status === 'error') console.warn('رفض الخادم طلباً محفوظاً', data.message, item.body);
-      sent++;
-    } catch (e) {
-      remaining.push(item);
-    }
-  }
-  writeJSON(STORAGE.queue, remaining);
-  flushing = false;
-  updateOfflineBanner();
-  if (sent) { toast(`تم إرسال ${sent} عملية محفوظة بنجاح`, 'success'); fetchDashboard(); }
-}
-
-let usingCachedData = false;
 function updateOfflineBanner() {
   const banner = $('offline-banner');
-  const pending = getQueue().length;
   const parts = [];
-  if (!navigator.onLine) parts.push('⚠️ لا يوجد اتصال بالإنترنت');
-  if (usingCachedData) parts.push('يتم عرض آخر بيانات محفوظة');
-  if (pending) parts.push(`${pending} عملية بانتظار الإرسال`);
+  if (!navigator.onLine) parts.push('⚠️ لا يوجد اتصال — التطبيق يعمل من البيانات المحفوظة على الجهاز');
+  else if (cacheOnly) parts.push('جاري المزامنة مع قاعدة البيانات...');
+  if (pendingCount) parts.push(`${pendingCount} عملية بانتظار الرفع`);
   banner.textContent = parts.join(' • ');
   banner.classList.toggle('hidden', parts.length === 0);
 }
 
-/* ================= تسجيل الدخول ================= */
+/* ================= الدخول والجلسة ================= */
 
 async function handleLogin(e) {
   e.preventDefault();
@@ -265,114 +168,195 @@ async function handleLogin(e) {
   showLoader(true);
   $('login-error').classList.add('hidden');
   try {
-    const data = await api({ action: 'login', username: u, password: p });
-    currentUser = data.user || {};
-    if (data.token && !currentUser.token) currentUser.token = data.token;
-    if (!currentUser.username) currentUser.username = u;
-    writeJSON(STORAGE.user, currentUser);
+    await DB.login(u, p);
     $('pass-input').value = '';
-    await initApp();
   } catch (err) {
-    $('login-error').textContent = err.code === 'NETWORK' || err.code === 'HTTP' ? 'فشل الاتصال بخادم جوجل' : (err.message || 'خطأ في البيانات');
+    $('login-error').textContent = DB.translateError(err);
     $('login-error').classList.remove('hidden');
+    showLoader(false);
   }
-  showLoader(false);
 }
 
-function logout() {
-  localStorage.removeItem(STORAGE.user);
-  localStorage.removeItem(STORAGE.dashCache);
+async function handleSetup(e) {
+  e.preventDefault();
+  const name = $('setup-name').value.trim();
+  const username = $('setup-username').value.trim();
+  const password = $('setup-password').value;
+  const err = $('setup-error');
+  err.classList.add('hidden');
+  if (!name || !/^[a-zA-Z0-9._-]{3,}$/.test(username) || password.length < 6) {
+    err.textContent = 'أكمل البيانات: اسم مستخدم إنجليزي (3 أحرف على الأقل) وكلمة مرور 6 أحرف على الأقل';
+    return err.classList.remove('hidden');
+  }
+  showLoader(true);
+  setupInProgress = true;
+  try {
+    await DB.setupFirstAdmin({ name, username, password });
+    toast('تم إنشاء حساب المدير بنجاح', 'success');
+  } catch (ex) {
+    err.textContent = DB.translateError(ex);
+    err.classList.remove('hidden');
+    showLoader(false);
+    if (DB.isSignedIn()) DB.logout();
+  } finally {
+    setupInProgress = false;
+  }
+}
+
+async function checkSetupLink() {
+  try {
+    const done = await DB.isSetupDone();
+    $('setup-link').classList.toggle('hidden', done);
+  } catch (e) { /* بدون إنترنت أو قبل الإعداد */ }
+}
+
+function showLogin() {
+  $('app-content').style.display = 'none';
+  $('login-screen').style.display = 'flex';
+  showLoader(false);
+  if (!DB.isConfigured) {
+    $('config-warning').classList.remove('hidden');
+    return;
+  }
+  checkSetupLink();
+}
+
+async function logout() {
+  stopSubscriptions();
+  await DB.logout();
   location.reload();
 }
 
-async function initApp() {
-  $('login-screen').style.display = 'none';
-  $('app-content').style.display = 'block';
+function onSession(profile) {
+  if (!profile) { currentUser = null; appStarted = false; stopSubscriptions(); return showLogin(); }
+  if (profile.missingProfile) {
+    // قد يكون الملف لم يُحمّل بعد من الكاش، أو الحساب غير مسجّل في المنظومة
+    if (profile.fromCache || setupInProgress) return;
+    showLoader(false);
+    toast(profile.error || 'هذا الحساب غير مسجّل في المنظومة. تواصل مع المدير.', 'error');
+    return DB.logout();
+  }
+  if (profile.active === false) {
+    toast('تم إيقاف هذا الحساب. تواصل مع المدير.', 'error');
+    return DB.logout();
+  }
+  const roleChanged = currentUser && currentUser.role !== profile.role;
+  currentUser = profile;
+  if (!appStarted || roleChanged) { appStarted = true; startApp(); }
+  else applyRoleUI();
+}
+
+function applyRoleUI() {
   $('display-name').textContent = currentUser.name || currentUser.username;
   $('display-role').textContent = isAdmin() ? 'المدير' : 'مدرس';
   $('avatar-initial').textContent = (currentUser.name || '؟').charAt(0);
-
   $('nav-general').classList.toggle('hidden', !canViewReport());
+  $('nav-admin').classList.toggle('hidden', !isAdmin());
   document.querySelectorAll('.admin-only').forEach(el => el.classList.toggle('hidden', !isAdmin()));
   $('my-info-btn').classList.toggle('hidden', isAdmin());
   $('admin-leave-btn').classList.toggle('hidden', !isAdmin());
   $('teacher-leave-btn').classList.toggle('hidden', isAdmin());
   $('admin-pending-badge').classList.toggle('hidden', !isAdmin());
   $('notify-btn').classList.toggle('hidden', !('Notification' in window) || Notification.permission !== 'default');
-
-  updateOfflineBanner();
-  await fetchDashboard();
-  flushQueue();
 }
 
-/* ================= تحميل البيانات ================= */
-
-async function fetchDashboard() {
+function startApp() {
+  $('login-screen').style.display = 'none';
+  $('app-content').style.display = 'block';
+  applyRoleUI();
+  stopSubscriptions();
   showLoader(true);
-  const startDate = $('report-start-date').value;
-  const endDate = $('report-end-date').value;
-  const cacheKey = `${currentUser.username}|${startDate}|${endDate}`;
-  try {
-    const data = await api({ action: 'getDashboard', username: currentUser.username, role: currentUser.role, name: currentUser.name, startDate, endDate });
-    if (data.status !== 'success') throw new ServerError(data.message || 'تعذر تحميل البيانات');
-    dashboardData = data;
-    usingCachedData = false;
-    lastFetchAt = Date.now();
-    writeJSON(STORAGE.dashCache, { key: cacheKey, data, at: Date.now() });
-  } catch (err) {
-    const cache = readJSON(STORAGE.dashCache, null);
-    if (cache && cache.data) {
-      dashboardData = cache.data;
-      usingCachedData = true;
-      toast(cache.key === cacheKey ? 'تعذر التحديث، يتم عرض آخر بيانات محفوظة' : 'تعذر التحديث، البيانات المعروضة لفترة سابقة', 'warning');
-    } else {
-      toast(err.message || 'تعذر تحميل البيانات', 'error');
-    }
-  }
-  if (dashboardData && dashboardData.data) {
-    populateTeacherLists();
-    populatePrograms();
-    renderUI(dashboardData.data);
-    $('report-period-text').textContent = `تقرير عن الفترة: ${startDate} إلى: ${endDate}`;
-    checkForNotifications(dashboardData.data);
-  }
+  const onErr = (msg) => toast(msg, 'error');
+  unsubs.push(DB.watchUsers(rows => { raw.users = rows; scheduleRecompute(); }, onErr));
+  unsubs.push(DB.watchStudents(rows => { raw.students = rows; scheduleRecompute(); }, onErr));
+  unsubs.push(DB.watchActivities(rows => { raw.activities = rows; scheduleRecompute(); }, onErr));
+  unsubs.push(DB.watchLeaves(currentUser, rows => { raw.leaves = rows; checkLeaveNotifications(rows); scheduleRecompute(); }, onErr));
+  fetchDashboard();
+}
+
+function stopSubscriptions() {
+  unsubs.concat(rangeUnsubs).forEach(fn => { try { fn(); } catch (e) { /* */ } });
+  unsubs = []; rangeUnsubs = [];
+}
+
+/* ================= تحميل البيانات (لحظي) ================= */
+
+/** الاشتراك في سجلات الحضور والأداء للفترة المختارة */
+function fetchDashboard() {
+  rangeUnsubs.forEach(fn => fn());
+  rangeUnsubs = [];
+  const start = $('report-start-date').value, end = $('report-end-date').value;
+  const onErr = (msg) => toast(msg, 'error');
+  rangeUnsubs.push(DB.watchAttendance(start, end, (rows, meta) => { raw.attendance = rows; cacheOnly = meta.fromCache; scheduleRecompute(); }, onErr));
+  rangeUnsubs.push(DB.watchPerformance(start, end, (rows) => { raw.performance = rows; scheduleRecompute(); }, onErr));
+}
+
+let recomputeQueued = false;
+function scheduleRecompute() {
+  if (recomputeQueued) return;
+  recomputeQueued = true;
+  requestAnimationFrame(() => { recomputeQueued = false; recompute(); });
+}
+
+function recompute() {
+  if (!currentUser) return;
+  const start = $('report-start-date').value, end = $('report-end-date').value;
+  const data = buildDashboard({
+    students: raw.students, users: raw.users, activities: raw.activities, leaves: raw.leaves,
+    attendance: raw.attendance, performance: raw.performance,
+    start, end, me: currentUser, today: getLocalToday()
+  });
+  dashboardData = { status: 'success', data };
+  populateTeacherLists();
+  populatePrograms();
+  renderUI(data);
+  renderAdmin();
+  $('report-period-text').textContent = `تقرير عن الفترة: ${start} إلى: ${end}`;
   updateOfflineBanner();
   showLoader(false);
 }
 
+function allProgramNames() {
+  const names = PROGRAMS_LIST.map(p => p.name);
+  (raw.activities || []).forEach(a => { if (a.program && !names.includes(a.program)) names.push(a.program); });
+  return names;
+}
+
 function populatePrograms() {
-  const settings = dashboardData.data.settings || [];
-  const uniquePrograms = [...new Set(settings.map(s => s.program).filter(Boolean))];
+  const programs = allProgramNames();
   const currentPerf = $('perf-program').value;
   $('perf-program').innerHTML = '<option value="">اختر البرنامج...</option>' +
-    uniquePrograms.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
-  if (uniquePrograms.includes(currentPerf)) $('perf-program').value = currentPerf;
+    programs.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+  if (programs.includes(currentPerf)) $('perf-program').value = currentPerf;
 
   const previouslyUnchecked = new Set(Array.from(document.querySelectorAll('.report-prog-checkbox:not(:checked)')).map(cb => cb.value));
-  $('report-program-filters').innerHTML = uniquePrograms.map(p => `
+  $('report-program-filters').innerHTML = programs.map(p => `
     <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; background: var(--surface-soft); padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border);">
       <input type="checkbox" value="${esc(p)}" class="report-prog-checkbox" ${previouslyUnchecked.has(p) ? '' : 'checked'} style="width: 18px; height: 18px;">
       <span style="font-weight: 700;">${esc(p)}</span>
-    </label>`).join('') || '<span class="muted-note">لا توجد برامج مسجلة.</span>';
+    </label>`).join('');
 }
 
 function populateTeacherLists() {
-  const d = dashboardData.data;
-  let names = (Array.isArray(d.users) && d.users.length) ? d.users.map(u => u.name) : [currentUser.name];
-  names = [...new Set(names.filter(Boolean))];
-  teachersCache = names;
+  const users = (raw.users || []).filter(u => u.active !== false)
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+  const list = users.length ? users.map(u => ({ uid: u.uid, name: u.name })) : [{ uid: currentUser.uid, name: currentUser.name }];
+  const signature = list.map(t => t.uid + t.name).join('|');
+  if (populateTeacherLists.last === signature) return; // لا تعيد رسم القائمة وتفقد الاختيار
+  populateTeacherLists.last = signature;
 
-  const alreadySelected = getSelectedTeachers();
-  const remembered = readJSON(STORAGE.lastTeachers, null);
-  const selected = new Set(alreadySelected.length ? alreadySelected : (remembered && remembered.length ? remembered : [currentUser.name]));
+  const alreadySelected = getSelectedTeachers().map(t => t.uid);
+  const remembered = (JSON.parse(localStorage.getItem(STORAGE.lastTeachers) || '[]') || []).map(t => (typeof t === 'string' ? t : t.uid));
+  const selected = new Set(alreadySelected.length ? alreadySelected : (remembered.length ? remembered : [currentUser.uid]));
+  teachersCache = list;
 
-  $('teacher-list-upward').innerHTML = names.map((n, i) =>
-    `<div class="teacher-option ${selected.has(n) ? 'selected' : ''}" data-action="select-teacher" data-idx="${i}" role="option"><i class="fas fa-user-circle"></i> ${esc(n)}</div>`
+  $('teacher-list-upward').innerHTML = list.map((t, i) =>
+    `<div class="teacher-option ${selected.has(t.uid) || selected.has(t.name) ? 'selected' : ''}" data-action="select-teacher" data-idx="${i}" role="option"><i class="fas fa-user-circle"></i> ${esc(t.name)}</div>`
   ).join('');
   updateTeacherLabel();
 
   if (isAdmin()) {
-    $('manual-teacher-name').innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    $('manual-teacher-name').innerHTML = list.map((t, i) => `<option value="${i}">${esc(t.name)}</option>`).join('');
   }
 }
 
@@ -383,7 +367,7 @@ function getSelectedTeachers() {
 
 function updateTeacherLabel() {
   const sel = getSelectedTeachers();
-  $('teacher-dropdown-label').textContent = sel.length ? sel.join('، ') : 'اختر المدرسين...';
+  $('teacher-dropdown-label').textContent = sel.length ? sel.map(t => t.name).join('، ') : 'اختر المدرسين...';
 }
 
 /* ================= عرض البيانات ================= */
@@ -528,7 +512,8 @@ function renderAbsenceTable() {
 
 async function renderCharts() {
   if (!dashboardData || !dashboardData.data) return;
-  try { await loadScript(LIBS.chart); } catch (e) { return toast('تعذر تحميل مكتبة الرسوم البيانية', 'error'); }
+  try { await loadScript(LIBS.chart); } catch (e) { /* */ }
+  if (typeof Chart === 'undefined') return toast('الرسوم البيانية تحتاج اتصالاً بالإنترنت أول مرة', 'warning');
   const d = dashboardData.data;
   const dark = document.documentElement.getAttribute('data-theme') === 'dark';
   Chart.defaults.font.family = 'Tajawal, sans-serif';
@@ -664,15 +649,15 @@ async function stopScanner() {
   }
 }
 
-/* ================= إرسال البيانات ================= */
+/* ================= الأوامر (كانت في السيرفر) ================= */
 
-function afterSubmit(res, successMsg) {
-  if (res.status === 'queued') toast('لا يوجد إنترنت — تم الحفظ وسيُرسل تلقائياً عند عودة الاتصال', 'warning');
+function afterSubmit(result, successMsg) {
+  if (result === 'local') toast('تم الحفظ على الجهاز وسيُرفع تلقائياً عند توفر الإنترنت', 'warning');
   else toast(successMsg, 'success');
 }
 
 async function submitAttendance() {
-  const ids = getIds();
+  const ids = parseIds($('att-student-ids').value);
   const date = $('att-date').value;
   const programs = Array.from(document.querySelectorAll('#prog-chips .chip.selected')).map(c => c.dataset.val);
   const teachers = getSelectedTeachers();
@@ -680,19 +665,22 @@ async function submitAttendance() {
   if (!ids.length || !date || !programs.length || !teachers.length) {
     return toast('يرجى إكمال البيانات الأساسية (الطلاب، البرامج، والمدرسين).', 'warning');
   }
-  writeJSON(STORAGE.lastProgs, programs);
-  writeJSON(STORAGE.lastTeachers, teachers);
+  const known = new Set((raw.students || []).map(s => String(s.id)));
+  const unknown = known.size ? ids.filter(id => !known.has(id)) : [];
+  if (unknown.length && !confirm(`الأكواد التالية غير مسجلة في قاعدة الطلاب:\n${unknown.join(' ، ')}\n\nهل تريد الإرسال على أي حال؟`)) return;
+
+  localStorage.setItem(STORAGE.lastProgs, JSON.stringify(programs));
+  localStorage.setItem(STORAGE.lastTeachers, JSON.stringify(teachers.map(t => t.uid)));
 
   showLoader(true);
   try {
-    const res = await api({ action: 'submitAttendance', ids: [...new Set(ids)].join(' '), customDate: date, programs: programs.join(' - '), teachers: teachers.join(' - '), notes: '' }, { queueable: true });
-    afterSubmit(res, `تم إرسال كشف الحضور بنجاح (${new Set(ids).size} طالب)`);
+    const result = await DB.submitAttendance(currentUser, { date, studentIds: ids, programs, teachers });
+    afterSubmit(result, `تم إرسال كشف الحضور بنجاح (${ids.length} طالب)`);
     $('att-student-ids').value = '';
     updateIdsCount();
     $('teacher-list-upward').classList.remove('show');
-    if (res.status !== 'queued') await fetchDashboard();
   } catch (e) {
-    toast(e.message || 'حدث خطأ أثناء إرسال البيانات.', 'error');
+    toast(e.message || 'حدث خطأ أثناء حفظ البيانات.', 'error');
   }
   showLoader(false);
 }
@@ -701,59 +689,60 @@ function renderKeywords() {
   const prog = $('perf-program').value;
   const box = $('perf-keywords');
   if (!prog) { box.innerHTML = '<p class="muted-note">يرجى اختيار البرنامج أولاً لظهور الأنشطة.</p>'; return; }
-  const kws = [...new Set((dashboardData.data.settings || []).filter(s => s.program === prog).map(s => s.keyword).filter(Boolean))];
-  box.innerHTML = kws.length
-    ? kws.map(k => `<button type="button" class="chip" data-action="toggle-chip" data-val="${esc(k)}">${esc(k)}</button>`).join('')
+  const seen = new Set();
+  const acts = (raw.activities || []).filter(a => a.program === prog && a.keyword)
+    .filter(a => { const k = a.keyword + '|' + (a.level || ''); if (seen.has(k)) return false; seen.add(k); return true; });
+  box.innerHTML = acts.length
+    ? acts.map(a => `<button type="button" class="chip" data-action="toggle-chip" data-val="${esc(a.keyword)}" data-level="${esc(a.level || '')}">${esc(a.keyword)}${a.level ? ` <small class="text-muted">(${esc(a.level)})</small>` : ''}</button>`).join('')
     : '<p class="muted-note">لا توجد أنشطة مسجلة. يمكنك إضافتها يدوياً بالأسفل.</p>';
 }
 
 async function submitPerformanceData() {
   const date = $('perf-date').value;
-  const prog = $('perf-program').value;
-  const keywords = Array.from(document.querySelectorAll('#perf-keywords .chip.selected')).map(c => c.dataset.val);
-  const newActivity = $('perf-new-activity').value.trim();
-  const newLevel = $('perf-new-level').value.trim();
+  const program = $('perf-program').value;
+  const items = Array.from(document.querySelectorAll('#perf-keywords .chip.selected')).map(c => ({ keyword: c.dataset.val, level: c.dataset.level || '' }));
+  const keyword = $('perf-new-activity').value.trim();
+  const level = $('perf-new-level').value.trim();
   const notes = $('prog-notes').value.trim();
 
-  if (!date || !prog) return toast('يرجى اختيار التاريخ والبرنامج.', 'warning');
-  if (!keywords.length && !newActivity) return toast('يرجى اختيار نشاط من القائمة أو إدخال نشاط جديد يدوياً.', 'warning');
+  if (!date || !program) return toast('يرجى اختيار التاريخ والبرنامج.', 'warning');
+  if (!items.length && !keyword) return toast('يرجى اختيار نشاط من القائمة أو إدخال نشاط جديد يدوياً.', 'warning');
+
+  const exists = keyword && (raw.activities || []).some(a => a.program === program && a.keyword === keyword && (a.level || '') === level);
+  if (keyword) items.push({ keyword, level });
 
   showLoader(true);
   try {
-    const res = await api({ action: 'submitPerformance', date, teacherName: currentUser.name, program: prog, keywords, newActivity, newLevel, notes }, { queueable: true });
-    afterSubmit(res, 'تم الحفظ بنجاح');
+    const result = await DB.submitPerformance(currentUser, { date, program, items, notes, newActivity: keyword && !exists ? { keyword, level } : null });
+    afterSubmit(result, 'تم الحفظ بنجاح');
     $('perf-new-activity').value = ''; $('perf-new-level').value = ''; $('prog-notes').value = '';
     closeModal('performance-modal');
-    if (res.status !== 'queued') await fetchDashboard();
   } catch (e) { toast(e.message || 'حدث خطأ.', 'error'); }
   showLoader(false);
 }
 
 async function submitManualLeave() {
-  const teacherName = $('manual-teacher-name').value;
-  const leaveDate = $('manual-leave-date').value;
-  const leaveType = $('manual-leave-type').value;
-  if (!teacherName || !leaveDate) return toast('يرجى إكمال البيانات', 'warning');
+  const teacher = teachersCache[+$('manual-teacher-name').value];
+  const date = $('manual-leave-date').value;
+  const type = $('manual-leave-type').value;
+  if (!teacher || !date) return toast('يرجى إكمال البيانات', 'warning');
   showLoader(true);
   try {
-    await api({ action: 'addManualLeave', adminRole: currentUser.role, teacherName, leaveDate, leaveType });
-    toast('تم تسجيل الإجازة بنجاح', 'success');
+    afterSubmit(await DB.addManualLeave(currentUser, { teacher, date, type }), 'تم تسجيل الإجازة بنجاح');
     closeModal('admin-leave-modal');
-    await fetchDashboard();
   } catch (e) { toast(e.message || 'حدث خطأ في التسجيل', 'error'); }
   showLoader(false);
 }
 
 async function submitLeaveRequest() {
-  const leaveDate = $('req-leave-date').value;
-  const leaveType = $('req-leave-type').value;
-  if (!leaveDate) return toast('اختر تاريخ الإجازة', 'warning');
+  const date = $('req-leave-date').value;
+  const type = $('req-leave-type').value;
+  if (!date) return toast('اختر تاريخ الإجازة', 'warning');
+  if ((raw.leaves || []).some(l => l.date === date && l.status !== 'Rejected')) return toast('يوجد طلب إجازة لنفس اليوم بالفعل', 'warning');
   showLoader(true);
   try {
-    const res = await api({ action: 'requestLeave', teacherName: currentUser.name, leaveDate, leaveType }, { queueable: true });
-    afterSubmit(res, 'تم إرسال طلبك للإدارة بنجاح');
+    afterSubmit(await DB.requestLeave(currentUser, { date, type }), 'تم إرسال طلبك للإدارة بنجاح');
     closeModal('teacher-leave-modal');
-    if (res.status !== 'queued') await fetchDashboard();
   } catch (e) { toast(e.message || 'فشل الإرسال', 'error'); }
   showLoader(false);
 }
@@ -761,9 +750,7 @@ async function submitLeaveRequest() {
 async function manageLeave(reqId, newStatus) {
   showLoader(true);
   try {
-    await api({ action: 'manageLeave', reqId, newStatus, role: currentUser.role });
-    toast(newStatus === 'Approved' ? 'تم قبول الطلب' : 'تم رفض الطلب', 'success');
-    await fetchDashboard();
+    afterSubmit(await DB.setLeaveStatus(currentUser, reqId, newStatus), newStatus === 'Approved' ? 'تم قبول الطلب' : 'تم رفض الطلب');
   } catch (e) { toast(e.message || 'حدث خطأ', 'error'); }
   showLoader(false);
 }
@@ -772,12 +759,228 @@ async function updateStudentLevel() {
   if (!currentStudent) return;
   const level = $('modal-student-level').value.trim();
   if (!level) return toast('يرجى إدخال المستوى أولاً', 'warning');
+  if (currentStudent.unregistered) return toast('هذا الكود غير مسجل في قاعدة الطلاب. أضفه من شاشة الإدارة أولاً.', 'warning');
   showLoader(true);
   try {
-    await api({ action: 'updateStudentLevel', studentId: currentStudent.id, level });
-    toast('تم تحديث المستوى بنجاح', 'success');
-    await fetchDashboard();
+    afterSubmit(await DB.updateStudentLevel(currentUser, currentStudent.id, level), 'تم تحديث المستوى بنجاح');
   } catch (e) { toast('خطأ في التحديث: ' + (e.message || ''), 'error'); }
+  showLoader(false);
+}
+
+async function changePassword() {
+  const oldP = $('pw-old').value, newP = $('pw-new').value;
+  if (!oldP || newP.length < 6) return toast('أدخل كلمة المرور الحالية وكلمة جديدة من 6 أحرف على الأقل', 'warning');
+  if (!navigator.onLine) return toast('تغيير كلمة المرور يحتاج اتصالاً بالإنترنت', 'warning');
+  showLoader(true);
+  try {
+    await DB.changeMyPassword(oldP, newP);
+    $('pw-old').value = ''; $('pw-new').value = '';
+    closeModal('password-modal');
+    toast('تم تغيير كلمة المرور', 'success');
+  } catch (e) { toast(DB.translateError(e), 'error'); }
+  showLoader(false);
+}
+
+/* ================= شاشة الإدارة ================= */
+
+let editingStudent = null;
+let editingUser = null;
+let adminStudentRows = [];
+let adminRecordRows = [];
+let adminActivityRows = [];
+
+function renderAdmin() {
+  if (!isAdmin()) return;
+  const term = $('admin-student-search').value.trim().toLowerCase();
+  const all = [...(raw.students || [])].sort((a, b) => String(a.id).localeCompare(String(b.id), 'ar', { numeric: true }));
+  adminStudentRows = all.filter(s => !term || String(s.name || '').toLowerCase().includes(term) || String(s.id).includes(term));
+  $('admin-students-count').textContent = all.length;
+  $('table-admin-students').tBodies[0].innerHTML = adminStudentRows.slice(0, 300).map((s, i) => `
+    <tr class="clickable" data-action="edit-student" data-idx="${i}" style="${s.active === false ? 'opacity:0.5' : ''}">
+      <td style="font-weight:900; color:var(--primary)">${esc(s.id)}</td>
+      <td style="font-weight:700;">${esc(s.name)}${isCadre(s) ? ' <span class="badge bg-pending">كادر</span>' : ''}</td>
+      <td>${esc(s.shift || '-')}</td>
+      <td><i class="fas fa-pen text-muted"></i></td>
+    </tr>`).join('') || emptyRow(4, 'لا يوجد طلاب. أضف طالباً أو استورد ملف CSV.');
+
+  const users = [...(raw.users || [])].sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+  $('table-admin-users').tBodies[0].innerHTML = users.map(u => `
+    <tr class="clickable" data-action="edit-user" data-uid="${esc(u.uid)}" style="${u.active === false ? 'opacity:0.5' : ''}">
+      <td style="font-weight:800;">${esc(u.name)}</td>
+      <td dir="ltr">${esc(u.username || '')}</td>
+      <td><span class="badge ${u.role === 'Admin' ? 'bg-pending' : 'bg-approved'}">${u.role === 'Admin' ? 'مدير' : 'مدرس'}</span></td>
+      <td>${esc(u.annualBalance ?? 21)}</td>
+    </tr>`).join('') || emptyRow(4);
+
+  adminRecordRows = [...(raw.attendance || [])].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  $('table-admin-records').tBodies[0].innerHTML = adminRecordRows.map((r, i) => `
+    <tr>
+      <td>${esc(fmtDate(r.date))}</td>
+      <td style="font-size:12px;">${esc((r.programs || []).join('، '))}</td>
+      <td style="font-size:12px;">${esc(r.createdByName || '')}<br><span class="text-muted">${esc((r.teacherNames || []).join('، '))}</span></td>
+      <td>${esc((r.studentIds || []).length)} <button class="icon-btn danger" style="padding:4px 8px; font-size:12px;" data-action="delete-record" data-idx="${i}" aria-label="حذف السجل"><i class="fas fa-trash"></i></button></td>
+    </tr>`).join('') || emptyRow(4, 'لا توجد سجلات في هذه الفترة');
+
+  adminActivityRows = [...(raw.activities || [])].sort((a, b) => `${a.program}${a.level}${a.keyword}`.localeCompare(`${b.program}${b.level}${b.keyword}`, 'ar'));
+  $('table-admin-activities').tBodies[0].innerHTML = adminActivityRows.map((a, i) => `
+    <tr><td>${esc(a.program)}</td><td>${esc(a.level || '-')}</td><td>${esc(a.keyword)}</td>
+    <td><button class="icon-btn danger" style="padding:4px 8px; font-size:12px;" data-action="delete-activity" data-idx="${i}" aria-label="حذف"><i class="fas fa-trash"></i></button></td></tr>`).join('') || emptyRow(4);
+}
+
+function switchAdminTab(name) {
+  document.querySelectorAll('.admin-view').forEach(v => v.classList.add('hidden'));
+  document.querySelectorAll('.admin-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  $('admin-view-' + name).classList.remove('hidden');
+}
+
+function openStudentEditor(s) {
+  editingStudent = s || null;
+  $('se-id').value = s ? s.id : '';
+  $('se-id').disabled = !!s;
+  $('se-name').value = s ? s.name || '' : '';
+  $('se-shift').value = s ? s.shift || '' : 'صباحي';
+  $('se-type').value = s && isCadre(s) ? 'كادر' : 'طالب';
+  $('se-level').value = s ? s.newLevel || s.currentLevel || '' : '';
+  $('se-guardian').value = s ? s.guardianName || '' : '';
+  $('se-phone').value = s ? studentPhone(s) : '';
+  $('se-active').checked = !s || s.active !== false;
+  $('se-delete').classList.toggle('hidden', !s);
+  openModal('student-edit-modal');
+}
+
+async function saveStudentForm() {
+  const id = $('se-id').value.trim();
+  const name = $('se-name').value.trim();
+  if (!id || !name) return toast('الكود والاسم مطلوبان', 'warning');
+  if (/[\/\s]/.test(id)) return toast('الكود يجب ألا يحتوي على مسافات أو /', 'warning');
+  if (!editingStudent && (raw.students || []).some(s => String(s.id) === id)) return toast('هذا الكود مستخدم لطالب آخر', 'warning');
+  const level = $('se-level').value.trim();
+  const student = {
+    id, name, shift: $('se-shift').value, type: $('se-type').value, isCadre: $('se-type').value === 'كادر',
+    guardianName: $('se-guardian').value.trim(), parentPhone: $('se-phone').value.trim(), active: $('se-active').checked
+  };
+  if (editingStudent) student.newLevel = level;
+  else student.currentLevel = level;
+  try {
+    afterSubmit(await DB.saveStudent(currentUser, student), 'تم حفظ بيانات الطالب');
+    closeModal('student-edit-modal');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function deleteStudentForm() {
+  if (!editingStudent || !confirm(`حذف الطالب "${editingStudent.name}" نهائياً؟\nسجلات حضوره السابقة ستبقى. (يمكنك بدلاً من ذلك إلغاء علامة "طالب نشط")`)) return;
+  try {
+    afterSubmit(await DB.deleteStudent(editingStudent.id), 'تم حذف الطالب');
+    closeModal('student-edit-modal');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function importStudentsFile() {
+  const file = this.files[0];
+  this.value = '';
+  if (!file) return;
+  const { students, errors } = studentsFromCSV(await file.text());
+  if (!students.length) return toast(errors[0] || 'لا توجد بيانات صالحة في الملف', 'error');
+  const existing = new Set((raw.students || []).map(s => String(s.id)));
+  const updates = students.filter(s => existing.has(s.id)).length;
+  const msg = `سيتم استيراد ${students.length} طالب (${students.length - updates} جديد، ${updates} تحديث).` +
+    (errors.length ? `\n\nتم تجاهل ${errors.length} سطر:\n${errors.slice(0, 8).join('\n')}` : '') + '\n\nمتابعة؟';
+  if (!confirm(msg)) return;
+  showLoader(true);
+  try { afterSubmit(await DB.importStudents(currentUser, students), `تم استيراد ${students.length} طالب`); }
+  catch (e) { toast(e.message, 'error'); }
+  showLoader(false);
+}
+
+function downloadStudentsTemplate() {
+  const rows = (raw.students || []).length
+    ? raw.students.map(s => [s.id, s.name, s.shift || '', isCadre(s) ? 'كادر' : 'طالب', s.guardianName || '', studentPhone(s), s.newLevel || s.currentLevel || ''])
+    : [['1', 'اسم الطالب', 'صباحي', 'طالب', 'اسم ولي الأمر', '01000000000', 'مستوى أول']];
+  downloadCSV('الطلاب.csv', ['الكود', 'الاسم', 'الفترة', 'التصنيف', 'ولي الأمر', 'الهاتف', 'المستوى'], rows);
+}
+
+function openUserEditor(uid) {
+  const u = uid ? (raw.users || []).find(x => x.uid === uid) : null;
+  editingUser = u;
+  $('ue-name').value = u ? u.name || '' : '';
+  $('ue-username').value = u ? u.username || '' : '';
+  $('ue-username').disabled = !!u;
+  $('ue-password-group').classList.toggle('hidden', !!u);
+  $('ue-online-note').classList.toggle('hidden', !!u);
+  $('ue-password').value = '';
+  $('ue-role').value = u ? u.role || 'Teacher' : 'Teacher';
+  $('ue-balance').value = u ? (u.annualBalance ?? 21) : 21;
+  $('ue-report').checked = u ? !!u.canViewReport : false;
+  $('ue-active').checked = !u || u.active !== false;
+  openModal('user-edit-modal');
+}
+
+async function saveUserForm() {
+  const name = $('ue-name').value.trim();
+  const data = {
+    name, role: $('ue-role').value, annualBalance: +$('ue-balance').value || 0,
+    canViewReport: $('ue-report').checked, active: $('ue-active').checked
+  };
+  if (!name) return toast('الاسم مطلوب', 'warning');
+  if (editingUser && editingUser.uid === currentUser.uid && (data.role !== 'Admin' || !data.active)) {
+    return toast('لا يمكنك إزالة صلاحية المدير أو إيقاف حسابك أنت', 'warning');
+  }
+  showLoader(true);
+  try {
+    if (editingUser) {
+      afterSubmit(await DB.updateUserProfile(editingUser.uid, data), 'تم حفظ التعديلات');
+    } else {
+      const username = $('ue-username').value.trim();
+      const password = $('ue-password').value;
+      if (!/^[a-zA-Z0-9._-]{3,}$/.test(username)) throw new Error('اسم المستخدم بالإنجليزية فقط (3 أحرف على الأقل)');
+      if (password.length < 6) throw new Error('كلمة المرور 6 أحرف على الأقل');
+      if (!navigator.onLine) throw new Error('إنشاء مستخدم جديد يحتاج اتصالاً بالإنترنت');
+      await DB.createUserAccount(Object.assign({ username, password }, data));
+      toast(`تم إنشاء المستخدم ${username}`, 'success');
+    }
+    closeModal('user-edit-modal');
+  } catch (e) { toast(DB.translateError(e), 'error'); }
+  showLoader(false);
+}
+
+async function deleteRecord(idx) {
+  const r = adminRecordRows[idx];
+  if (!r || !confirm(`حذف سجل حضور يوم ${fmtDate(r.date)} (${(r.studentIds || []).length} طالب)؟`)) return;
+  try { afterSubmit(await DB.deleteAttendance(r._id), 'تم حذف السجل'); } catch (e) { toast(e.message, 'error'); }
+}
+
+async function deleteActivityRow(idx) {
+  const a = adminActivityRows[idx];
+  if (!a || !confirm(`حذف النشاط "${a.keyword}" من القائمة؟ (السجلات السابقة لن تتأثر)`)) return;
+  try { afterSubmit(await DB.deleteActivity(a._id), 'تم الحذف'); } catch (e) { toast(e.message, 'error'); }
+}
+
+async function exportBackupFile() {
+  if (!navigator.onLine && !confirm('أنت غير متصل. النسخة ستحتوي على البيانات المحفوظة على هذا الجهاز فقط. متابعة؟')) return;
+  showLoader(true);
+  try {
+    const backup = await DB.exportBackup();
+    const blob = new Blob([JSON.stringify(backup, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `masrbokra-backup-${getLocalToday()}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    toast('تم تحميل النسخة الاحتياطية', 'success');
+  } catch (e) { toast(DB.translateError(e), 'error'); }
+  showLoader(false);
+}
+
+async function importBackupFile() {
+  const file = this.files[0];
+  this.value = '';
+  if (!file) return;
+  let backup;
+  try { backup = JSON.parse(await file.text()); } catch (e) { return toast('الملف ليس JSON صالحاً', 'error'); }
+  const counts = Object.entries(backup.collections || {}).filter(([k]) => k !== 'users').map(([k, v]) => `${k}: ${v.length}`).join('\n');
+  if (!confirm(`سيتم استرجاع:\n${counts}\n\n(الحسابات لا تُسترجع من الملف)\nمتابعة؟`)) return;
+  showLoader(true);
+  try { const n = await DB.importBackup(backup); toast(`تم استرجاع ${n} سجل`, 'success'); }
+  catch (e) { toast(DB.translateError(e), 'error'); }
   showLoader(false);
 }
 
@@ -834,7 +1037,8 @@ function openStudentModal(s) {
 async function showStudentCard() {
   if (!currentStudent) return;
   const s = currentStudent;
-  try { await loadScript(LIBS.qrCode); } catch (e) { return toast('تعذر تحميل مولّد QR', 'error'); }
+  try { await loadScript(LIBS.qrCode); } catch (e) { /* */ }
+  if (typeof QRCode === 'undefined') return toast('مولّد QR يحتاج اتصالاً بالإنترنت أول مرة', 'warning');
   $('student-card-area').innerHTML = `
     <div class="id-card">
       <div class="qr" id="card-qr"></div>
@@ -873,7 +1077,7 @@ function openTeacherProfileModal(t) {
 function openMyInfo() {
   const d = dashboardData && dashboardData.data;
   if (!d || !d.teachersReport) return toast('جاري تحميل البيانات...', 'warning');
-  const mine = d.teachersReport.find(t => t.name === currentUser.name);
+  const mine = d.teachersReport.find(t => t.uid === currentUser.uid) || d.teachersReport.find(t => t.name === currentUser.name);
   if (mine) openTeacherProfileModal(Object.assign({ username: currentUser.username }, mine));
   else toast('لم يتم العثور على إحصائيات لك.', 'warning');
 }
@@ -942,45 +1146,6 @@ function exportTeachers() {
 function exportLeaves() {
   downloadCSV(`الإجازات_${stamp()}.csv`, ['المدرس', 'التاريخ', 'النوع', 'الحالة'],
     getAllLeaves(dashboardData.data).map(l => [l.teacher || currentUser.name, fmtDate(l.date), l.type || '', { Approved: 'مقبول', Rejected: 'مرفوض', Pending: 'قيد المراجعة' }[l.status] || l.status]));
-}
-
-/* ================= الإشعارات ================= */
-
-async function enableNotifications() {
-  if (!('Notification' in window)) return toast('المتصفح لا يدعم الإشعارات', 'warning');
-  const p = await Notification.requestPermission();
-  $('notify-btn').classList.add('hidden');
-  toast(p === 'granted' ? 'تم تفعيل الإشعارات' : 'لم يتم السماح بالإشعارات', p === 'granted' ? 'success' : 'warning');
-}
-
-async function notify(title, body) {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  try {
-    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
-    if (reg) reg.showNotification(title, { body, icon: 'icon-192x192.png', badge: 'icon-192x192.png', lang: 'ar', dir: 'rtl' });
-    else new Notification(title, { body, icon: 'icon-192x192.png' });
-  } catch (e) { /* تجاهل */ }
-}
-
-function checkForNotifications(d) {
-  if (usingCachedData) return;
-  const leaves = getAllLeaves(d);
-  if (isAdmin()) {
-    const count = d.pendingLeavesCount ?? leaves.filter(l => l.status === 'Pending').length;
-    const last = readJSON(STORAGE.lastPending, null);
-    if (last !== null && count > last) notify('طلب إجازة جديد', `يوجد ${count} طلب إجازة بانتظار المراجعة`);
-    writeJSON(STORAGE.lastPending, count);
-  } else {
-    const prev = readJSON(STORAGE.leaveStatuses, {});
-    const next = {};
-    leaves.forEach(l => {
-      next[l.id] = l.status;
-      if (prev[l.id] === 'Pending' && l.status !== 'Pending') {
-        notify('تم الرد على طلب الإجازة', `طلب ${fmtDate(l.date)}: ${l.status === 'Approved' ? 'مقبول ✅' : 'مرفوض ❌'}`);
-      }
-    });
-    writeJSON(STORAGE.leaveStatuses, Object.assign(prev, next));
-  }
 }
 
 /* ================= الوضع الليلي ================= */
@@ -1165,7 +1330,8 @@ function buildProgramsSection(settings, teachers, students, selectedProgs, hideT
 }
 
 async function renderReportCharts(d) {
-  try { await loadScript(LIBS.chart); } catch (e) { return; }
+  try { await loadScript(LIBS.chart); } catch (e) { /* */ }
+  if (typeof Chart === 'undefined') return;
   Chart.defaults.font.family = 'Tajawal, sans-serif';
   const progs = d.programs || [];
   ['report-chart-programs', 'report-chart-shifts'].forEach(id => { if (charts[id]) charts[id].destroy(); });
@@ -1235,14 +1401,52 @@ function toggleEditMode() {
   toast(editing ? 'تم إغلاق وضع التعديل اليدوي.' : 'وضع التعديل مفعل. التقرير بالكامل قابل للتعديل الآن.', editing ? '' : 'warning');
 }
 
+/* ================= الإشعارات (لحظية) ================= */
+
+async function enableNotifications() {
+  if (!('Notification' in window)) return toast('المتصفح لا يدعم الإشعارات', 'warning');
+  const p = await Notification.requestPermission();
+  $('notify-btn').classList.add('hidden');
+  toast(p === 'granted' ? 'تم تفعيل الإشعارات' : 'لم يتم السماح بالإشعارات', p === 'granted' ? 'success' : 'warning');
+}
+
+async function notify(title, body) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (reg) reg.showNotification(title, { body, icon: 'icon-192x192.png', badge: 'icon-192x192.png', lang: 'ar', dir: 'rtl' });
+    else new Notification(title, { body, icon: 'icon-192x192.png' });
+  } catch (e) { /* تجاهل */ }
+}
+
+let knownLeaves = null; // id -> status
+function checkLeaveNotifications(leaves) {
+  const next = new Map(leaves.map(l => [l.id, l.status]));
+  if (knownLeaves) {
+    leaves.forEach(l => {
+      const before = knownLeaves.get(l.id);
+      if (isAdmin() && before === undefined && l.status === 'Pending' && l.teacherUid !== currentUser.uid) {
+        notify('طلب إجازة جديد', `${l.teacher} — ${fmtDate(l.date)} (${l.type})`);
+      }
+      if (!isAdmin() && before === 'Pending' && l.status !== 'Pending') {
+        notify('تم الرد على طلب الإجازة', `طلب ${fmtDate(l.date)}: ${l.status === 'Approved' ? 'مقبول ✅' : 'مرفوض ❌'}`);
+      }
+    });
+  }
+  knownLeaves = next;
+}
+
 /* ================= ربط الأحداث ================= */
 
 const ACTIONS = {
   'logout': () => { if (confirm('هل تريد تسجيل الخروج؟')) logout(); },
   'toggle-theme': toggleTheme,
+  'show-setup': () => { $('login-form').classList.add('hidden'); $('setup-form').classList.remove('hidden'); },
+  'hide-setup': () => { $('setup-form').classList.add('hidden'); $('login-form').classList.remove('hidden'); },
   'go-leaves': () => switchView('leaves'),
   'switch-view': (el) => switchView(el.dataset.view),
   'sub-tab': (el) => switchSubTab(el.dataset.tab),
+  'admin-tab': (el) => switchAdminTab(el.dataset.tab),
   'open-modal': (el) => openModal(el.dataset.modal),
   'close-modal': (el) => closeModal(el.closest('.modal').id),
   'my-info': openMyInfo,
@@ -1263,6 +1467,7 @@ const ACTIONS = {
   'submit-leave-request': submitLeaveRequest,
   'manage-leave': (el) => manageLeave(el.dataset.id, el.dataset.status),
   'update-level': updateStudentLevel,
+  'change-password': changePassword,
   'student-card': showStudentCard,
   'print-card': printCard,
   'student-filter': (el) => toggleStudentFilter(el.dataset.filter),
@@ -1289,7 +1494,21 @@ const ACTIONS = {
   'toggle-edit': toggleEditMode,
   'add-image-slot': (el) => addDynamicImageSlot(el.dataset.target),
   'remove-section': (el) => { const s = $(el.dataset.target); if (s && confirm('حذف هذا القسم من التقرير؟')) s.remove(); },
-  'pick-report-image': (el) => { currentReportImageBox = el; $('report-image-input').click(); }
+  'pick-report-image': (el) => { currentReportImageBox = el; $('report-image-input').click(); },
+  // الإدارة
+  'new-student': () => openStudentEditor(null),
+  'edit-student': (el) => openStudentEditor(adminStudentRows[+el.dataset.idx]),
+  'save-student': saveStudentForm,
+  'delete-student': deleteStudentForm,
+  'import-students': () => $('students-csv-input').click(),
+  'students-template': downloadStudentsTemplate,
+  'new-user': () => openUserEditor(null),
+  'edit-user': (el) => openUserEditor(el.dataset.uid),
+  'save-user': saveUserForm,
+  'delete-record': (el) => deleteRecord(+el.dataset.idx),
+  'delete-activity': (el) => deleteActivityRow(+el.dataset.idx),
+  'export-backup': exportBackupFile,
+  'import-backup': () => $('backup-input').click()
 };
 
 function bindEvents() {
@@ -1299,10 +1518,8 @@ function bindEvents() {
       e.preventDefault();
       ACTIONS[el.dataset.action](el, e);
     }
-    // إغلاق القوائم المنسدلة عند الضغط خارجها
     if (!e.target.closest('#teacher-dropdown-container')) $('teacher-list-upward').classList.remove('show');
     if (!e.target.closest('#search-student-name, #search-student-dropdown')) $('search-student-dropdown').classList.remove('show');
-    // إغلاق النافذة عند الضغط على الخلفية
     if (e.target.classList && e.target.classList.contains('modal')) closeModal(e.target.id);
   });
 
@@ -1317,6 +1534,7 @@ function bindEvents() {
   });
 
   $('login-form').addEventListener('submit', handleLogin);
+  $('setup-form').addEventListener('submit', handleSetup);
   $('search-student-name').addEventListener('input', handleStudentSearch);
   $('search-student-name').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
@@ -1328,23 +1546,20 @@ function bindEvents() {
   $('att-student-ids').addEventListener('input', updateIdsCount);
   $('student-search').addEventListener('input', renderStudentsTable);
   $('teacher-search').addEventListener('input', () => filterTable('teacher-search', 'table-teachers-report'));
+  $('admin-student-search').addEventListener('input', renderAdmin);
   $('absence-threshold').addEventListener('input', renderAbsenceTable);
   $('perf-program').addEventListener('change', renderKeywords);
   $('narrative-toggle').addEventListener('change', generateAnalyticalReport);
   $('report-image-input').addEventListener('change', onReportImageChosen);
+  $('students-csv-input').addEventListener('change', importStudentsFile);
+  $('backup-input').addEventListener('change', importBackupFile);
 
-  window.addEventListener('online', () => { updateOfflineBanner(); flushQueue(); });
+  window.addEventListener('online', updateOfflineBanner);
   window.addEventListener('offline', updateOfflineBanner);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && currentUser && Date.now() - lastFetchAt > REFRESH_AFTER_MS) {
-      fetchDashboard();
-      flushQueue();
-    }
-  });
 }
 
 function renderProgramChips() {
-  const remembered = new Set(readJSON(STORAGE.lastProgs, []));
+  const remembered = new Set(JSON.parse(localStorage.getItem(STORAGE.lastProgs) || '[]'));
   $('prog-chips').innerHTML = PROGRAMS_LIST.map(p =>
     `<button type="button" class="chip ${remembered.has(p.name) ? 'selected' : ''}" data-action="toggle-chip" data-val="${esc(p.name)}"><i class="fas ${p.icon}" style="color: ${p.color};"></i> ${esc(p.name)}</button>`
   ).join('');
@@ -1357,34 +1572,37 @@ function init() {
   const today = getLocalToday();
   ['att-date', 'manual-leave-date', 'req-leave-date', 'perf-date'].forEach(id => { $(id).value = today; });
   setRange(today, today);
-  if (currentUser) initApp();
-  else $('login-screen').style.display = 'flex';
+  updateOfflineBanner();
+
+  if (!DB.isConfigured) return showLogin();
+  showLoader(true);
+  DB.onPendingWritesChange(n => { pendingCount = n; updateOfflineBanner(); });
+  DB.onWriteError((msg) => toast('تعذر رفع عملية محفوظة: ' + msg, 'error'));
+  DB.watchSession(onSession);
 }
 
-document.addEventListener('DOMContentLoaded', init);
+init();
 
 /* ================= Service Worker ================= */
 
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('sw.js').then(reg => {
-      reg.update();
-      reg.addEventListener('updatefound', () => {
-        const nw = reg.installing;
-        nw.addEventListener('statechange', () => {
-          if (nw.state === 'installed' && navigator.serviceWorker.controller) nw.postMessage({ action: 'SKIP_WAITING' });
-        });
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    if (!reg) return;
+    reg.update();
+    reg.addEventListener('updatefound', () => {
+      const nw = reg.installing;
+      nw.addEventListener('statechange', () => {
+        if (nw.state === 'installed' && navigator.serviceWorker.controller) nw.postMessage({ action: 'SKIP_WAITING' });
       });
-    }).catch(err => console.warn('SW registration failed', err));
-
-    let refreshing = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (refreshing) return;
-      // لا نعيد التحميل أثناء تعديل تقرير أو وجود بيانات مكتوبة لم تُرسل
-      const busy = $('smart-report-container').getAttribute('contenteditable') === 'true' || getIds().length > 0;
-      if (busy) { toast('يتوفر تحديث جديد، سيُطبق عند إعادة فتح التطبيق'); return; }
-      refreshing = true;
-      window.location.reload();
     });
+  }).catch(err => console.warn('SW registration failed', err));
+
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing) return;
+    const busy = $('smart-report-container').getAttribute('contenteditable') === 'true' || getIds().length > 0;
+    if (busy) { toast('يتوفر تحديث جديد، سيُطبق عند إعادة فتح التطبيق'); return; }
+    refreshing = true;
+    window.location.reload();
   });
 }

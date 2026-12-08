@@ -1,5 +1,5 @@
 // غيّر رقم الإصدار عند أي تحديث للملفات ليتم مسح الكاش القديم
-const CACHE_NAME = 'masrbokra-v6.0';
+const CACHE_NAME = 'masrbokra-v7.0';
 const RUNTIME_CACHE = 'masrbokra-runtime-v1';
 
 // ملفات التطبيق الأساسية ليعمل بدون إنترنت
@@ -8,6 +8,10 @@ const APP_SHELL = [
   './index.html',
   './css/style.css',
   './js/app.js',
+  './js/data.js',
+  './js/logic.js',
+  './js/firebase-config.js',
+  './js/vendor/firebase.js',
   './manifest.json',
   './logo.jpg',
   './icon-192x192.png',
@@ -32,7 +36,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET') return; // طلبات Google Apps Script (POST) لا تُخزن
+  if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
   // المكتبات والخطوط: من الكاش أولاً ثم التحديث في الخلفية
@@ -95,7 +99,7 @@ self.addEventListener('notificationclick', (event) => {
   );
 });
 
-// جاهز لاستقبال إشعارات Push من خادم (انظر backend/README.md)
+// جاهز لاستقبال إشعارات Push (Firebase Cloud Messaging) مستقبلاً
 self.addEventListener('push', (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch (e) { data = { body: event.data && event.data.text() }; }

@@ -1,0 +1,315 @@
+/* =========================================================
+   طبقة البيانات: Firebase Auth + Cloud Firestore
+   - Firestore يحتفظ بنسخة كاملة على الجهاز (persistentLocalCache)
+     فالقراءة تعمل بدون إنترنت، والكتابة تُحفظ محلياً وتُرسل تلقائياً.
+   - كل "أوامر السيرفر" القديمة أصبحت دوال هنا + حسابات في logic.js
+   ========================================================= */
+import {
+  initializeApp, deleteApp,
+  initializeAuth, getAuth, indexedDBLocalPersistence, browserLocalPersistence,
+  signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged,
+  updatePassword, reauthenticateWithCredential, EmailAuthProvider, connectAuthEmulator,
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
+  query, where, onSnapshot, writeBatch, serverTimestamp, connectFirestoreEmulator
+} from './vendor/firebase.js';
+import { firebaseConfig, USERNAME_DOMAIN } from './firebase-config.js';
+
+export const isConfigured = !!firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith('PUT-');
+
+let app, auth, db;
+let useEmulator = false;
+if (isConfigured) {
+  app = initializeApp(firebaseConfig);
+  auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
+  db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+
+  // للتطوير والاختبار فقط: التشغيل على Firebase Emulator من جهاز المطور (localhost?emulator=1)
+  const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+  useEmulator = isLocal && new URLSearchParams(location.search).has('emulator');
+  if (useEmulator) {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  }
+}
+
+/* ---------------- تتبع الكتابات المعلقة ---------------- */
+
+let pendingWrites = 0;
+const pendingListeners = new Set();
+export function onPendingWritesChange(fn) { pendingListeners.add(fn); fn(pendingWrites); return () => pendingListeners.delete(fn); }
+function setPending(delta) { pendingWrites += delta; pendingListeners.forEach(fn => fn(pendingWrites)); }
+
+const errorListeners = new Set();
+export function onWriteError(fn) { errorListeners.add(fn); }
+
+/**
+ * تنفيذ كتابة بدون انتظار الخادم:
+ * Firestore يطبقها على النسخة المحلية فوراً، ويُكمل الإرسال عند توفر الإنترنت.
+ * ننتظر لحظة قصيرة فقط لنعرف هل وصلت للخادم أم حُفظت محلياً.
+ * @returns {Promise<'synced'|'local'>}
+ */
+async function write(promiseFactory, label) {
+  setPending(1);
+  let settled = false; // هل أخبرنا المستخدم بالنتيجة بالفعل؟
+  const p = Promise.resolve().then(promiseFactory);
+  p.then(() => setPending(-1), (err) => {
+    setPending(-1);
+    console.error(label, err);
+    // إذا رُفضت الكتابة بعد أن قلنا "تم الحفظ محلياً" نُبلغ المستخدم
+    if (settled) errorListeners.forEach(fn => fn(translateError(err), label));
+  });
+  try {
+    return await Promise.race([p.then(() => 'synced'), new Promise(r => setTimeout(() => r('local'), 1500))]);
+  } catch (err) {
+    throw new Error(translateError(err));
+  } finally {
+    settled = true;
+  }
+}
+
+export function translateError(err) {
+  const code = (err && err.code) || '';
+  const map = {
+    'permission-denied': 'ليس لديك صلاحية لهذه العملية',
+    'auth/invalid-credential': 'اسم المستخدم أو كلمة المرور غير صحيحة',
+    'auth/wrong-password': 'اسم المستخدم أو كلمة المرور غير صحيحة',
+    'auth/user-not-found': 'اسم المستخدم أو كلمة المرور غير صحيحة',
+    'auth/invalid-email': 'اسم المستخدم غير صالح (حروف إنجليزية وأرقام فقط)',
+    'auth/too-many-requests': 'محاولات كثيرة، حاول بعد قليل',
+    'auth/network-request-failed': 'لا يوجد اتصال بالإنترنت (تسجيل الدخول لأول مرة يحتاج إنترنت)',
+    'auth/email-already-in-use': 'اسم المستخدم مستخدم بالفعل',
+    'auth/weak-password': 'كلمة المرور ضعيفة (6 أحرف على الأقل)',
+    'auth/requires-recent-login': 'يرجى تسجيل الخروج والدخول مرة أخرى ثم المحاولة',
+    'unavailable': 'لا يوجد اتصال بالإنترنت'
+  };
+  return map[code] || (err && err.message) || 'حدث خطأ غير متوقع';
+}
+
+/* ---------------- المستخدمون والدخول ---------------- */
+
+export function usernameToEmail(username) {
+  const u = String(username).trim().toLowerCase();
+  return u.includes('@') ? u : `${u}@${USERNAME_DOMAIN}`;
+}
+
+export async function login(username, password) {
+  await signInWithEmailAndPassword(auth, usernameToEmail(username), password);
+}
+
+export function logout() { return signOut(auth); }
+export function isSignedIn() { return !!(auth && auth.currentUser); }
+
+/** يستدعي fn بالملف الشخصي للمستخدم أو null. يعمل بدون إنترنت من النسخة المحفوظة. */
+export function watchSession(fn) {
+  let unsubProfile = null;
+  return onAuthStateChanged(auth, (user) => {
+    if (unsubProfile) { unsubProfile(); unsubProfile = null; }
+    if (!user) return fn(null);
+    unsubProfile = onSnapshot(doc(db, 'users', user.uid), { includeMetadataChanges: true }, (snap) => {
+      if (!snap.exists()) return fn({ uid: user.uid, missingProfile: true, fromCache: snap.metadata.fromCache });
+      // ملف لم يصل للخادم بعد (مثل لحظة إنشاء أول مدير): ننتظر تأكيده قبل بدء الاشتراكات
+      if (snap.metadata.hasPendingWrites) return;
+      fn(Object.assign({ uid: user.uid }, snap.data()));
+    }, (err) => fn({ uid: user.uid, missingProfile: true, error: translateError(err) }));
+  });
+}
+
+export async function isSetupDone() {
+  const snap = await getDoc(doc(db, 'meta', 'setup'));
+  return snap.exists();
+}
+
+/** إنشاء أول مدير للمنظومة (مرة واحدة فقط، تمنعها قواعد الأمان بعد ذلك) */
+export async function setupFirstAdmin({ username, name, password }) {
+  const cred = await createUserWithEmailAndPassword(auth, usernameToEmail(username), password);
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'users', cred.user.uid), {
+    username: username.toLowerCase(), name, role: 'Admin', canViewReport: true,
+    annualBalance: 21, active: true, createdAt: serverTimestamp()
+  });
+  batch.set(doc(db, 'meta', 'setup'), { by: cred.user.uid, at: serverTimestamp() });
+  await batch.commit();
+}
+
+/**
+ * إنشاء حساب مستخدم جديد بواسطة المدير.
+ * نستخدم نسخة ثانية من Firebase حتى لا يُسجَّل خروج المدير.
+ */
+export async function createUserAccount({ username, name, password, role, annualBalance, canViewReport }) {
+  const secondary = initializeApp(firebaseConfig, 'secondary-' + Date.now());
+  try {
+    const secAuth = getAuth(secondary);
+    if (useEmulator) connectAuthEmulator(secAuth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    const cred = await createUserWithEmailAndPassword(secAuth, usernameToEmail(username), password);
+    await signOut(secAuth);
+    await setDoc(doc(db, 'users', cred.user.uid), {
+      username: username.toLowerCase(), name, role, annualBalance: +annualBalance || 0,
+      canViewReport: !!canViewReport, active: true, createdAt: serverTimestamp()
+    });
+    return cred.user.uid;
+  } finally {
+    deleteApp(secondary).catch(() => {});
+  }
+}
+
+export function updateUserProfile(uid, data) {
+  return write(() => updateDoc(doc(db, 'users', uid), Object.assign({}, data, { updatedAt: serverTimestamp() })), 'updateUser');
+}
+
+export async function changeMyPassword(oldPassword, newPassword) {
+  const user = auth.currentUser;
+  await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, oldPassword));
+  await updatePassword(user, newPassword);
+}
+
+/* ---------------- الاشتراك في البيانات (لحظي + بدون إنترنت) ---------------- */
+
+/** اشتراك لحظي مع إعادة المحاولة إذا رُفض (مثلاً قبل وصول صلاحيات المستخدم للخادم) */
+function watch(q, fn, onError) {
+  let unsub = null, timer = null, stopped = false, tries = 0;
+  const start = () => {
+    unsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+      tries = 0;
+      fn(snap.docs.map(d => Object.assign({ _id: d.id }, d.data())), { fromCache: snap.metadata.fromCache, pending: snap.metadata.hasPendingWrites });
+    }, (err) => {
+      if (stopped) return;
+      tries++;
+      if (tries <= 4) timer = setTimeout(start, 1000 * tries);
+      else { console.error(err); onError && onError(translateError(err)); }
+    });
+  };
+  start();
+  return () => { stopped = true; clearTimeout(timer); if (unsub) unsub(); };
+}
+
+export const watchUsers = (fn, e) => watch(collection(db, 'users'), rows => fn(rows.map(r => Object.assign({ uid: r._id }, r))), e);
+export const watchStudents = (fn, e) => watch(collection(db, 'students'), fn, e);
+export const watchActivities = (fn, e) => watch(collection(db, 'activities'), fn, e);
+
+export function watchLeaves(me, fn, e) {
+  const q = me.role === 'Admin'
+    ? collection(db, 'leaves')
+    : query(collection(db, 'leaves'), where('teacherUid', '==', me.uid));
+  return watch(q, rows => fn(rows.map(r => Object.assign({ id: r._id }, r))), e);
+}
+
+function rangeQuery(name, start, end) {
+  const c = collection(db, name);
+  const conds = [];
+  if (start) conds.push(where('date', '>=', start));
+  if (end) conds.push(where('date', '<=', end));
+  return conds.length ? query(c, ...conds) : c;
+}
+export const watchAttendance = (start, end, fn, e) => watch(rangeQuery('attendance', start, end), fn, e);
+export const watchPerformance = (start, end, fn, e) => watch(rangeQuery('performance', start, end), fn, e);
+
+/* ---------------- الأوامر (كانت في السيرفر) ---------------- */
+
+export function submitAttendance(me, { date, studentIds, programs, teachers }) {
+  return write(() => addDoc(collection(db, 'attendance'), {
+    date, studentIds, programs,
+    teacherNames: teachers.map(t => t.name),
+    teacherUids: teachers.map(t => t.uid).filter(Boolean),
+    createdBy: me.uid, createdByName: me.name, createdAt: serverTimestamp()
+  }), 'submitAttendance');
+}
+
+export function deleteAttendance(id) {
+  return write(() => deleteDoc(doc(db, 'attendance', id)), 'deleteAttendance');
+}
+
+export function submitPerformance(me, { date, program, items, notes, newActivity }) {
+  return write(async () => {
+    const batch = writeBatch(db);
+    if (newActivity) batch.set(doc(collection(db, 'activities')), { program, keyword: newActivity.keyword, level: newActivity.level || '', createdBy: me.uid, createdAt: serverTimestamp() });
+    batch.set(doc(collection(db, 'performance')), {
+      date, program, items, notes: notes || '',
+      teacher: me.name, teacherUid: me.uid, createdBy: me.uid, createdAt: serverTimestamp()
+    });
+    await batch.commit();
+  }, 'submitPerformance');
+}
+
+export function requestLeave(me, { date, type }) {
+  return write(() => addDoc(collection(db, 'leaves'), {
+    teacherUid: me.uid, teacher: me.name, date, type, status: 'Pending',
+    createdBy: me.uid, createdAt: serverTimestamp()
+  }), 'requestLeave');
+}
+
+export function addManualLeave(me, { teacher, date, type }) {
+  return write(() => addDoc(collection(db, 'leaves'), {
+    teacherUid: teacher.uid || '', teacher: teacher.name, date, type, status: 'Approved',
+    createdBy: me.uid, decidedBy: me.name, createdAt: serverTimestamp(), decidedAt: serverTimestamp()
+  }), 'addManualLeave');
+}
+
+export function setLeaveStatus(me, id, status) {
+  return write(() => updateDoc(doc(db, 'leaves', id), { status, decidedBy: me.name, decidedAt: serverTimestamp() }), 'manageLeave');
+}
+
+export function updateStudentLevel(me, id, level) {
+  return write(() => updateDoc(doc(db, 'students', String(id)), { newLevel: level, updatedBy: me.uid, updatedAt: serverTimestamp() }), 'updateStudentLevel');
+}
+
+export function saveStudent(me, student) {
+  const data = Object.assign({}, student, { id: String(student.id), updatedBy: me.uid, updatedAt: serverTimestamp() });
+  delete data._id;
+  return write(() => setDoc(doc(db, 'students', data.id), data, { merge: true }), 'saveStudent');
+}
+
+export function deleteStudent(id) {
+  return write(() => deleteDoc(doc(db, 'students', String(id))), 'deleteStudent');
+}
+
+/** كتابة مجموعة كبيرة على دفعات (حد Firestore 500 عملية للدفعة) */
+async function batchedSet(entries) {
+  for (let i = 0; i < entries.length; i += 400) {
+    const batch = writeBatch(db);
+    entries.slice(i, i + 400).forEach(([ref, data]) => batch.set(ref, data, { merge: true }));
+    await batch.commit();
+  }
+}
+
+export function importStudents(me, students) {
+  return write(() => batchedSet(students.map(s => [doc(db, 'students', String(s.id)), Object.assign({}, s, { id: String(s.id), active: true, updatedBy: me.uid, updatedAt: serverTimestamp() })])), 'importStudents');
+}
+
+export function deleteActivity(id) {
+  return write(() => deleteDoc(doc(db, 'activities', id)), 'deleteActivity');
+}
+
+/* ---------------- النسخ الاحتياطي ---------------- */
+
+const BACKUP_COLLECTIONS = ['users', 'students', 'activities', 'attendance', 'performance', 'leaves'];
+
+export async function exportBackup() {
+  const out = { app: 'masrbokra', version: 1, exportedAt: new Date().toISOString(), collections: {} };
+  for (const name of BACKUP_COLLECTIONS) {
+    const snap = await getDocs(collection(db, name));
+    out.collections[name] = snap.docs.map(d => {
+      const data = d.data();
+      for (const k of Object.keys(data)) if (data[k] && typeof data[k].toDate === 'function') data[k] = data[k].toDate().toISOString();
+      return Object.assign({ _id: d.id }, data);
+    });
+  }
+  return out;
+}
+
+/** استرجاع نسخة احتياطية (أو بيانات منقولة من Google Sheets بنفس الصيغة) */
+export async function importBackup(backup) {
+  if (!backup || !backup.collections) throw new Error('ملف غير صالح');
+  const entries = [];
+  for (const name of BACKUP_COLLECTIONS) {
+    if (name === 'users') continue; // الحسابات تُنشأ من شاشة المستخدمين فقط
+    for (const row of backup.collections[name] || []) {
+      const data = Object.assign({}, row);
+      const id = data._id || (name === 'students' ? String(data.id) : null);
+      delete data._id;
+      entries.push([id ? doc(db, name, String(id)) : doc(collection(db, name)), data]);
+    }
+  }
+  await batchedSet(entries);
+  return entries.length;
+}

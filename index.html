@@ -43,6 +43,19 @@
       تسجيل الدخول <i class="fas fa-sign-in-alt"></i>
     </button>
     <p id="login-error" class="hidden" style="color: var(--danger); font-size: 14px; font-weight: bold; margin-top: 15px;">خطأ في البيانات</p>
+    <p id="config-warning" class="hidden" style="color: var(--danger); font-size: 13px; font-weight: bold; margin-top: 15px;">لم يتم ربط التطبيق بمشروع Firebase بعد. أضف الإعدادات في الملف js/firebase-config.js</p>
+    <button type="button" id="setup-link" class="btn btn-outline hidden" data-action="show-setup" style="margin-top: 12px; font-size: 14px;">إعداد المنظومة لأول مرة <i class="fas fa-tools"></i></button>
+  </form>
+  <form class="login-box hidden" id="setup-form" autocomplete="off">
+    <i class="fas fa-user-shield fa-3x text-primary" style="margin-bottom: 10px;"></i>
+    <h2>إنشاء حساب المدير</h2>
+    <p>يتم هذا مرة واحدة فقط عند بدء استخدام المنظومة</p>
+    <div class="input-group"><input type="text" id="setup-name" class="input-field" placeholder="الاسم الظاهر (مثال: محمد)" aria-label="الاسم"></div>
+    <div class="input-group"><input type="text" id="setup-username" class="input-field" placeholder="اسم المستخدم بالإنجليزية (مثال: admin)" aria-label="اسم المستخدم" dir="ltr"></div>
+    <div class="input-group"><input type="password" id="setup-password" class="input-field" placeholder="كلمة المرور (6 أحرف على الأقل)" aria-label="كلمة المرور" autocomplete="new-password"></div>
+    <button type="submit" class="btn btn-primary">إنشاء الحساب <i class="fas fa-check"></i></button>
+    <button type="button" class="btn btn-outline" data-action="hide-setup" style="margin-top: 10px;">رجوع</button>
+    <p id="setup-error" class="hidden" style="color: var(--danger); font-size: 14px; font-weight: bold; margin-top: 15px;"></p>
   </form>
 </div>
 
@@ -60,6 +73,7 @@
       <button id="admin-pending-badge" class="bell hidden" data-action="go-leaves" aria-label="طلبات الإجازة المعلقة">
         <i class="fas fa-bell"></i><span class="count" id="header-pending-count">0</span>
       </button>
+      <button class="icon-btn" data-action="open-modal" data-modal="password-modal" aria-label="تغيير كلمة المرور" title="تغيير كلمة المرور"><i class="fas fa-key"></i></button>
       <button class="icon-btn" data-action="toggle-theme" aria-label="تبديل الوضع الليلي" title="الوضع الليلي"><i class="fas fa-moon" id="theme-icon"></i></button>
       <button class="icon-btn danger" data-action="logout" aria-label="تسجيل الخروج" title="تسجيل الخروج"><i class="fas fa-power-off"></i></button>
     </div>
@@ -322,13 +336,102 @@
         </div>
       </div>
     </section>
+
+    <!-- ===== الإدارة (للمدير) ===== -->
+    <section id="view-admin" class="view hidden">
+      <div class="sub-tabs" role="tablist">
+        <button class="sub-tab-btn admin-tab active" data-action="admin-tab" data-tab="students">الطلاب</button>
+        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="users">المستخدمون</button>
+        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="records">السجلات</button>
+        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="activities">الأنشطة</button>
+        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="backup">النسخ</button>
+      </div>
+
+      <div id="admin-view-students" class="admin-view">
+        <div class="card">
+          <div class="card-title">
+            <span><i class="fas fa-user-graduate"></i> بيانات الطلاب</span>
+            <span class="actions"><span id="admin-students-count" class="badge" style="background: var(--primary); color: white; font-size: 13px; padding: 5px 12px;">0</span></span>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" data-action="new-student"><i class="fas fa-plus"></i> طالب جديد</button>
+            <button class="btn btn-outline primary" data-action="import-students"><i class="fas fa-file-import"></i> استيراد CSV</button>
+            <button class="btn btn-outline" data-action="students-template"><i class="fas fa-file-csv"></i> نموذج CSV</button>
+          </div>
+          <input type="file" id="students-csv-input" accept=".csv,text/csv,text/plain" class="hidden">
+          <div class="search-box">
+            <i class="fas fa-search"></i>
+            <input type="search" id="admin-student-search" class="input-field" placeholder="ابحث بالاسم أو الكود..." aria-label="بحث الطلاب">
+          </div>
+          <div class="table-container">
+            <table id="table-admin-students">
+              <thead><tr><th style="width:18%">الكود</th><th style="width:47%">الاسم</th><th style="width:20%">الفترة</th><th style="width:15%"></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="admin-view-users" class="admin-view hidden">
+        <div class="card">
+          <div class="card-title"><i class="fas fa-users-cog"></i> المستخدمون والمدرسون</div>
+          <button class="btn btn-primary" data-action="new-user" style="margin-bottom: 15px;"><i class="fas fa-user-plus"></i> مستخدم جديد</button>
+          <div class="table-container">
+            <table id="table-admin-users">
+              <thead><tr><th style="width:35%">الاسم</th><th style="width:25%">المستخدم</th><th style="width:20%">الصلاحية</th><th style="width:20%">الرصيد</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="muted-note">لإعادة تعيين كلمة مرور مستخدم نسيها: من Firebase Console ← Authentication. ويمكن لكل مستخدم تغيير كلمة مروره من زر المفتاح أعلى الشاشة.</p>
+        </div>
+      </div>
+
+      <div id="admin-view-records" class="admin-view hidden">
+        <div class="card">
+          <div class="card-title"><i class="fas fa-list-check"></i> سجلات الحضور في الفترة المختارة</div>
+          <p class="muted-note">تتبع الفترة المحددة في صفحة التقارير. يمكنك حذف سجل أُدخل بالخطأ ثم إعادة تسجيله.</p>
+          <div class="table-container">
+            <table id="table-admin-records">
+              <thead><tr><th style="width:22%">التاريخ</th><th style="width:30%">البرامج</th><th style="width:30%">بواسطة</th><th style="width:18%">طلاب</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="admin-view-activities" class="admin-view hidden">
+        <div class="card">
+          <div class="card-title"><i class="fas fa-tasks"></i> قائمة الأنشطة لكل برنامج</div>
+          <p class="muted-note">تُضاف الأنشطة تلقائياً من نافذة "تسجيل الأداء اليومي".</p>
+          <div class="table-container">
+            <table id="table-admin-activities">
+              <thead><tr><th style="width:25%">البرنامج</th><th style="width:25%">المستوى</th><th style="width:35%">النشاط</th><th style="width:15%"></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="admin-view-backup" class="admin-view hidden">
+        <div class="card">
+          <div class="card-title"><i class="fas fa-database"></i> النسخ الاحتياطي</div>
+          <p class="muted-note">تحميل نسخة كاملة من قاعدة البيانات (JSON) للاحتفاظ بها، أو استرجاع نسخة سابقة. الاسترجاع يضيف ويحدّث ولا يحذف شيئاً.</p>
+          <div class="btn-row">
+            <button class="btn btn-success" data-action="export-backup"><i class="fas fa-download"></i> تحميل نسخة</button>
+            <button class="btn btn-outline primary" data-action="import-backup"><i class="fas fa-upload"></i> استرجاع نسخة</button>
+          </div>
+          <input type="file" id="backup-input" accept=".json,application/json" class="hidden">
+        </div>
+      </div>
+    </section>
   </main>
 
   <nav class="bottom-nav" aria-label="القائمة الرئيسية">
     <button class="nav-item active" data-action="switch-view" data-view="home"><i class="fas fa-home"></i><span>الرئيسية</span></button>
     <button class="nav-item" data-action="switch-view" data-view="reports"><i class="fas fa-chart-pie"></i><span>التقارير</span></button>
     <button class="nav-item" data-action="switch-view" data-view="leaves" id="nav-leaves"><i class="fas fa-calendar-alt"></i><span>الإجازات</span></button>
-    <button class="nav-item hidden" data-action="switch-view" data-view="general" id="nav-general"><i class="fas fa-file-contract"></i><span>تقرير الإدارة</span></button>
+    <button class="nav-item hidden" data-action="switch-view" data-view="general" id="nav-general"><i class="fas fa-file-contract"></i><span>التقرير</span></button>
+    <button class="nav-item hidden" data-action="switch-view" data-view="admin" id="nav-admin"><i class="fas fa-cogs"></i><span>الإدارة</span></button>
   </nav>
 </div>
 
@@ -476,6 +579,51 @@
   </div>
 </div>
 
-<script src="js/app.js"></script>
+<div class="modal" id="student-edit-modal" role="dialog" aria-modal="true">
+  <div class="modal-content">
+    <button class="close-modal" data-action="close-modal" aria-label="إغلاق"><i class="fas fa-times"></i></button>
+    <h3 style="margin-top: 0;" id="student-edit-title"><i class="fas fa-user-graduate text-primary"></i> بيانات الطالب</h3>
+    <div class="input-group"><label for="se-id">الكود</label><input type="text" id="se-id" class="input-field" dir="ltr"></div>
+    <div class="input-group"><label for="se-name">الاسم</label><input type="text" id="se-name" class="input-field"></div>
+    <div class="input-group"><label for="se-shift">الفترة</label><select id="se-shift" class="input-field"><option value="صباحي">صباحي</option><option value="مسائي">مسائي</option><option value="">غير محدد</option></select></div>
+    <div class="input-group"><label for="se-type">التصنيف</label><select id="se-type" class="input-field"><option value="طالب">طالب</option><option value="كادر">كادر</option></select></div>
+    <div class="input-group"><label for="se-level">المستوى</label><input type="text" id="se-level" class="input-field"></div>
+    <div class="input-group"><label for="se-guardian">ولي الأمر</label><input type="text" id="se-guardian" class="input-field"></div>
+    <div class="input-group"><label for="se-phone">هاتف ولي الأمر</label><input type="tel" id="se-phone" class="input-field" dir="ltr"></div>
+    <label style="display:flex; gap:8px; align-items:center; font-weight:700; margin-bottom: 15px;"><input type="checkbox" id="se-active" checked style="width:18px;height:18px;"> طالب نشط (يظهر في البحث والمتابعة)</label>
+    <div class="btn-row">
+      <button class="btn btn-primary" data-action="save-student"><i class="fas fa-save"></i> حفظ</button>
+      <button class="btn btn-danger" id="se-delete" data-action="delete-student"><i class="fas fa-trash"></i> حذف</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="user-edit-modal" role="dialog" aria-modal="true">
+  <div class="modal-content">
+    <button class="close-modal" data-action="close-modal" aria-label="إغلاق"><i class="fas fa-times"></i></button>
+    <h3 style="margin-top: 0;" id="user-edit-title"><i class="fas fa-user-cog text-primary"></i> بيانات المستخدم</h3>
+    <div class="input-group"><label for="ue-name">الاسم الظاهر</label><input type="text" id="ue-name" class="input-field"></div>
+    <div class="input-group"><label for="ue-username">اسم المستخدم (إنجليزي)</label><input type="text" id="ue-username" class="input-field" dir="ltr" autocomplete="off"></div>
+    <div class="input-group" id="ue-password-group"><label for="ue-password">كلمة المرور</label><input type="text" id="ue-password" class="input-field" dir="ltr" autocomplete="new-password" placeholder="6 أحرف على الأقل"></div>
+    <div class="input-group"><label for="ue-role">الصلاحية</label><select id="ue-role" class="input-field"><option value="Teacher">مدرس</option><option value="Admin">مدير</option></select></div>
+    <div class="input-group"><label for="ue-balance">رصيد الإجازات السنوي</label><input type="number" id="ue-balance" class="input-field" min="0" value="21"></div>
+    <label style="display:flex; gap:8px; align-items:center; font-weight:700; margin-bottom: 10px;"><input type="checkbox" id="ue-report" style="width:18px;height:18px;"> يرى "تقرير الإدارة"</label>
+    <label style="display:flex; gap:8px; align-items:center; font-weight:700; margin-bottom: 15px;"><input type="checkbox" id="ue-active" checked style="width:18px;height:18px;"> الحساب مفعّل</label>
+    <button class="btn btn-primary" data-action="save-user"><i class="fas fa-save"></i> حفظ</button>
+    <p class="muted-note" id="ue-online-note">إنشاء مستخدم جديد يحتاج اتصالاً بالإنترنت.</p>
+  </div>
+</div>
+
+<div class="modal" id="password-modal" role="dialog" aria-modal="true">
+  <div class="modal-content">
+    <button class="close-modal" data-action="close-modal" aria-label="إغلاق"><i class="fas fa-times"></i></button>
+    <h3 style="margin-top: 0;"><i class="fas fa-key text-primary"></i> تغيير كلمة المرور</h3>
+    <div class="input-group"><label for="pw-old">كلمة المرور الحالية</label><input type="password" id="pw-old" class="input-field" autocomplete="current-password"></div>
+    <div class="input-group"><label for="pw-new">كلمة المرور الجديدة</label><input type="password" id="pw-new" class="input-field" autocomplete="new-password"></div>
+    <button class="btn btn-primary" data-action="change-password">حفظ <i class="fas fa-check"></i></button>
+  </div>
+</div>
+
+<script type="module" src="js/app.js"></script>
 </body>
 </html>
