@@ -1,0 +1,18 @@
+{
+  "name": "masrbokra",
+  "private": true,
+  "description": "منظومة الحضور لجمعية مصر بكرة للتنمية",
+  "scripts": {
+    "build:firebase": "esbuild tools/firebase-entry.js --bundle --format=esm --minify --target=es2019 --outfile=js/vendor/firebase.js",
+    "test": "node --test tests/*.test.mjs",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-masrbokra \"node tests/rules.emulator.mjs\"",
+    "test:e2e": "firebase emulators:exec --only firestore,auth --project demo-masrbokra \"node tests/e2e.emulator.mjs\""
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "firebase": "13.4.0",
+    "firebase-tools": "15.38.1",
+    "@firebase/rules-unit-testing": "^5.0.0"
+  },
+  "type": "module"
+}
