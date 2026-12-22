@@ -4,7 +4,7 @@
    كل العمليات تتم داخل التطبيق وتعمل بدون إنترنت.
    ========================================================= */
 import * as DB from './data.js';
-import { buildDashboard, isCadre, parseIds, studentsFromCSV } from './logic.js';
+import { buildDashboard, isCadre, parseIds, studentsFromCSV, linkLegacyImport, tempPassword } from './logic.js';
 import { initOffice, startOffice, stopOffice, renderOffice } from './office.js';
 
 const LIBS = {
@@ -314,6 +314,16 @@ function recompute() {
   populatePrograms();
   renderUI(data);
   renderAdmin();
+  // تحديث نافذة المدرس المفتوحة إذا وصلت بيانات جديدة (مثل الإجازات بعد الدخول مباشرة)
+  if (openProfileUid && $('teacher-profile-modal').style.display === 'flex') {
+    const t = data.teachersReport.find(x => x.uid === openProfileUid);
+    if (t) {
+      $('tp-balance').textContent = t.balance || 0;
+      $('tp-present').textContent = t.presentDays || 0;
+      $('tp-absent').textContent = t.absentDays || 0;
+      $('tp-leaves').textContent = t.leaveDays || 0;
+    }
+  }
   $('report-period-text').textContent = `تقرير عن الفترة: ${start} إلى: ${end}`;
   updateOfflineBanner();
   showLoader(false);
@@ -980,11 +990,54 @@ async function importBackupFile() {
   if (!file) return;
   let backup;
   try { backup = JSON.parse(await file.text()); } catch (e) { return toast('الملف ليس JSON صالحاً', 'error'); }
-  const counts = Object.entries(backup.collections || {}).filter(([k]) => k !== 'users').map(([k, v]) => `${k}: ${v.length}`).join('\n');
-  if (!confirm(`سيتم استرجاع:\n${counts}\n\n(الحسابات لا تُسترجع من الملف)\nمتابعة؟`)) return;
+  if (!backup || !backup.collections) return toast('ملف غير صالح', 'error');
+
+  // حسابات المستخدمين الموجودة في الملف ولم تُنشأ بعد (ملف النقل من Google Sheets)
+  const existing = new Set((raw.users || []).map(u => String(u.username || '').toLowerCase()));
+  const fileUsers = (backup.collections.users || []).filter(u => u && u.username);
+  const missing = fileUsers.filter(u => !existing.has(String(u.username).toLowerCase()));
+
+  const counts = Object.entries(backup.collections).filter(([k]) => k !== 'users').map(([k, v]) => `${k}: ${v.length}`).join('\n');
+  const usersLine = missing.length
+    ? `\n\nسيتم إنشاء ${missing.length} حساب مستخدم جديد بكلمات مرور مؤقتة (يُحمَّل ملف بها بعد الانتهاء):\n${missing.map(u => `${u.name} (${u.username})`).join('، ')}`
+    : '';
+  if (!confirm(`سيتم استرجاع:\n${counts}${usersLine}\n\nمتابعة؟`)) return;
+  if (missing.length && !navigator.onLine) return toast('إنشاء الحسابات يحتاج اتصالاً بالإنترنت', 'warning');
+
   showLoader(true);
-  try { const n = await DB.importBackup(backup); toast(`تم استرجاع ${n} سجل`, 'success'); }
-  catch (e) { toast(DB.translateError(e), 'error'); }
+  const created = [], failed = [];
+  try {
+    for (const u of missing) {
+      const password = tempPassword();
+      try {
+        const uid = await DB.createUserAccount({
+          username: u.username, name: u.name, password, role: u.role === 'Admin' ? 'Admin' : 'Teacher',
+          annualBalance: u.annualBalance ?? 21, canViewReport: !!u.canViewReport
+        });
+        created.push({ uid, username: String(u.username).toLowerCase(), name: u.name, password });
+      } catch (e) {
+        failed.push(`${u.username}: ${DB.translateError(e)}`);
+      }
+    }
+    const allUsers = (raw.users || []).concat(created);
+    const { collections, unlinked } = linkLegacyImport(backup.collections, allUsers, currentUser);
+    const n = await DB.importBackup({ collections });
+    if (created.length) {
+      downloadCSV(`حسابات_المستخدمين_${getLocalToday()}.csv`, ['الاسم', 'اسم المستخدم', 'كلمة المرور المؤقتة'],
+        created.map(c => [c.name, c.username, c.password]));
+    }
+    toast(`تم استرجاع ${n} سجل${created.length ? ` وإنشاء ${created.length} حساب` : ''}`, 'success');
+    const notes = [];
+    if (failed.length) notes.push(`تعذر إنشاء هذه الحسابات:\n${failed.join('\n')}`);
+    if (unlinked.length) notes.push(`أسماء في السجلات بدون حساب مطابق (حُفظت بالاسم فقط):\n${unlinked.join('، ')}`);
+    if (created.length) notes.push('تم تحميل ملف بكلمات المرور المؤقتة. سلّم كل مستخدم كلمته واطلب منه تغييرها من زر المفتاح أعلى الشاشة.');
+    if (notes.length) alert(notes.join('\n\n'));
+  } catch (e) {
+    toast(DB.translateError(e), 'error');
+    if (created.length) {
+      downloadCSV(`حسابات_المستخدمين_${getLocalToday()}.csv`, ['الاسم', 'اسم المستخدم', 'كلمة المرور المؤقتة'], created.map(c => [c.name, c.username, c.password]));
+    }
+  }
   showLoader(false);
 }
 
@@ -1063,7 +1116,9 @@ function printCard() {
   setTimeout(() => document.body.classList.remove('printing-card'), 500);
 }
 
+let openProfileUid = null;
 function openTeacherProfileModal(t) {
+  openProfileUid = t.uid || null;
   $('tp-name').textContent = t.name || '';
   setImageWithFallback($('tp-img'), [t.photo, t.username && `images/${encodeURIComponent(t.username)}.jpg`, `images/${encodeURIComponent(t.name)}.jpg`], t.name);
   $('tp-balance').textContent = t.balance || 0;

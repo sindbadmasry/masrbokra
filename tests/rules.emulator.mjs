@@ -84,6 +84,14 @@ await t('المدرس يقرأ إجازاته فقط (استعلام بفلتر)
 await t('المدرس لا يقرأ كل الإجازات', () => assertFails(getDocs(collection(teacher, 'leaves'))));
 await t('المدير يقرأ كل الإجازات', () => assertSucceeds(getDocs(collection(admin, 'leaves'))));
 
+// ---- النقل من النظام القديم: المدير يكتب سجلات باسم المدرسين ----
+await t('المدير يسجل حضوراً باسم مدرس (نقل/استرجاع)', () => assertSucceeds(setDoc(doc(admin, 'attendance/legacy-1'), { date: '2026-03-01', studentIds: ['1'], teacherUids: ['t1'], createdBy: 't1' })));
+await t('المدير يسجل أداء مدرس', () => assertSucceeds(setDoc(doc(admin, 'performance/legacy-1'), { date: '2026-03-01', program: 'فن', items: [], teacherUid: 't1', createdBy: 't1' })));
+await t('المدير يضيف نشاطاً باسم غيره', () => assertSucceeds(setDoc(doc(admin, 'activities/legacy-1'), { program: 'فن', keyword: 'رسم', createdBy: 't1' })));
+await t('حتى المدير لا يسجل حضوراً بتاريخ غير صالح', () => assertFails(setDoc(doc(admin, 'attendance/legacy-2'), { date: '1/3/2026', studentIds: ['1'], createdBy: 'a1' })));
+await t('المدرس لا يسجل أداء باسم غيره', () => assertFails(addDoc(collection(teacher, 'performance'), { date: '2026-03-01', program: 'فن', items: [], teacherUid: 'a1', createdBy: 't1' })));
+await t('المدرس لا يسجل حضوراً باسم غيره', () => assertFails(addDoc(collection(teacher, 'attendance'), { date: '2026-03-01', studentIds: ['1'], createdBy: 'a1' })));
+
 // ---- الشؤون الإدارية والمالية ----
 const finance = env.authenticatedContext('f1').firestore();
 await t('المدير يمنح صلاحية المالية لمحاسب', () => assertSucceeds(setDoc(doc(admin, 'users/f1'), { username: 'acc', name: 'المحاسب', role: 'Teacher', canManageFinance: true })));

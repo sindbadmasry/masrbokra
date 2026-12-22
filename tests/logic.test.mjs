@@ -116,3 +116,32 @@ test('استيراد CSV بعناوين عربية مع علامات تنصيص 
 test('CSV بدون عمود الكود يُرفض', () => {
   assert.equal(studentsFromCSV('الاسم\nأحمد').students.length, 0);
 });
+
+import { linkLegacyImport, tempPassword } from '../js/logic.js';
+
+test('ربط سجلات النظام القديم بالحسابات', () => {
+  const users = [{ uid: 'u1', username: 'mohamed', name: 'محمد' }, { uid: 'u2', username: 'alaa', name: 'ألاء' }];
+  const me = { uid: 'adm', name: 'المدير' };
+  const { collections: c, unlinked } = linkLegacyImport({
+    users: [{ username: 'mohamed' }],
+    attendance: [{ _id: 'a', date: '2026-03-01', studentIds: ['1'], teacherNames: ['محمد', 'ألاء', 'زائر'] }],
+    performance: [{ _id: 'p', teacher: 'mohamed', teacherUsername: 'mohamed' }, { _id: 'p2', teacher: 'ألاء', teacherUsername: '' }],
+    leaves: [{ _id: 'l', teacher: 'كريم', teacherUsername: 'karim' }],
+    activities: [{ _id: 'x', program: 'فن', keyword: 'رسم' }]
+  }, users, me);
+  assert.equal(c.users, undefined, 'الحسابات لا تُكتب كسجلات');
+  assert.deepEqual(c.attendance[0].teacherUids, ['u1', 'u2']);
+  assert.equal(c.attendance[0].createdBy, 'adm');
+  assert.equal(c.performance[0].teacherUid, 'u1');
+  assert.equal(c.performance[0].teacher, 'محمد', 'الاسم الظاهر بدلاً من اسم المستخدم');
+  assert.equal(c.performance[0].createdBy, 'u1');
+  assert.equal(c.performance[1].teacherUid, 'u2');
+  assert.equal(c.performance[0].teacherUsername, undefined);
+  assert.equal(c.leaves[0].teacherUid, '');
+  assert.equal(c.activities[0].createdBy, 'adm');
+  assert.deepEqual(unlinked.sort(), ['زائر', 'كريم'].sort());
+});
+
+test('كلمة المرور المؤقتة 8 أرقام', () => {
+  assert.match(tempPassword(), /^\d{8}$/);
+});

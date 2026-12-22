@@ -231,3 +231,51 @@ export function studentsFromCSV(text) {
   });
   return { students, errors };
 }
+
+/* ---------- النقل من النظام القديم (Google Sheets) ---------- */
+
+/** كلمة مرور مؤقتة: 8 أرقام عشوائية */
+export function tempPassword(rand = (n) => crypto.getRandomValues(new Uint32Array(n))) {
+  return Array.from(rand(8), x => x % 10).join('');
+}
+
+/**
+ * ربط سجلات ملف النقل بحسابات Firebase.
+ * يكمل teacherUid / teacherUids / createdBy من اسم المستخدم أو الاسم الظاهر.
+ * @param {object} collections  مجموعات ملف النقل
+ * @param {Array}  users        كل المستخدمين بعد إنشاء الحسابات الناقصة ({uid, username, name})
+ * @param {object} me           المدير الذي ينفذ النقل
+ * @returns {{collections: object, unlinked: string[]}}
+ */
+export function linkLegacyImport(collections, users, me) {
+  const byKey = new Map();
+  users.forEach(u => {
+    if (u.username) byKey.set(String(u.username).toLowerCase(), u);
+    if (u.name && !byKey.has(u.name)) byKey.set(u.name, u);
+  });
+  const find = (username, name) => (username && byKey.get(String(username).toLowerCase())) || (name && byKey.get(name)) || null;
+  const unlinked = new Set();
+  const out = {};
+  for (const [col, rows] of Object.entries(collections || {})) {
+    if (col === 'users') continue;
+    out[col] = (rows || []).map(src => {
+      const r = Object.assign({}, src);
+      if (col === 'attendance') {
+        const ts = (r.teacherNames || []).map(n => { const u = find(null, n); if (!u) unlinked.add(n); return u; });
+        r.teacherNames = (r.teacherNames || []).map((n, i) => ts[i] ? ts[i].name : n);
+        r.teacherUids = ts.filter(Boolean).map(u => u.uid);
+        r.createdBy = r.createdBy || me.uid;
+        r.createdByName = r.createdByName || me.name;
+      } else if (col === 'performance' || col === 'leaves') {
+        const u = find(r.teacherUsername, r.teacher);
+        if (u) { r.teacherUid = u.uid; r.teacher = u.name; } else { unlinked.add(r.teacher); r.teacherUid = r.teacherUid || ''; }
+        r.createdBy = r.createdBy || (col === 'performance' && u ? u.uid : me.uid);
+      } else if (col === 'activities') {
+        r.createdBy = r.createdBy || me.uid;
+      }
+      delete r.teacherUsername;
+      return r;
+    });
+  }
+  return { collections: out, unlinked: [...unlinked].filter(Boolean) };
+}

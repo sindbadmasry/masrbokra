@@ -49,21 +49,23 @@ service cloud.firestore {
 
     match /activities/{id} {
       allow read: if isMember();
-      allow create: if isMember() && isOwnRecord();
+      // المدير يكتب باسم غيره عند النقل من النظام القديم أو استرجاع نسخة احتياطية
+      allow create: if isAdmin() || (isMember() && isOwnRecord());
       allow update, delete: if isAdmin();
     }
 
     match /attendance/{id} {
       allow read: if isMember();
-      allow create: if isMember() && isOwnRecord() && validDate(request.resource.data.date)
-        && request.resource.data.studentIds is list && request.resource.data.studentIds.size() > 0;
+      allow create: if validDate(request.resource.data.date)
+        && request.resource.data.studentIds is list && request.resource.data.studentIds.size() > 0
+        && (isAdmin() || (isMember() && isOwnRecord()));
       allow update, delete: if isAdmin();
     }
 
     match /performance/{id} {
       allow read: if isMember();
-      allow create: if isMember() && isOwnRecord() && validDate(request.resource.data.date)
-        && request.resource.data.teacherUid == request.auth.uid;
+      allow create: if validDate(request.resource.data.date)
+        && (isAdmin() || (isMember() && isOwnRecord() && request.resource.data.teacherUid == request.auth.uid));
       allow update, delete: if isAdmin();
     }
 
