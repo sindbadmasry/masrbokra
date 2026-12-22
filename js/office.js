@@ -515,6 +515,8 @@ const PANELS = {
       <div class="profile-row"><span>عدد أيام الشهر لحساب أجر اليوم</span><span>${esc(S.settings.workDaysPerMonth || 30)}</span></div>
       <div class="profile-row"><span>اسم المسؤول المالي (للتوقيعات)</span><span>${esc(S.settings.financeOfficer || '-')}</span></div>
       <div class="profile-row"><span>اسم رئيس مجلس الإدارة (للاعتماد)</span><span>${esc(S.settings.chairman || '-')}</span></div>
+      <div class="profile-row"><span>عنوان الجمعية (أسفل المستندات)</span><span>${esc(S.settings.orgAddress || '-')}</span></div>
+      <div class="profile-row"><span>تليفون الجمعية (أسفل المستندات)</span><span dir="ltr">${esc(S.settings.orgPhone || '-')}</span></div>
       <button class="btn btn-primary" data-action="of-edit-settings" style="margin-top:15px;"><i class="fas fa-pen"></i> تعديل</button>
     </div>
     <p class="muted-note">من يرى هذا القسم: المدير، ومن تُفعّل له صلاحية "الشؤون الإدارية والمالية" من شاشة الإدارة ← المستخدمون.</p>`
@@ -1069,9 +1071,11 @@ const ACTIONS = {
       { id: 'openingBalance', label: 'رصيد الخزينة الافتتاحي (قبل أول حركة مسجلة)', type: 'number', value: S.settings.openingBalance || 0, min: 0 },
       { id: 'workDaysPerMonth', label: 'عدد أيام الشهر لحساب أجر اليوم', type: 'number', step: '1', value: S.settings.workDaysPerMonth || 30, required: true, help: 'أجر اليوم = الراتب الأساسي ÷ هذا الرقم (يُستخدم في خصم الغياب والإجازة بدون أجر)' },
       { id: 'financeOfficer', label: 'اسم المسؤول المالي', type: 'text', value: S.settings.financeOfficer || '' },
-      { id: 'chairman', label: 'اسم رئيس مجلس الإدارة', type: 'text', value: S.settings.chairman || '' }
+      { id: 'chairman', label: 'اسم رئيس مجلس الإدارة', type: 'text', value: S.settings.chairman || '' },
+      { id: 'orgAddress', label: 'عنوان الجمعية', type: 'text', value: S.settings.orgAddress || '', help: 'يُطبع أسفل كل المستندات والنماذج (Word و Excel والطباعة)' },
+      { id: 'orgPhone', label: 'تليفون الجمعية', type: 'text', value: S.settings.orgPhone || '' }
     ],
-    onSubmit: (v) => run([{ op: 'set', col: 'meta', id: 'finance', merge: true, data: { openingBalance: +v.openingBalance || 0, workDaysPerMonth: parseInt(v.workDaysPerMonth, 10) || 30, financeOfficer: v.financeOfficer, chairman: v.chairman } }], 'تم حفظ الإعدادات')
+    onSubmit: (v) => run([{ op: 'set', col: 'meta', id: 'finance', merge: true, data: { openingBalance: +v.openingBalance || 0, workDaysPerMonth: parseInt(v.workDaysPerMonth, 10) || 30, financeOfficer: v.financeOfficer, chairman: v.chairman, orgAddress: (v.orgAddress || '').trim(), orgPhone: (v.orgPhone || '').trim() } }], 'تم حفظ الإعدادات')
   })
 };
 

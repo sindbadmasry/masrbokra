@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TEMPLATES, newDocument, computeTable, templateById, documentModel, modelHTML, dayDate, num, fileNameOf
+  TEMPLATES, CATEGORIES, newDocument, computeTable, templateById, documentModel, modelHTML, dayDate, num, fileNameOf,
+  figureOf, thumbSVG, footerTextOf, isBlankRow
 } from '../js/doctemplates.js';
 import { buildDocx, buildXlsx, zip, crc32, colLetter, sheetName } from '../js/ooxml.js';
 
@@ -93,14 +94,22 @@ test('كل النماذج تُنشأ وتُطبع وتُصدَّر بدون أخ
     const m = documentModel(d, { chairman: 'رئيس' });
     assert.ok(m.title, t.id + ' له عنوان');
     const html = modelHTML(m);
-    assert.match(html, /dp-table/, t.id + ' فيه جدول');
+    if (Object.keys(t.tables).length) assert.match(html, /dp-table/, t.id + ' فيه جدول');
+    assert.match(html, /dp-head/, t.id + ' عليه ترويسة الجمعية');
+    assert.ok(CATEGORIES.some(c => c.id === t.category), t.id + ' له تصنيف');
+    assert.match(thumbSVG(t), /^<svg [^>]*viewBox/, t.id + ' له صورة مصغرة');
     const docx = unzip(buildDocx(m, { logo }));
     const body = text(docx['word/document.xml']);
     assert.match(body, /<w:bidiVisual\/>/);
     assert.ok(docx['word/media/logo.png'], 'الشعار داخل ملف Word');
     if (t.orientation === 'landscape') assert.match(body, /w:orient="landscape"/);
-    const xl = unzip(buildXlsx(m));
-    assert.match(text(xl['xl/worksheets/sheet1.xml']), /<sheetData>/);
+    assert.match(text(docx['word/footer1.xml']), /PAGE.*NUMPAGES/s, 'ترقيم الصفحات في Word');
+    const xl = unzip(buildXlsx(m, { logo }));
+    const sheet = text(xl['xl/worksheets/sheet1.xml']);
+    assert.match(sheet, /<sheetData>/);
+    assert.match(sheet, /<oddFooter>&amp;R.*&amp;L.*&amp;P من &amp;N<\/oddFooter>/, 'ترقيم الصفحات في Excel');
+    assert.match(sheet, /<drawing r:id="rId1"\/>/, 'الشعار في Excel');
+    assert.ok(xl['xl/media/logo.png'] && xl['xl/drawings/drawing1.xml']);
     assert.ok(fileNameOf(d).length > 0);
   }
 });
@@ -142,4 +151,79 @@ test('محضر الاجتماع: فقرة الافتتاح والتوقيعات 
   assert.match(m.blocks[0].text, /الثلاثاء 22-12-2026.*6:30 مساءً.*برئاسة السيد\/ هاني/);
   assert.deepEqual(m.signatures, [{ label: 'أمين السر', name: 'أحمد' }, { label: 'رئيس الجلسة', name: 'هاني' }]);
   assert.equal(d.tables.attendees.sections[0].rows[0].name, 'أمير');
+});
+
+test('المبلغ بالحروف بعد إجمالي كشف المرتبات والميزانية', () => {
+  const d = newDocument('payroll-sheet', { today: '2026-05-31' });
+  d.tables.main.sections = [{ title: '', rows: [{ name: 'أ', insWage: '1000', old: '3000', tax: '' }] }];
+  const m = documentModel(d);
+  const box = m.blocks.find(b => b.kind === 'para' && b.box);
+  assert.equal(box.text, 'إجمالي صافي المرتبات: 2,890.00 ج.م — ألفان وثمانمائة وتسعون جنيهاً فقط لا غير');
+  assert.deepEqual(figureOf(d), { label: 'صافي المرتبات', value: '2,890.00 ج.م', money: true });
+
+  const b = newDocument('budget', { today: '2026-01-01' });
+  b.tables.main.sections = [{ title: 'باب', rows: [{ item: 'بند', count: '1', price: '1000' }] }];
+  assert.match(documentModel(b).blocks.find(x => x.box).text, /1,100\.00 ج\.م — ألف ومائة جنيه فقط لا غير/);
+});
+
+test('الصفوف الفارغة لا تُطبع إلا في الكشوف التي تُملأ باليد', () => {
+  const b = newDocument('budget', { today: '2026-01-01' });
+  b.tables.main.sections = [{ title: 'باب', rows: [{}, { item: 'بند', count: '2', price: '5' }, { item: '  ' }] }];
+  const rows = documentModel(b).blocks.find(x => x.kind === 'table').rows;
+  assert.deepEqual(rows.map(r => r.type), ['section', 'data', 'subtotal', 'total', 'total', 'total']);
+  assert.equal(isBlankRow({ a: ' ', b: '' }), true);
+  assert.equal(isBlankRow({ a: 0 }), false);
+
+  const mins = newDocument('minutes', { today: '2026-12-22' });
+  const att = documentModel(mins).blocks.filter(x => x.kind === 'table')[0];
+  assert.equal(att.rows.length, 3, 'كشف الحضور يحتفظ بالسطور الفارغة للتوقيع');
+});
+
+test('صفوف الجدول متبادلة الألوان، والإجمالي العام بخط مزدوج في Excel', () => {
+  const d = newDocument('board-list');
+  d.tables.main.sections[0].rows = [{ name: 'أ' }, { name: 'ب' }, { name: 'ج' }];
+  const rows = documentModel(d).blocks.find(x => x.kind === 'table').rows;
+  assert.deepEqual(rows.map(r => !!r.stripe), [false, true, false]);
+  const b = newDocument('budget', { today: '2026-01-01' });
+  b.tables.main.sections = [{ title: 'باب', rows: [{ item: 'بند', count: '1', price: '10' }] }];
+  const styles = text(unzip(buildXlsx(documentModel(b)))['xl/styles.xml']);
+  assert.match(styles, /<top style="double">/);
+  assert.match(styles, /FF1E3A5F/, 'لون رأس الجدول');
+});
+
+test('الخطاب الرسمي: بدون جدول، والتحية والموضوع ونص الخطاب', () => {
+  const d = newDocument('letter', { today: '2026-12-22' });
+  d.meta = { to: 'مدير المديرية', subject: 'طلب تصريح', toTitle: 'مديرية التضامن' };
+  d.texts.body = 'نتشرف بأن نرفع لسيادتكم...';
+  d.ref = '15/2026';
+  const m = documentModel(d, { chairman: 'هاني', orgAddress: 'القاهرة', orgPhone: '0100' });
+  assert.equal(m.showTitle, false);
+  assert.equal(m.title, 'خطاب: طلب تصريح');
+  assert.deepEqual(m.docLine, { ref: '15/2026', date: '22/12/2026' });
+  const texts = m.blocks.map(b => b.text);
+  assert.equal(texts[0], 'السيد/ مدير المديرية\nمديرية التضامن');
+  assert.ok(texts.includes('تحية طيبة وبعد،،،'));
+  assert.ok(texts.includes('الموضوع: طلب تصريح'));
+  assert.ok(texts.includes('نتشرف بأن نرفع لسيادتكم...'));
+  assert.ok(!m.blocks.some(b => b.kind === 'table'));
+  assert.equal(m.footer, 'جمعية مصر بكرة للتنمية — المشهرة برقم 5198 لسنة 2013   •   القاهرة   •   ت: 0100');
+  assert.equal(footerTextOf({}), 'جمعية مصر بكرة للتنمية — المشهرة برقم 5198 لسنة 2013');
+  const body = text(unzip(buildDocx(m))['word/document.xml']);
+  assert.match(body, /الرقم: .*15\/2026/s);
+  assert.doesNotMatch(body, /خطاب: طلب تصريح/, 'عنوان الخطاب لا يُطبع');
+  const html = modelHTML(m);
+  assert.match(html, /dp-para b u a-center">الموضوع: طلب تصريح/);
+});
+
+test('تقرير الأنشطة: إجمالي أيام التنفيذ لكل البرامج', () => {
+  const d = newDocument('activities-report', { today: '2026-12-22' });
+  assert.equal(d.meta.from, '2026-12-01');
+  assert.equal(d.meta.period, 'شهر ديسمبر 2026');
+  d.tables.main.sections = [
+    { title: 'التعليم', rows: [{ activity: 'حصص', days: '12', beneficiaries: '40' }] },
+    { title: 'الرياضة', rows: [{ activity: 'تمارين', days: '8', beneficiaries: '25' }] }
+  ];
+  assert.equal(computeTable(templateById('activities-report'), d, 'main').grand.days, 20);
+  assert.equal(documentModel(d).title, 'تقرير الأنشطة عن شهر ديسمبر 2026');
+  assert.deepEqual(figureOf(d), { label: 'أيام التنفيذ', value: '20' });
 });

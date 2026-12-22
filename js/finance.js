@@ -234,19 +234,36 @@ export function amountInWords(value) {
     else if (x > 0) parts.push(ones[x]);
     return parts.join(' و');
   };
-  const scale = (x, one, two, few, many) => {
-    if (x === 1) return one;
-    if (x === 2) return two;
-    if (x >= 3 && x <= 10) return `${below1000(x)} ${few}`;
-    return `${below1000(x)} ${many}`;
+  // تمييز العدد: 3-10 جمع، 11-99 مفرد منصوب، وما عدا ذلك مفرد
+  const unit = (x, w) => {
+    const r = x % 100;
+    if (r >= 3 && r <= 10) return w.few;
+    if (r >= 11) return w.many;
+    return w.one;
   };
+  const counted = (x, w) => {
+    if (x === 1) return w.single || w.one;
+    if (x === 2) return w.dual;
+    return `${below1000(x)} ${unit(x, w)}`;
+  };
+  const MILLION = { one: 'مليون', dual: 'مليونان', few: 'ملايين', many: 'مليوناً' };
+  const THOUSAND = { one: 'ألف', dual: 'ألفان', few: 'آلاف', many: 'ألفاً' };
+  const POUND = { one: 'جنيه', single: 'جنيه واحد', dual: 'جنيهان', few: 'جنيهات', many: 'جنيهاً' };
+  const PIASTRE = { one: 'قرش', single: 'قرش واحد', dual: 'قرشان', few: 'قروش', many: 'قرشاً' };
   if (n === 0 && !piastres) return 'صفر جنيه';
   const parts = [];
   const millions = Math.floor(n / 1e6), thousands = Math.floor((n % 1e6) / 1000), rest = n % 1000;
-  if (millions) parts.push(scale(millions, 'مليون', 'مليونان', 'ملايين', 'مليون'));
-  if (thousands) parts.push(scale(thousands, 'ألف', 'ألفان', 'آلاف', 'ألف'));
-  if (rest) parts.push(below1000(rest));
-  let text = parts.length ? parts.join(' و') + ' جنيهاً' : '';
-  if (piastres) text += `${text ? ' و' : ''}${below1000(piastres)} قرشاً`;
+  if (millions) parts.push(counted(millions, MILLION));
+  if (thousands) parts.push(counted(thousands, THOUSAND));
+  let text = '';
+  if (n) {
+    // "جنيه واحد" و"جنيهان" فقط إذا كان المبلغ كله 1 أو 2
+    if (n === 1 || n === 2) text = counted(n, POUND);
+    else {
+      if (rest) parts.push(below1000(rest));
+      text = parts.join(' و') + ' ' + (rest ? unit(rest, POUND) : POUND.one);
+    }
+  }
+  if (piastres) text += `${text ? ' و' : ''}${counted(piastres, PIASTRE)}`;
   return text + ' فقط لا غير';
 }

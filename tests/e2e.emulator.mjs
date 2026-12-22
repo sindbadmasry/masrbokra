@@ -134,7 +134,7 @@ ok('المدرس يرى القبول لحظياً', (await T.textContent('#table
 /* ---------- رصيد الإجازات ---------- */
 await T.click('[data-view="home"]');
 await T.click('#my-info-btn');
-await wait(400);
+await T.waitForFunction(() => document.getElementById('tp-balance').textContent.trim() === '14', null, { timeout: 10000 }).catch(() => {});
 ok('رصيد المدرس = 15 - 1 عارضة', (await T.textContent('#tp-balance')).trim() === '14', await T.textContent('#tp-balance'));
 await T.keyboard.press('Escape');
 
@@ -242,7 +242,15 @@ await A.fill('[data-bind="cell.main.0.0.item"]', 'وجبات');
 await A.fill('[data-bind="cell.main.0.0.count"]', '4');
 await A.fill('[data-bind="cell.main.0.0.price"]', '250');
 ok('الميزانية تحسب المبلغ والمصاريف الإدارية لحظياً', (await A.textContent('[data-grand="main|amount"]')) === '1,000.00' && (await A.textContent('[data-sum="main|1"]')) === '1,100.00');
-await A.waitForFunction(() => document.getElementById('dc-status').textContent.includes('محفوظ'), null, { timeout: 10000 }).catch(() => {});
+ok('الحفظ التلقائي للمستند', await A.waitForFunction(() => { const t = document.getElementById('dc-status').textContent; return t.includes('محفوظ') && !t.includes('غير'); }, null, { timeout: 10000 }).then(() => true, () => false));
+await A.fill('[data-bind="cell.main.0.0.count"]', '9');
+ok('التعديل يعيد الحساب', (await A.textContent('[data-grand="main|amount"]')) === '2,250.00');
+await A.keyboard.press('Control+z'); await wait(200);
+ok('التراجع (Ctrl+Z) يعيد القيمة السابقة', (await A.inputValue('[data-bind="cell.main.0.0.count"]')) === '4' && (await A.textContent('[data-grand="main|amount"]')) === '1,000.00');
+await A.click('[data-action="dc-view"][data-view="preview"]'); await wait(300);
+ok('المعاينة تعرض المستند بترويسة الجمعية', (await A.textContent('.dc-sheet')).includes('ميزانية تقديرية لمشروع الاختبار') && (await A.isVisible('.dc-sheet .dp-head')));
+await A.click('[data-action="dc-view"][data-view="edit"]'); await wait(200);
+await A.waitForFunction(() => { const t = document.getElementById('dc-status').textContent; return t.includes('محفوظ') && !t.includes('غير'); }, null, { timeout: 10000 }).catch(() => {});
 const [wordDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-word"]')]);
 const [xlDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-excel"]')]);
 const head = async (d) => (await import('fs')).readFileSync(await d.path()).slice(0, 2).toString();

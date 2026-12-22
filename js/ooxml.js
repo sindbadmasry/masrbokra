@@ -1,18 +1,20 @@
 /* =========================================================
    كتابة ملفات Word (.docx) و Excel (.xlsx) حقيقية بدون أي مكتبة خارجية
-   (تعمل بدون إنترنت). المدخل "نموذج مستند" موحد:
+   (تعمل بدون إنترنت). المدخل "نموذج مستند" موحد من doctemplates.js:
    {
      orientation: 'landscape' | 'portrait',
-     header: { org, reg },               // اسم الجمعية ورقم الإشهار
-     title, subtitle,
+     header: { org, reg, ministry, en },   // ترويسة الجمعية
+     docLine: { ref, date },               // سطر الرقم والتاريخ
+     title, showTitle, subtitle,
      blocks: [
        { kind: 'meta', items: [[label, value], ...] },
-       { kind: 'para', text, bold? },
+       { kind: 'para', text, bold?, align?, size?, underline?, box? },
        { kind: 'heading', text },
-       { kind: 'table', columns: [{ label, width, num?, money? }],
-         rows: [{ type: 'data'|'section'|'subtotal'|'total', id?, cells: [{ v, f?, span?, num?, money? }] }] }
+       { kind: 'table', columns: [{ label, width, num?, money?, center?, strong?, ltr? }],
+         rows: [{ type: 'data'|'section'|'subtotal'|'total', id?, stripe?, cells: [{ v, f?, span?, money? }] }] }
      ],
-     signatures: [{ label, name }]
+     signatures: [{ label, name }],
+     footer: 'نص التذييل'
    }
    f(X) دالة ترجع معادلة Excel: X.c(colIndex, rowId?) يرجع مرجع الخلية مثل "D7"،
    و X.range(colIndex, fromId, toId) يرجع "D5:D9".
@@ -43,7 +45,6 @@ export function zip(files) {
   const parts = [];
   const central = [];
   let offset = 0;
-  // تاريخ ثابت (1/1/2024) — لا يؤثر على المحتوى
   const dosTime = 0, dosDate = ((2024 - 1980) << 9) | (1 << 5) | 1;
   for (const [name, content] of files) {
     const data = typeof content === 'string' ? enc.encode(content) : content;
@@ -52,8 +53,8 @@ export function zip(files) {
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(4, 20, true);
-    local.setUint16(6, 0x0800, true); // UTF-8 names
-    local.setUint16(8, 0, true);      // stored
+    local.setUint16(6, 0x0800, true); // أسماء UTF-8
+    local.setUint16(8, 0, true);      // بدون ضغط
     local.setUint16(10, dosTime, true);
     local.setUint16(12, dosDate, true);
     local.setUint32(14, crc, true);
@@ -120,29 +121,39 @@ export function colLetter(i) {
   return s;
 }
 
+/** ألوان المستندات (متطابقة مع الطباعة والمحرر) */
+const C = { maroon: '7A1F1F', navy: '1E3A5F', navyTint: 'E8EEF6', zebra: 'F7F9FC', sub: 'EEF2F7', grand: 'DCE4EF', border: '94A3B8', gray: '475569', light: '64748B', box: 'F3F6FA' };
+
 /* =========================================================
    Word (.docx)
    ========================================================= */
 
 const FONT = 'Arial';
-const rPr = ({ bold, size = 22, color, underline } = {}) =>
-  `<w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/>${bold ? '<w:b/><w:bCs/>' : ''}${underline ? '<w:u w:val="single"/>' : ''}${color ? `<w:color w:val="${color}"/>` : ''}<w:sz w:val="${size}"/><w:szCs w:val="${size}"/><w:rtl/></w:rPr>`;
+const rPr = ({ bold, size = 22, color, underline, rtl = true } = {}) =>
+  `<w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/>${bold ? '<w:b/><w:bCs/>' : ''}${underline ? '<w:u w:val="single"/>' : ''}${color ? `<w:color w:val="${color}"/>` : ''}<w:sz w:val="${size}"/><w:szCs w:val="${size}"/>${rtl ? '<w:rtl/>' : ''}</w:rPr>`;
 
 function runs(text, opts) {
   return String(text == null ? '' : text).split('\n')
     .map((line, i) => `${i ? '<w:r><w:br/></w:r>' : ''}<w:r>${rPr(opts)}<w:t xml:space="preserve">${xml(line)}</w:t></w:r>`).join('');
 }
 
-function para(text, { align = 'right', bold, size, color, after = 80, before = 0, underline, keepNext } = {}) {
-  // في الفقرات العربية (bidi) يعكس Word معنى left/right: "left" = بداية السطر = اليمين
-  const jc = align === 'center' ? 'center' : align === 'left' ? 'right' : align === 'both' ? 'both' : 'left';
-  return `<w:p><w:pPr>${keepNext ? '<w:keepNext/>' : ''}<w:bidi/><w:spacing w:before="${before}" w:after="${after}"/><w:jc w:val="${jc}"/>${rPr({ bold, size, color, underline })}</w:pPr>${runs(text, { bold, size, color, underline })}</w:p>`;
+/**
+ * فقرة عربية. في فقرات bidi يعكس Word معنى left/right:
+ * "left" = بداية السطر = اليمين، و"right" = اليسار.
+ */
+function para(text, { align = 'right', bold, size, color, after = 80, before = 0, underline, keepNext, border, shade, rtl = true, line } = {}) {
+  let jc;
+  if (!rtl) jc = align === 'center' ? 'center' : align === 'right' ? 'right' : 'left';
+  else jc = align === 'center' ? 'center' : align === 'left' ? 'right' : (align === 'both' || align === 'justify') ? 'both' : 'left';
+  const bdr = border ? `<w:pBdr>${border}</w:pBdr>` : '';
+  const shd = shade ? `<w:shd w:val="clear" w:color="auto" w:fill="${shade}"/>` : '';
+  return `<w:p><w:pPr>${keepNext ? '<w:keepNext/>' : ''}${bdr}${shd}${rtl ? '<w:bidi/>' : ''}<w:spacing w:before="${before}" w:after="${after}"${line ? ` w:line="${line}" w:lineRule="auto"` : ''}/><w:jc w:val="${jc}"/>${rPr({ bold, size, color, underline, rtl })}</w:pPr>${runs(text, { bold, size, color, underline, rtl })}</w:p>`;
 }
 
 const NO_BORDERS = '<w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders>';
-const BORDERS = '<w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(b => `<w:${b} w:val="single" w:sz="6" w:space="0" w:color="64748B"/>`).join('') + '</w:tblBorders>';
+const BORDERS = '<w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(b => `<w:${b} w:val="single" w:sz="4" w:space="0" w:color="${C.border}"/>`).join('') + '</w:tblBorders>';
 
-function tableXml(widths, rows, { borders = true, headerRows = 0 } = {}) {
+function tableXml(widths, rows, { borders = true, headerRows = 0, cellMar = 80 } = {}) {
   const total = widths.reduce((s, w) => s + w, 0);
   const grid = widths.map(w => `<w:gridCol w:w="${Math.round(w)}"/>`).join('');
   const body = rows.map((r, ri) => {
@@ -152,43 +163,63 @@ function tableXml(widths, rows, { borders = true, headerRows = 0 } = {}) {
       const w = widths.slice(ci, ci + span).reduce((s, x) => s + x, 0);
       ci += span;
       const shade = c.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${c.fill}"/>` : '';
-      return `<w:tc><w:tcPr><w:tcW w:w="${Math.round(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${shade}<w:vAlign w:val="center"/></w:tcPr>${c.xml || para(c.text, { align: c.align, bold: c.bold, size: c.size || 20, after: 0 })}</w:tc>`;
+      const tcB = c.topBorder ? `<w:tcBorders><w:top w:val="double" w:sz="4" w:space="0" w:color="${C.navy}"/></w:tcBorders>` : '';
+      return `<w:tc><w:tcPr><w:tcW w:w="${Math.round(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${tcB}${shade}<w:vAlign w:val="${c.vAlign || 'center'}"/></w:tcPr>${c.xml || para(c.text, { align: c.align, bold: c.bold, size: c.size || 20, color: c.color, after: 0, rtl: c.rtl !== false })}</w:tc>`;
     }).join('');
-    const trPr = `<w:trPr><w:cantSplit/>${ri < headerRows ? '<w:tblHeader/>' : ''}</w:trPr>`;
+    const trPr = `<w:trPr><w:cantSplit/>${ri < headerRows ? '<w:tblHeader/>' : ''}${r.height ? `<w:trHeight w:val="${r.height}"/>` : ''}</w:trPr>`;
     return `<w:tr>${trPr}${cells}</w:tr>`;
   }).join('');
-  return `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${Math.round(total)}" w:type="dxa"/><w:jc w:val="center"/>${borders ? BORDERS : NO_BORDERS}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${grid}</w:tblGrid>${body}</w:tbl>`;
+  return `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${Math.round(total)}" w:type="dxa"/><w:jc w:val="center"/>${borders ? BORDERS : NO_BORDERS}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="${cellMar}" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="${cellMar}" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${grid}</w:tblGrid>${body}</w:tbl>`;
 }
 
 function imageXml(rid, cx, cy) {
   return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="logo"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
 }
 
+const fieldRun = (instr, size) => `<w:r>${rPr({ size, color: C.light })}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${rPr({ size, color: C.light })}<w:instrText xml:space="preserve"> ${instr} </w:instrText></w:r><w:r>${rPr({ size, color: C.light })}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${rPr({ size, color: C.light })}<w:t>1</w:t></w:r><w:r>${rPr({ size, color: C.light })}<w:fldChar w:fldCharType="end"/></w:r>`;
+
 /** model → Uint8Array (docx). logo: Uint8Array (PNG) اختياري */
 export function buildDocx(model, { logo } = {}) {
   const land = model.orientation !== 'portrait';
   const pageW = land ? 16838 : 11906, pageH = land ? 11906 : 16838;
-  const margin = 720;
+  const margin = land ? 680 : 850;
   const usable = pageW - margin * 2;
   const out = [];
-
-  // الترويسة: اسم الجمعية يميناً والشعار يساراً
   const h = model.header || {};
-  const logoCell = logo ? `<w:p><w:pPr><w:bidi/><w:jc w:val="right"/></w:pPr>${imageXml('rIdLogo', 777240, 777240)}</w:p>` : para('');
-  out.push(tableXml([usable * 0.6, usable * 0.4], [{
-    cells: [
-      { xml: para(h.org || '', { bold: true, size: 28, after: 0, color: '1E3A8A' }) + para(h.reg || '', { size: 20, after: 0, color: '475569' }) },
-      { xml: logoCell }
-    ]
-  }], { borders: false }));
 
-  if (model.title) out.push(para(model.title, { align: 'center', bold: true, size: 30, before: 120, after: 60 }));
-  if (model.subtitle) out.push(para(model.subtitle, { align: 'center', bold: true, size: 24, after: 160, color: '334155' }));
+  // الترويسة: العربي يميناً، الشعار في المنتصف، الإنجليزي يساراً
+  const logoCell = logo ? `<w:p><w:pPr><w:bidi/><w:spacing w:after="0"/><w:jc w:val="center"/></w:pPr>${imageXml('rIdLogo', 731520, 731520)}</w:p>` : para('', { after: 0 });
+  out.push(tableXml([usable * 0.4, usable * 0.2, usable * 0.4], [{
+    cells: [
+      { xml: para(h.org || '', { bold: true, size: 30, after: 20, color: C.maroon }) + para(h.reg || '', { size: 19, after: 0, color: C.gray }) + para(h.ministry || '', { size: 19, after: 0, color: C.gray }) },
+      { xml: logoCell },
+      { xml: para(h.en || '', { bold: true, size: 24, after: 20, color: C.maroon, rtl: false, align: 'left' }) + para('Reg. No. 5198 / 2013', { size: 17, after: 0, color: C.gray, rtl: false, align: 'left' }) }
+    ]
+  }], { borders: false, cellMar: 40 }));
+  // خط مزدوج بلون الهوية
+  out.push(para('', { after: 60, size: 6, border: `<w:bottom w:val="double" w:sz="6" w:space="1" w:color="${C.maroon}"/>` }));
+
+  const dl = model.docLine || {};
+  if (dl.ref || dl.date) {
+    out.push(tableXml([usable / 2, usable / 2], [{
+      cells: [
+        { xml: dl.ref ? `<w:p><w:pPr><w:bidi/><w:spacing w:after="0"/></w:pPr><w:r>${rPr({ bold: true, size: 20, color: C.navy })}<w:t xml:space="preserve">الرقم: </w:t></w:r><w:r>${rPr({ size: 20 })}<w:t xml:space="preserve">${xml(dl.ref)}</w:t></w:r></w:p>` : para('', { after: 0 }) },
+        { xml: dl.date ? `<w:p><w:pPr><w:bidi/><w:spacing w:after="0"/><w:jc w:val="right"/></w:pPr><w:r>${rPr({ bold: true, size: 20, color: C.navy })}<w:t xml:space="preserve">التاريخ: </w:t></w:r><w:r>${rPr({ size: 20 })}<w:t xml:space="preserve">${xml(dl.date)}</w:t></w:r></w:p>` : para('', { after: 0 }) }
+      ]
+    }], { borders: false, cellMar: 20 }));
+  }
+
+  if (model.showTitle !== false && model.title) out.push(para(model.title, { align: 'center', bold: true, size: 32, before: 160, after: 40, color: C.navy }));
+  if (model.subtitle) out.push(para(model.subtitle, { align: 'center', bold: true, size: 23, after: 160, color: C.gray }));
+  if (model.showTitle === false || !model.title) out.push(para('', { after: 120 }));
 
   for (const b of model.blocks || []) {
-    if (b.kind === 'heading') out.push(para(b.text, { bold: true, size: 24, before: 160, after: 80, color: '1E3A8A', keepNext: true }));
-    else if (b.kind === 'para') { if (String(b.text || '').trim()) out.push(para(b.text, { align: 'both', bold: b.bold, size: 22, after: 120 })); }
-    else if (b.kind === 'meta') {
+    if (b.kind === 'heading') out.push(para(b.text, { bold: true, size: 24, before: 200, after: 80, color: C.navy, keepNext: true, border: `<w:bottom w:val="single" w:sz="6" w:space="2" w:color="${C.navyTint}"/>` }));
+    else if (b.kind === 'para') {
+      if (!String(b.text || '').trim()) continue;
+      const box = b.box ? { border: ['top', 'left', 'bottom', 'right'].map(s => `<w:${s} w:val="single" w:sz="4" w:space="4" w:color="${C.border}"/>`).join(''), shade: C.box } : {};
+      out.push(para(b.text, { align: b.align || 'justify', bold: b.bold, size: b.size === 'lg' ? 26 : 23, after: b.box ? 200 : 140, before: b.box ? 120 : 0, underline: b.underline, line: 300, color: b.box ? C.navy : undefined, ...box }));
+    } else if (b.kind === 'meta') {
       const items = (b.items || []).filter(([, v]) => String(v ?? '').trim() !== '');
       if (!items.length) continue;
       const per = items.length > 2 ? 3 : items.length;
@@ -196,7 +227,7 @@ export function buildDocx(model, { logo } = {}) {
       for (let i = 0; i < items.length; i += per) {
         const slice = items.slice(i, i + per);
         while (slice.length < per) slice.push(null);
-        rows.push({ cells: slice.map(it => ({ xml: it ? `<w:p><w:pPr><w:bidi/><w:spacing w:after="40"/></w:pPr><w:r>${rPr({ bold: true, size: 22 })}<w:t xml:space="preserve">${xml(it[0])}: </w:t></w:r><w:r>${rPr({ size: 22 })}<w:t xml:space="preserve">${xml(it[1])}</w:t></w:r></w:p>` : para('') })) });
+        rows.push({ cells: slice.map(it => ({ xml: it ? `<w:p><w:pPr><w:bidi/><w:spacing w:after="40"/></w:pPr><w:r>${rPr({ bold: true, size: 22, color: C.navy })}<w:t xml:space="preserve">${xml(it[0])}: </w:t></w:r><w:r>${rPr({ size: 22 })}<w:t xml:space="preserve">${xml(it[1])}</w:t></w:r></w:p>` : para('') })) });
       }
       out.push(tableXml(Array(per).fill(usable / per), rows, { borders: false }));
       out.push(para('', { after: 60 }));
@@ -204,35 +235,51 @@ export function buildDocx(model, { logo } = {}) {
       const cols = b.columns;
       const tw = cols.reduce((s, c) => s + (c.width || 1), 0);
       const widths = cols.map(c => usable * (c.width || 1) / tw);
-      const head = { cells: cols.map(c => ({ text: c.label, bold: true, align: 'center', fill: 'DBE4F3', size: 20 })) };
+      const small = cols.length > 9 ? 17 : 19;
+      const head = { cells: cols.map(c => ({ text: c.label, bold: true, align: 'center', fill: C.navy, color: 'FFFFFF', size: small })) };
       const rows = (b.rows || []).map(r => {
-        const fill = r.type === 'section' ? 'EEF2FF' : (r.type === 'subtotal' || r.type === 'total') ? 'F1F5F9' : null;
+        const fill = r.type === 'section' ? C.navyTint : r.type === 'subtotal' ? C.sub : r.type === 'total' ? C.grand : r.stripe ? C.zebra : null;
         const bold = r.type !== 'data';
         let ci = 0;
         return {
           cells: r.cells.map(c => {
             const col = cols[ci] || {};
             ci += c.span || 1;
-            const isNum = typeof c.v === 'number' || c.num || col.num;
-            return { text: cellText(c, col), span: c.span, fill, bold: bold || c.bold, align: r.type === 'section' ? 'right' : isNum || col.center ? 'center' : 'right' };
+            const isNum = typeof c.v === 'number' || col.num;
+            const strong = r.type === 'data' && col.strong;
+            return {
+              text: cellText(c, col), span: c.span, fill, bold: bold || strong, size: small,
+              color: r.type === 'section' || strong ? C.navy : undefined,
+              align: r.type === 'section' ? 'right' : isNum || col.center ? 'center' : 'right',
+              topBorder: r.type === 'total' && r.id === 'grand'
+            };
           })
         };
       });
       out.push(tableXml(widths, [head, ...rows], { headerRows: 1 }));
-      out.push(para('', { after: 60 }));
+      out.push(para('', { after: 80 }));
     }
   }
 
   const signs = (model.signatures || []).filter(s => s.label);
   if (signs.length) {
-    out.push(para('', { after: 200 }));
+    out.push(para('', { after: 240 }));
     out.push(tableXml(Array(signs.length).fill(usable / signs.length), [
-      { cells: signs.map(s => ({ xml: para(s.label, { align: 'center', bold: true, size: 22, after: 400 }) + para(s.name || '..........................', { align: 'center', size: 22, after: 0 }) })) }
+      {
+        cells: signs.map(s => ({
+          xml: para(s.label, { align: 'center', bold: true, size: 22, after: 560, color: C.navy })
+            + para('..............................', { align: 'center', size: 22, after: 40, color: C.light })
+            + para(s.name || '', { align: 'center', size: 22, after: 0 })
+        }))
+      }
     ], { borders: false }));
   }
 
+  const footer = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="4" w:space="4" w:color="${C.border}"/></w:pBdr><w:bidi/><w:spacing w:after="0"/><w:jc w:val="center"/></w:pPr><w:r>${rPr({ size: 16, color: C.light })}<w:t xml:space="preserve">${xml(model.footer || '')}   |   صفحة </w:t></w:r>${fieldRun('PAGE', 16)}<w:r>${rPr({ size: 16, color: C.light })}<w:t xml:space="preserve"> من </w:t></w:r>${fieldRun('NUMPAGES', 16)}</w:p></w:ftr>`;
+
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${out.join('')}<w:sectPr><w:pgSz w:w="${pageW}" w:h="${pageH}"${land ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${margin}" w:right="${margin}" w:bottom="${margin}" w:left="${margin}" w:header="400" w:footer="400" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>`;
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${out.join('')}<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="${pageW}" w:h="${pageH}"${land ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${land ? 600 : 720}" w:right="${margin}" w:bottom="${land ? 700 : 900}" w:left="${margin}" w:header="360" w:footer="360" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>`;
 
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}" w:eastAsia="${FONT}"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="ar-EG" w:bidi="ar-EG"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:bidi/><w:spacing w:after="80" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:bidi/></w:pPr><w:rPr><w:rtl/></w:rPr></w:style></w:styles>`;
@@ -242,15 +289,16 @@ export function buildDocx(model, { logo } = {}) {
 
   const files = [
     ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`],
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`],
     ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`],
     ['docProps/core.xml', coreProps(model.title)],
     ['word/document.xml', document],
     ['word/styles.xml', styles],
     ['word/settings.xml', settings],
+    ['word/footer1.xml', footer],
     ['word/_rels/document.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${logo ? '<Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>' : ''}</Relationships>`]
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/><Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>${logo ? '<Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>' : ''}</Relationships>`]
   ];
   if (logo) files.push(['word/media/logo.png', logo]);
   return zip(files);
@@ -265,51 +313,33 @@ function coreProps(title) {
    Excel (.xlsx)
    ========================================================= */
 
-// أنماط الخلايا (ترتيبها = رقم النمط s)
-const ST = { normal: 0, org: 1, title: 2, subtitle: 3, head: 4, text: 5, num: 6, money: 7, section: 8, subText: 9, subNum: 10, subMoney: 11, meta: 12, para: 13, sign: 14, center: 15 };
-
-function stylesXlsx() {
-  const fonts = [
-    '<font><sz val="11"/><name val="Arial"/><family val="2"/></font>',                 // 0
-    '<font><b/><sz val="14"/><color rgb="FF1E3A8A"/><name val="Arial"/><family val="2"/></font>', // 1 org
-    '<font><b/><sz val="16"/><name val="Arial"/><family val="2"/></font>',             // 2 title
-    '<font><b/><sz val="12"/><color rgb="FF334155"/><name val="Arial"/><family val="2"/></font>', // 3 subtitle
-    '<font><b/><sz val="11"/><name val="Arial"/><family val="2"/></font>'              // 4 bold
-  ];
-  const fills = [
-    '<fill><patternFill patternType="none"/></fill>',
-    '<fill><patternFill patternType="gray125"/></fill>',
-    '<fill><patternFill patternType="solid"><fgColor rgb="FFDBE4F3"/><bgColor indexed="64"/></patternFill></fill>', // 2 head
-    '<fill><patternFill patternType="solid"><fgColor rgb="FFEEF2FF"/><bgColor indexed="64"/></patternFill></fill>', // 3 section
-    '<fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill>'  // 4 subtotal
-  ];
-  const borders = [
-    '<border><left/><right/><top/><bottom/><diagonal/></border>',
-    '<border><left style="thin"><color rgb="FF64748B"/></left><right style="thin"><color rgb="FF64748B"/></right><top style="thin"><color rgb="FF64748B"/></top><bottom style="thin"><color rgb="FF64748B"/></bottom><diagonal/></border>'
-  ];
-  const al = (h, wrap = true) => `<alignment horizontal="${h}" vertical="center"${wrap ? ' wrapText="1"' : ''} readingOrder="2"/>`;
-  const xf = (font, fill, border, numFmt, align) =>
-    `<xf numFmtId="${numFmt}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0"${numFmt ? ' applyNumberFormat="1"' : ''} applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">${align}</xf>`;
-  const xfs = [
-    xf(0, 0, 0, 0, al('right', false)),   // normal
-    xf(1, 0, 0, 0, al('right', false)),   // org
-    xf(2, 0, 0, 0, al('center')),         // title
-    xf(3, 0, 0, 0, al('center')),         // subtitle
-    xf(4, 2, 1, 0, al('center')),         // head
-    xf(0, 0, 1, 0, al('right')),          // text
-    xf(0, 0, 1, 0, al('center')),         // num
-    xf(0, 0, 1, 4, al('center')),         // money #,##0.00
-    xf(4, 3, 1, 0, al('right')),          // section
-    xf(4, 4, 1, 0, al('right')),          // subtotal text
-    xf(4, 4, 1, 0, al('center')),         // subtotal num
-    xf(4, 4, 1, 4, al('center')),         // subtotal money
-    xf(0, 0, 0, 0, al('right')),          // meta
-    xf(0, 0, 0, 0, `<alignment horizontal="justify" vertical="top" wrapText="1" readingOrder="2"/>`), // para
-    xf(4, 0, 0, 0, al('center')),         // sign
-    xf(0, 0, 1, 0, al('center'))          // center text
-  ];
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+/** سجل أنماط Excel: كل نمط يُعرَّف بخصائصه ويُعاد رقمه (بدون تكرار) */
+function styleRegistry() {
+  const fonts = [], fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'], borders = [], xfs = [];
+  const idx = (list, x) => { let i = list.indexOf(x); if (i < 0) { list.push(x); i = list.length - 1; } return i; };
+  const font = ({ bold, size = 11, color, underline } = {}) => idx(fonts, `<font>${bold ? '<b/>' : ''}${underline ? '<u/>' : ''}<sz val="${size}"/>${color ? `<color rgb="FF${color}"/>` : ''}<name val="Arial"/><family val="2"/></font>`);
+  const fill = (rgb) => rgb ? idx(fills, `<fill><patternFill patternType="solid"><fgColor rgb="FF${rgb}"/><bgColor indexed="64"/></patternFill></fill>`) : 0;
+  const side = (s) => `<${s.name} style="${s.style}"><color rgb="FF${s.color}"/></${s.name}>`;
+  const border = (kind) => {
+    if (kind === 'thin') return idx(borders, `<border>${['left', 'right', 'top', 'bottom'].map(n => side({ name: n, style: 'thin', color: C.border })).join('')}<diagonal/></border>`);
+    if (kind === 'grand') return idx(borders, `<border>${side({ name: 'left', style: 'thin', color: C.border })}${side({ name: 'right', style: 'thin', color: C.border })}${side({ name: 'top', style: 'double', color: C.navy })}${side({ name: 'bottom', style: 'thin', color: C.border })}<diagonal/></border>`);
+    if (kind === 'rule') return idx(borders, `<border><left/><right/><top/>${side({ name: 'bottom', style: 'double', color: C.maroon })}<diagonal/></border>`);
+    return idx(borders, '<border><left/><right/><top/><bottom/><diagonal/></border>');
+  };
+  border('none'); font({});
+  const map = new Map();
+  const xf = ({ font: f = {}, fill: fl, border: b = 'none', numFmt = 0, h = 'right', v = 'center', wrap = true } = {}) => {
+    const key = JSON.stringify([f, fl, b, numFmt, h, v, wrap]);
+    if (map.has(key)) return map.get(key);
+    const s = `<xf numFmtId="${numFmt}" fontId="${font(f)}" fillId="${fill(fl)}" borderId="${border(b)}" xfId="0"${numFmt ? ' applyNumberFormat="1"' : ''} applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${h}" vertical="${v}"${wrap ? ' wrapText="1"' : ''} readingOrder="2"/></xf>`;
+    xfs.push(s);
+    map.set(key, xfs.length - 1);
+    return xfs.length - 1;
+  };
+  xf({ wrap: false }); // النمط 0
+  const toXml = () => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="${borders.length}">${borders.join('')}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  return { xf, toXml };
 }
 
 /** اسم ورقة صالح في Excel */
@@ -318,17 +348,20 @@ export function sheetName(s) {
 }
 
 /** model → Uint8Array (xlsx) — الأرقام المحسوبة تُكتب كمعادلات حقيقية مع قيمها */
-export function buildXlsx(model) {
+export function buildXlsx(model, { logo } = {}) {
+  const S = styleRegistry();
   const tables = (model.blocks || []).filter(b => b.kind === 'table');
   const N = Math.max(4, ...tables.map(t => t.columns.length));
+  const land = model.orientation !== 'portrait';
 
   // عرض الأعمدة: من أوسع جدول في كل عمود (بالأحرف)
   const widths = Array(N).fill(5);
   for (const t of tables) {
     const tw = t.columns.reduce((s, c) => s + (c.width || 1), 0);
-    const scale = Math.max(model.orientation === 'portrait' ? 95 : 150, t.columns.length * 12) / tw;
-    t.columns.forEach((c, i) => { widths[i] = Math.max(widths[i], Math.min(60, Math.max(6, (c.width || 1) * scale))); });
+    const scale = Math.max(land ? 150 : 95, t.columns.length * 12) / tw;
+    t.columns.forEach((c, i) => { widths[i] = Math.max(widths[i], Math.min(70, Math.max(5, (c.width || 1) * scale))); });
   }
+  if (!tables.length) widths.fill((land ? 150 : 95) / N);
   const totalWidth = widths.reduce((s, w) => s + w, 0);
 
   const rows = [];      // [{ r, height, cells: [{ c, s, v?, f?, str? }] }]
@@ -336,36 +369,56 @@ export function buildXlsx(model) {
   let r = 0;
   const addRow = (cells, height) => { r += 1; rows.push({ r, height, cells }); return r; };
   const mergeAll = (row) => merges.push(`A${row}:${colLetter(N - 1)}${row}`);
-  // ارتفاع تقريبي لنص طويل ملفوف
-  const heightFor = (text, chars) => {
+  const heightFor = (text, chars, lineH = 15) => {
     const lines = String(text || '').split('\n').reduce((s, l) => s + Math.max(1, Math.ceil(l.length / Math.max(8, chars))), 0);
-    return Math.min(400, Math.max(1, lines) * 15 + 4);
+    return Math.min(400, Math.max(1, lines) * lineH + 5);
   };
+  const half = Math.max(1, Math.floor(N / 2));
 
+  // الترويسة (العربي يميناً والشعار يساراً)
   const h = model.header || {};
-  if (h.org) addRow([{ c: 0, s: ST.org, str: h.org }]);
-  if (h.reg) addRow([{ c: 0, s: ST.normal, str: h.reg }]);
-  addRow([]);
-  if (model.title) { const t = addRow([{ c: 0, s: ST.title, str: model.title }], 24); mergeAll(t); }
-  if (model.subtitle) { const t = addRow([{ c: 0, s: ST.subtitle, str: model.subtitle }], 20); mergeAll(t); }
+  const t1 = addRow([{ c: 0, s: S.xf({ font: { bold: true, size: 15, color: C.maroon }, wrap: false }), str: h.org || '' }], 24);
+  const t2 = addRow([{ c: 0, s: S.xf({ font: { size: 10, color: C.gray }, wrap: false }), str: h.reg || '' }], 16);
+  const t3 = addRow([{ c: 0, s: S.xf({ font: { size: 10, color: C.gray }, wrap: false }), str: h.ministry || '' }], 16);
+  [t1, t2, t3].forEach(x => merges.push(`A${x}:${colLetter(half - 1)}${x}`));
+  const ruleStyle = S.xf({ border: 'rule' });
+  addRow(Array.from({ length: N }, (_, c) => ({ c, s: ruleStyle })), 8);
+  const dl = model.docLine || {};
+  if (dl.ref || dl.date) {
+    const cells = [];
+    if (dl.ref) cells.push({ c: 0, s: S.xf({ font: { bold: true, color: C.navy }, wrap: false }), str: `الرقم: ${dl.ref}` });
+    if (dl.date) cells.push({ c: N - 1, s: S.xf({ font: { bold: true, color: C.navy }, h: 'left', wrap: false }), str: `التاريخ: ${dl.date}` });
+    addRow(cells, 20);
+  }
+  if (model.showTitle !== false && model.title) { const t = addRow([{ c: 0, s: S.xf({ font: { bold: true, size: 16, color: C.navy }, h: 'center' }), str: model.title }], 28); mergeAll(t); }
+  if (model.subtitle) { const t = addRow([{ c: 0, s: S.xf({ font: { bold: true, size: 12, color: C.gray }, h: 'center' }), str: model.subtitle }], 20); mergeAll(t); }
 
+  let printTitleRow = null;
   for (const b of model.blocks || []) {
-    if (b.kind === 'heading') { addRow([]); const t = addRow([{ c: 0, s: ST.subtitle, str: b.text }]); merges.push(`A${t}:${colLetter(N - 1)}${t}`); }
-    else if (b.kind === 'para') {
+    if (b.kind === 'heading') {
+      addRow([]);
+      const t = addRow([{ c: 0, s: S.xf({ font: { bold: true, size: 12, color: C.navy } }), str: b.text }], 20);
+      mergeAll(t);
+    } else if (b.kind === 'para') {
       if (!String(b.text || '').trim()) continue;
-      const t = addRow([{ c: 0, s: ST.para, str: b.text }], heightFor(b.text, totalWidth * 1.1));
+      const hAlign = b.align === 'center' ? 'center' : b.align === 'left' ? 'left' : b.align === 'right' ? 'right' : 'justify';
+      const st = S.xf({ font: { bold: b.bold, size: b.size === 'lg' ? 12 : 11, color: b.box ? C.navy : undefined, underline: b.underline }, fill: b.box ? C.box : undefined, border: b.box ? 'thin' : 'none', h: hAlign, v: 'top' });
+      if (b.box) addRow([]);
+      const t = addRow(Array.from({ length: N }, (_, c) => c === 0 ? { c, s: st, str: b.text } : { c, s: st }), heightFor(b.text, totalWidth * 1.15, b.size === 'lg' ? 17 : 15));
       mergeAll(t);
     } else if (b.kind === 'meta') {
       const items = (b.items || []).filter(([, v]) => String(v ?? '').trim() !== '');
       for (const [label, value] of items) {
-        const t = addRow([{ c: 0, s: ST.meta, str: `${label}: ${value}` }]);
+        const t = addRow([{ c: 0, s: S.xf({}), str: `${label}: ${value}` }]);
         mergeAll(t);
       }
     } else if (b.kind === 'table') {
       addRow([]);
       const cols = b.columns;
-      const headRow = addRow(cols.map((c, i) => ({ c: i, s: ST.head, str: c.label })), heightFor(cols.reduce((m, c) => c.label.length > m.length ? c.label : m, ''), 14));
-      void headRow;
+      const headStyle = S.xf({ font: { bold: true, color: 'FFFFFF', size: cols.length > 9 ? 10 : 11 }, fill: C.navy, border: 'thin', h: 'center' });
+      const longest = cols.reduce((m, c) => c.label.length > m.length ? c.label : m, '');
+      const headRow = addRow(cols.map((c, i) => ({ c: i, s: headStyle, str: c.label })), Math.max(22, heightFor(longest, 12)));
+      if (printTitleRow === null) printTitleRow = headRow;
       // ترقيم صفوف Excel أولاً لتعمل مراجع المعادلات
       const ids = {};
       b.rows.forEach((row, i) => { if (row.id) ids[row.id] = r + 1 + i; });
@@ -375,19 +428,21 @@ export function buildXlsx(model) {
           c: (ci, id) => `${colLetter(ci)}${id === undefined ? rowNo : ids[id]}`,
           range: (ci, fromId, toId) => `${colLetter(ci)}${ids[fromId]}:${colLetter(ci)}${ids[toId]}`
         };
+        const fill = row.type === 'section' ? C.navyTint : row.type === 'subtotal' ? C.sub : row.type === 'total' ? C.grand : row.stripe ? C.zebra : undefined;
+        const bord = row.type === 'total' && row.id === 'grand' ? 'grand' : 'thin';
         const cells = [];
         let ci = 0;
         let maxH = 18;
         for (const cell of row.cells) {
           const span = cell.span || 1;
           const col = cols[ci] || {};
-          const sub = row.type === 'subtotal' || row.type === 'total';
           const isNum = typeof cell.v === 'number';
           const money = cell.money ?? col.money;
-          let s;
-          if (row.type === 'section') s = ST.section;
-          else if (sub) s = isNum ? (money ? ST.subMoney : ST.subNum) : ST.subText;
-          else s = isNum ? (money ? ST.money : ST.num) : (col.num || col.center ? ST.center : ST.text);
+          const strong = row.type === 'data' && col.strong;
+          const bold = row.type !== 'data' || strong;
+          const color = row.type === 'section' || strong ? C.navy : undefined;
+          const hAlign = row.type === 'section' ? 'right' : (isNum || col.num || col.center) ? 'center' : 'right';
+          const s = S.xf({ font: { bold, color }, fill, border: bord, numFmt: isNum && money ? 4 : 0, h: hAlign });
           const out = { c: ci, s };
           if (cell.f) { out.f = cell.f(X); if (isNum) out.v = cell.v; else out.strV = cell.v; }
           else if (isNum) out.v = cell.v;
@@ -400,9 +455,8 @@ export function buildXlsx(model) {
           if (out.str) maxH = Math.max(maxH, heightFor(out.str, widths.slice(ci, ci + span).reduce((x, y) => x + y, 0) * 1.25));
           ci += span;
         }
-        // حدود باقي الأعمدة في الصف
-        while (ci < cols.length) { cells.push({ c: ci, s: row.type === 'data' ? ST.text : ST.subText }); ci++; }
-        addRow(cells, maxH > 18 ? maxH : undefined);
+        while (ci < cols.length) { cells.push({ c: ci, s: S.xf({ fill, border: bord }) }); ci++; }
+        addRow(cells, maxH > 18 ? maxH : 20);
       });
     }
   }
@@ -412,12 +466,14 @@ export function buildXlsx(model) {
     addRow([]); addRow([]);
     const step = N / signs.length;
     const pos = signs.map((_, i) => Math.min(N - 1, Math.floor(i * step)));
-    const lr = addRow(signs.map((s, i) => ({ c: pos[i], s: ST.sign, str: s.label })));
-    addRow([]);
-    const nr = addRow(signs.map((s, i) => ({ c: pos[i], s: ST.sign, str: s.name || '..................' })));
+    const lbl = S.xf({ font: { bold: true, color: C.navy }, h: 'center' });
+    const lr = addRow(signs.map((s, i) => ({ c: pos[i], s: lbl, str: s.label })), 20);
+    addRow([], 30);
+    const dots = addRow(signs.map((s, i) => ({ c: pos[i], s: S.xf({ font: { color: C.light }, h: 'center' }), str: '..............................' })));
+    const nr = addRow(signs.map((s, i) => ({ c: pos[i], s: S.xf({ h: 'center' }), str: s.name || '' })));
     signs.forEach((_, i) => {
       const end = i === signs.length - 1 ? N - 1 : pos[i + 1] - 1;
-      if (end > pos[i]) { merges.push(`${colLetter(pos[i])}${lr}:${colLetter(end)}${lr}`); merges.push(`${colLetter(pos[i])}${nr}:${colLetter(end)}${nr}`); }
+      if (end > pos[i]) [lr, dots, nr].forEach(x => merges.push(`${colLetter(pos[i])}${x}:${colLetter(end)}${x}`));
     });
   }
 
@@ -435,22 +491,39 @@ export function buildXlsx(model) {
     return `<row r="${row.r}"${row.height ? ` ht="${row.height}" customHeight="1"` : ''}>${cells}</row>`;
   }).join('');
 
-  const land = model.orientation !== 'portrait';
+  const name = sheetName(model.sheetName || model.title);
+  // نص الجمعية يميناً ورقم الصفحة يساراً (فصلهما يمنع تداخل اتجاه الكتابة)
+  const footerText = `&R&"Arial"&8${String(model.footer || '').replace(/&/g, '&&')}&L&"Arial"&8صفحة &P من &N`;
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView rightToLeft="1" workbookViewId="0" zoomScale="100"/></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w.toFixed(1)}" customWidth="1"/>`).join('')}</cols><sheetData>${sheetRows}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${land ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView rightToLeft="1" showGridLines="0" workbookViewId="0" zoomScale="100"/></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w.toFixed(1)}" customWidth="1"/>`).join('')}</cols><sheetData>${sheetRows}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.45" bottom="0.6" header="0.25" footer="0.3"/><pageSetup paperSize="9" orientation="${land ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>${xml(footerText)}</oddFooter></headerFooter>${logo ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
+
+  // الشعار أعلى يسار الورقة (آخر عمود في الورقة العربية)
+  const emu = 64 * 9525;
+  const drawing = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:oneCellAnchor><xdr:from><xdr:col>${N - 1}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="${emu}" cy="${emu}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="logo"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${emu}" cy="${emu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`;
 
   const files = [
     ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`],
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${logo ? '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>' : ''}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`],
     ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`],
     ['docProps/core.xml', coreProps(model.title)],
     ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets><sheet name="${xml(sheetName(model.sheetName || model.title))}" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`],
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets><sheet name="${xml(name)}" sheetId="1" r:id="rId1"/></sheets>${printTitleRow ? `<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'${xml(name.replace(/'/g, "''"))}'!$${printTitleRow}:$${printTitleRow}</definedName></definedNames>` : ''}<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`],
     ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
-    ['xl/styles.xml', stylesXlsx()],
+    ['xl/styles.xml', S.toXml()],
     ['xl/worksheets/sheet1.xml', sheet]
   ];
+  if (logo) {
+    files.push(
+      ['xl/worksheets/_rels/sheet1.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>`],
+      ['xl/drawings/drawing1.xml', drawing],
+      ['xl/drawings/_rels/drawing1.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo.png"/></Relationships>`],
+      ['xl/media/logo.png', logo]
+    );
+  }
   return zip(files);
 }

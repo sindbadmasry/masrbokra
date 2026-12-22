@@ -108,8 +108,14 @@ test('أرقام قيد الصادر والوارد مستقلة لكل سنة �
 
 test('تفقيط المبالغ', () => {
   assert.equal(amountInWords(1250), 'ألف ومائتان وخمسون جنيهاً فقط لا غير');
-  assert.equal(amountInWords(3), 'ثلاثة جنيهاً فقط لا غير');
+  assert.equal(amountInWords(3), 'ثلاثة جنيهات فقط لا غير');
+  assert.equal(amountInWords(1), 'جنيه واحد فقط لا غير');
   assert.equal(amountInWords(21), 'واحد وعشرون جنيهاً فقط لا غير');
-  assert.equal(amountInWords(5000.5), 'خمسة آلاف جنيهاً وخمسون قرشاً فقط لا غير');
-  assert.equal(amountInWords(2000000), 'مليونان جنيهاً فقط لا غير');
+  assert.equal(amountInWords(100), 'مائة جنيه فقط لا غير');
+  assert.equal(amountInWords(1000), 'ألف جنيه فقط لا غير');
+  assert.equal(amountInWords(5000.5), 'خمسة آلاف جنيه وخمسون قرشاً فقط لا غير');
+  assert.equal(amountInWords(0.05), 'خمسة قروش فقط لا غير');
+  assert.equal(amountInWords(52787.75), 'اثنان وخمسون ألفاً وسبعمائة وسبعة وثمانون جنيهاً وخمسة وسبعون قرشاً فقط لا غير');
+  assert.equal(amountInWords(1074631.8), 'مليون وأربعة وسبعون ألفاً وستمائة وواحد وثلاثون جنيهاً وثمانون قرشاً فقط لا غير');
+  assert.equal(amountInWords(2000000), 'مليونان جنيه فقط لا غير');
 });
