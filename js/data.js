@@ -136,7 +136,7 @@ export async function setupFirstAdmin({ username, name, password }) {
  * إنشاء حساب مستخدم جديد بواسطة المدير.
  * نستخدم نسخة ثانية من Firebase حتى لا يُسجَّل خروج المدير.
  */
-export async function createUserAccount({ username, name, password, role, annualBalance, canViewReport }) {
+export async function createUserAccount({ username, name, password, role, annualBalance, canViewReport, canManageFinance }) {
   const secondary = initializeApp(firebaseConfig, 'secondary-' + Date.now());
   try {
     const secAuth = getAuth(secondary);
@@ -145,7 +145,7 @@ export async function createUserAccount({ username, name, password, role, annual
     await signOut(secAuth);
     await setDoc(doc(db, 'users', cred.user.uid), {
       username: username.toLowerCase(), name, role, annualBalance: +annualBalance || 0,
-      canViewReport: !!canViewReport, active: true, createdAt: serverTimestamp()
+      canViewReport: !!canViewReport, canManageFinance: !!canManageFinance, active: true, createdAt: serverTimestamp()
     });
     return cred.user.uid;
   } finally {
@@ -280,9 +280,74 @@ export function deleteActivity(id) {
   return write(() => deleteDoc(doc(db, 'activities', id)), 'deleteActivity');
 }
 
+/* ---------------- الشؤون الإدارية والمالية ---------------- */
+
+/** المجموعات المسموح الكتابة فيها من شاشة الشؤون الإدارية (والصلاحيات تفرضها firestore.rules) */
+const OFFICE_COLLECTIONS = new Set(['employees', 'requests', 'claims', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'meta']);
+
+/** مجموعات يُسمح بالاشتراك فيها للقراءة فقط من الشؤون الإدارية */
+const OFFICE_READ_ONLY = new Set(['leaves']);
+
+/** معرف جديد قبل الحفظ (لربط سجلين ببعض في نفس العملية) */
+export function newId(col) { return ref(col, null).id; }
+
+function ref(col, id) {
+  if (!OFFICE_COLLECTIONS.has(col)) throw new Error('مجموعة غير مسموحة: ' + col);
+  return id ? doc(db, col, String(id)) : doc(collection(db, col));
+}
+
+/** اشتراك لحظي في مجموعة كاملة، أو في سجلات مستخدم معين فقط (field == value) */
+export function watchOffice(col, fn, onError, field, value) {
+  if (!OFFICE_COLLECTIONS.has(col) && !OFFICE_READ_ONLY.has(col)) throw new Error('مجموعة غير مسموحة: ' + col);
+  const q = field ? query(collection(db, col), where(field, '==', value)) : collection(db, col);
+  return watch(q, fn, onError);
+}
+
+export function watchFinanceSettings(fn, onError) {
+  let unsub = null;
+  try {
+    unsub = onSnapshot(doc(db, 'meta', 'finance'), snap => fn(snap.exists() ? snap.data() : {}), err => onError && onError(translateError(err)));
+  } catch (e) { onError && onError(translateError(e)); }
+  return () => unsub && unsub();
+}
+
+/**
+ * تنفيذ عدة عمليات معاً (كلها تنجح أو كلها تفشل) — تعمل بدون إنترنت.
+ * ops: [{ op: 'add'|'set'|'update'|'delete', col, id?, data? }]
+ * يرجع { result: 'synced'|'local', ids: [...] } — ids هي معرفات السجلات المضافة بالترتيب.
+ */
+export async function officeBatch(me, ops, label = 'officeBatch') {
+  const ids = [];
+  const prepared = ops.map(o => {
+    const r = ref(o.col, o.id || null);
+    if (o.op === 'add') ids.push(r.id);
+    const data = o.data ? Object.assign({}, o.data) : null;
+    if (data) {
+      delete data._id;
+      data.updatedAt = serverTimestamp();
+      data.updatedBy = me.uid;
+      if (o.op === 'add') { data.createdAt = serverTimestamp(); data.createdBy = me.uid; data.createdByName = me.name; }
+    }
+    return { op: o.op, ref: r, data, merge: o.merge };
+  });
+  const result = await write(async () => {
+    for (let i = 0; i < prepared.length; i += 450) {
+      const batch = writeBatch(db);
+      prepared.slice(i, i + 450).forEach(p => {
+        if (p.op === 'delete') batch.delete(p.ref);
+        else if (p.op === 'update') batch.update(p.ref, p.data);
+        else batch.set(p.ref, p.data, p.merge ? { merge: true } : {});
+      });
+      await batch.commit();
+    }
+  }, label);
+  return { result, ids };
+}
+
 /* ---------------- النسخ الاحتياطي ---------------- */
 
-const BACKUP_COLLECTIONS = ['users', 'students', 'activities', 'attendance', 'performance', 'leaves'];
+const BACKUP_COLLECTIONS = ['users', 'students', 'activities', 'attendance', 'performance', 'leaves',
+  'employees', 'requests', 'claims', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence'];
 
 export async function exportBackup() {
   const out = { app: 'masrbokra', version: 1, exportedAt: new Date().toISOString(), collections: {} };

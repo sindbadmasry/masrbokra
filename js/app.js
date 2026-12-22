@@ -5,6 +5,7 @@
    ========================================================= */
 import * as DB from './data.js';
 import { buildDashboard, isCadre, parseIds, studentsFromCSV } from './logic.js';
+import { initOffice, startOffice, stopOffice, renderOffice } from './office.js';
 
 const LIBS = {
   chart: 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js',
@@ -240,7 +241,7 @@ function onSession(profile) {
     toast('تم إيقاف هذا الحساب. تواصل مع المدير.', 'error');
     return DB.logout();
   }
-  const roleChanged = currentUser && currentUser.role !== profile.role;
+  const roleChanged = currentUser && (currentUser.role !== profile.role || !!currentUser.canManageFinance !== !!profile.canManageFinance);
   currentUser = profile;
   if (!appStarted || roleChanged) { appStarted = true; startApp(); }
   else applyRoleUI();
@@ -272,11 +273,13 @@ function startApp() {
   unsubs.push(DB.watchActivities(rows => { raw.activities = rows; scheduleRecompute(); }, onErr));
   unsubs.push(DB.watchLeaves(currentUser, rows => { raw.leaves = rows; checkLeaveNotifications(rows); scheduleRecompute(); }, onErr));
   fetchDashboard();
+  startOffice(currentUser);
 }
 
 function stopSubscriptions() {
   unsubs.concat(rangeUnsubs).forEach(fn => { try { fn(); } catch (e) { /* */ } });
   unsubs = []; rangeUnsubs = [];
+  stopOffice();
 }
 
 /* ================= تحميل البيانات (لحظي) ================= */
@@ -911,6 +914,7 @@ function openUserEditor(uid) {
   $('ue-role').value = u ? u.role || 'Teacher' : 'Teacher';
   $('ue-balance').value = u ? (u.annualBalance ?? 21) : 21;
   $('ue-report').checked = u ? !!u.canViewReport : false;
+  $('ue-finance').checked = u ? !!u.canManageFinance : false;
   $('ue-active').checked = !u || u.active !== false;
   openModal('user-edit-modal');
 }
@@ -919,7 +923,7 @@ async function saveUserForm() {
   const name = $('ue-name').value.trim();
   const data = {
     name, role: $('ue-role').value, annualBalance: +$('ue-balance').value || 0,
-    canViewReport: $('ue-report').checked, active: $('ue-active').checked
+    canViewReport: $('ue-report').checked, canManageFinance: $('ue-finance').checked, active: $('ue-active').checked
   };
   if (!name) return toast('الاسم مطلوب', 'warning');
   if (editingUser && editingUser.uid === currentUser.uid && (data.role !== 'Admin' || !data.active)) {
@@ -1091,6 +1095,7 @@ function switchView(viewName) {
   view.style.animation = 'none'; void view.offsetWidth; view.style.animation = 'fadeIn 0.4s ease';
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === viewName));
   window.scrollTo({ top: 0 });
+  if (viewName === 'office') renderOffice();
 }
 
 function switchSubTab(name) {
@@ -1567,6 +1572,11 @@ function renderProgramChips() {
 
 function init() {
   bindEvents();
+  initOffice({
+    esc, toast, showLoader, openModal, closeModal, fmtDate, getLocalToday, downloadCSV, loadScript, notify, LIBS,
+    getUsers: () => raw.users || [],
+    registerActions: (map) => Object.assign(ACTIONS, map)
+  });
   applyThemeIcon();
   renderProgramChips();
   const today = getLocalToday();

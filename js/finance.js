@@ -1,0 +1,252 @@
+/* =========================================================
+   الحسابات المالية والإدارية (دوال خالصة قابلة للاختبار)
+   المرتبات، السلف، الخزينة، الملخصات
+   ========================================================= */
+
+export const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+export const sum = (arr, fn = (x) => x) => round2(arr.reduce((t, x) => t + (Number(fn(x)) || 0), 0));
+
+/** أنواع الطلبات الإدارية */
+export const REQUEST_TYPES = ['سلفة', 'طلب شراء', 'إذن', 'شهادة / خطاب', 'عهدة', 'صيانة', 'أخرى'];
+/** بنود المطالبات المالية */
+export const CLAIM_CATEGORIES = ['مواصلات', 'أدوات ومستلزمات', 'ضيافة', 'أنشطة وفعاليات', 'صيانة', 'اتصالات', 'طباعة', 'أخرى'];
+/** بنود الخزينة */
+export const INCOME_CATEGORIES = ['تبرعات', 'منح', 'اشتراكات', 'رسوم أنشطة', 'دعم حكومي', 'إيرادات أخرى'];
+export const EXPENSE_CATEGORIES = ['مرتبات', 'سلف', 'مطالبات', 'إيجار', 'كهرباء ومياه', 'مستلزمات', 'أنشطة', 'صيانة', 'مصروفات أخرى'];
+export const PAYMENT_METHODS = ['نقدي', 'تحويل بنكي', 'محفظة إلكترونية', 'شيك'];
+/** الخصومات والمكافآت */
+export const DEDUCTION_CATEGORIES = ['تأخير', 'غياب', 'جزاء إداري', 'تأمينات', 'ضرائب', 'خصم آخر'];
+export const BONUS_CATEGORIES = ['حافز', 'مكافأة', 'بدل', 'ساعات إضافية', 'إضافة أخرى'];
+
+export const STATUS_LABELS = {
+  Pending: 'قيد المراجعة', Approved: 'معتمد', Rejected: 'مرفوض', Paid: 'تم الصرف',
+  Done: 'منفذ', Cancelled: 'ملغي', draft: 'مسودة', approved: 'معتمد', paid: 'مصروف'
+};
+
+/* ---------------- الشهور ---------------- */
+
+export function monthRange(month) {
+  const [y, m] = month.split('-').map(Number);
+  const last = new Date(y, m, 0).getDate();
+  return { start: `${month}-01`, end: `${month}-${String(last).padStart(2, '0')}` };
+}
+
+export function addMonths(month, n) {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(y, m - 1 + n, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function monthDiff(from, to) {
+  const [y1, m1] = from.split('-').map(Number);
+  const [y2, m2] = to.split('-').map(Number);
+  return (y2 - y1) * 12 + (m2 - m1);
+}
+
+const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+export function monthLabel(month) {
+  if (!month) return '';
+  const [y, m] = month.split('-').map(Number);
+  return `${AR_MONTHS[m - 1]} ${y}`;
+}
+
+/* ---------------- السلف ---------------- */
+
+/** جدول أقساط السلفة: أقساط متساوية والقسط الأخير يستوعب فرق التقريب */
+export function advanceSchedule(adv) {
+  const n = Math.max(1, parseInt(adv.installments, 10) || 1);
+  const amount = round2(adv.amount);
+  const each = Math.floor((amount / n) * 100) / 100;
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    const value = i === n - 1 ? round2(amount - each * (n - 1)) : each;
+    rows.push({ month: addMonths(adv.startMonth, i), amount: value });
+  }
+  return rows;
+}
+
+export function advanceInstallmentFor(adv, month) {
+  if (!adv || adv.status === 'Cancelled' || !adv.startMonth) return 0;
+  const row = advanceSchedule(adv).find(r => r.month === month);
+  return row ? row.amount : 0;
+}
+
+/** المتبقي من السلفة بعد الأقساط المخصومة في كشوف مرتبات معتمدة */
+export function advanceRemaining(adv, approvedMonths) {
+  const set = new Set(approvedMonths || []);
+  const paid = sum(advanceSchedule(adv).filter(r => set.has(r.month)), r => r.amount);
+  return round2(round2(adv.amount) - paid);
+}
+
+/* ---------------- المرتبات ---------------- */
+
+/**
+ * حساب كشف مرتبات شهر.
+ * @param {object} p
+ * @param {string} p.month           YYYY-MM
+ * @param {Array}  p.employees       الموظفون النشطون
+ * @param {Array}  p.adjustments     خصومات ومكافآت (kind: deduction|bonus, month)
+ * @param {Array}  p.advances        السلف
+ * @param {Map|object} p.absences    uid -> { absentDays, unpaidLeaveDays }
+ * @param {object} p.settings        { workDaysPerMonth }
+ */
+export function computePayroll(p) {
+  const { month } = p;
+  const workDays = Math.max(1, Number(p.settings && p.settings.workDaysPerMonth) || 30);
+  const absences = p.absences instanceof Map ? p.absences : new Map(Object.entries(p.absences || {}));
+
+  const lines = (p.employees || [])
+    .filter(e => e.active !== false && (!e.hireDate || e.hireDate.slice(0, 7) <= month))
+    .map(e => {
+      const base = round2(e.baseSalary);
+      const allowances = round2(e.allowances);
+      const daily = round2(base / workDays);
+      const items = [];
+      const earn = (label, amount) => { if (round2(amount)) items.push({ kind: 'earning', label, amount: round2(amount) }); };
+      const deduct = (label, amount) => { if (round2(amount)) items.push({ kind: 'deduction', label, amount: round2(amount) }); };
+
+      earn('الراتب الأساسي', base);
+      earn('بدلات ثابتة', allowances);
+
+      const myAdj = (p.adjustments || []).filter(a => a.employeeId === e._id && a.month === month);
+      myAdj.filter(a => a.kind === 'bonus').forEach(a => earn(`${a.category}${a.reason ? ' — ' + a.reason : ''}`, a.amount));
+
+      const abs = (e.uid && absences.get(e.uid)) || { absentDays: 0, unpaidLeaveDays: 0 };
+      const absentDays = e.deductAbsence ? (abs.absentDays || 0) : 0;
+      const unpaidDays = abs.unpaidLeaveDays || 0;
+      if (absentDays) deduct(`غياب ${absentDays} يوم`, daily * absentDays);
+      if (unpaidDays) deduct(`إجازة بدون أجر ${unpaidDays} يوم`, daily * unpaidDays);
+
+      myAdj.filter(a => a.kind === 'deduction').forEach(a => deduct(`${a.category}${a.reason ? ' — ' + a.reason : ''}`, a.amount));
+
+      (p.advances || []).filter(a => a.employeeId === e._id).forEach(a => {
+        const inst = advanceInstallmentFor(a, month);
+        if (inst) deduct('قسط سلفة', inst);
+      });
+
+      deduct('تأمينات اجتماعية', e.insurance);
+
+      const gross = sum(items.filter(i => i.kind === 'earning'), i => i.amount);
+      const deductions = sum(items.filter(i => i.kind === 'deduction'), i => i.amount);
+      return {
+        employeeId: e._id, employeeUid: e.uid || '', name: e.name, jobTitle: e.jobTitle || '',
+        paymentMethod: e.paymentMethod || 'نقدي',
+        baseSalary: base, dailyRate: daily, absentDays, unpaidLeaveDays: unpaidDays,
+        items, gross, deductions, net: round2(gross - deductions)
+      };
+    })
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+
+  return {
+    month,
+    lines,
+    totals: {
+      employees: lines.length,
+      gross: sum(lines, l => l.gross),
+      deductions: sum(lines, l => l.deductions),
+      net: sum(lines, l => l.net)
+    }
+  };
+}
+
+/* ---------------- الخزينة ---------------- */
+
+const signed = (t) => (t.type === 'income' ? 1 : -1) * round2(t.amount);
+/** وقت إنشاء السجل لترتيب حركات اليوم الواحد (السجل الذي لم يُرفع بعد يُعتبر الأحدث) */
+export function createdMillis(r) {
+  const c = r && r.createdAt;
+  if (c == null) return Number.MAX_SAFE_INTEGER;
+  if (typeof c.toMillis === 'function') return c.toMillis();
+  if (typeof c.seconds === 'number') return c.seconds * 1000 + Math.floor((c.nanoseconds || 0) / 1e6);
+  const t = Date.parse(c);
+  return Number.isFinite(t) ? t : Number.MAX_SAFE_INTEGER;
+}
+const byDate = (a, b) => String(a.date).localeCompare(String(b.date)) || createdMillis(a) - createdMillis(b);
+
+/** كشف حساب الخزينة لفترة مع الرصيد الجاري */
+export function treasuryStatement({ transactions, openingBalance = 0, start, end }) {
+  const all = [...(transactions || [])].sort(byDate);
+  const opening = round2((Number(openingBalance) || 0) + sum(all.filter(t => start && t.date < start), signed));
+  let balance = opening;
+  const rows = all.filter(t => (!start || t.date >= start) && (!end || t.date <= end)).map(t => {
+    balance = round2(balance + signed(t));
+    return Object.assign({}, t, { balance });
+  });
+  const income = sum(rows.filter(r => r.type === 'income'), r => r.amount);
+  const expense = sum(rows.filter(r => r.type === 'expense'), r => r.amount);
+  return { opening, rows, income, expense, net: round2(income - expense), closing: round2(opening + income - expense) };
+}
+
+export function summarizeByCategory(transactions) {
+  const map = new Map();
+  for (const t of transactions || []) {
+    const key = `${t.type}|${t.category || 'غير مصنف'}`;
+    if (!map.has(key)) map.set(key, { type: t.type, category: t.category || 'غير مصنف', total: 0, count: 0 });
+    const r = map.get(key);
+    r.total = round2(r.total + round2(t.amount));
+    r.count++;
+  }
+  return [...map.values()].sort((a, b) => (a.type === b.type ? b.total - a.total : a.type === 'income' ? -1 : 1));
+}
+
+export function monthlySummary(transactions, year) {
+  const rows = [];
+  for (let m = 1; m <= 12; m++) {
+    const month = `${year}-${String(m).padStart(2, '0')}`;
+    const list = (transactions || []).filter(t => String(t.date).startsWith(month));
+    const income = sum(list.filter(t => t.type === 'income'), t => t.amount);
+    const expense = sum(list.filter(t => t.type === 'expense'), t => t.amount);
+    const payroll = sum(list.filter(t => t.type === 'expense' && t.category === 'مرتبات'), t => t.amount);
+    rows.push({ month, income, expense, payroll, net: round2(income - expense) });
+  }
+  return rows;
+}
+
+export function countByStatus(items) {
+  const out = {};
+  (items || []).forEach(i => { out[i.status] = (out[i.status] || 0) + 1; });
+  return out;
+}
+
+/* ---------------- الصادر والوارد ---------------- */
+
+/** رقم القيد التالي في سجل الصادر أو الوارد للسنة */
+export function nextSerial(records, direction, year) {
+  const nums = (records || [])
+    .filter(r => r.direction === direction && String(r.date).startsWith(String(year)))
+    .map(r => parseInt(String(r.serial || '').split('/').pop(), 10))
+    .filter(n => Number.isFinite(n));
+  const next = (nums.length ? Math.max(...nums) : 0) + 1;
+  return `${year}/${String(next).padStart(4, '0')}`;
+}
+
+/** تفقيط المبلغ بالعربية (للإيصالات وكشوف المرتبات) */
+export function amountInWords(value) {
+  const n = Math.floor(round2(value));
+  const piastres = Math.round((round2(value) - n) * 100);
+  const ones = ['', 'واحد', 'اثنان', 'ثلاثة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'ثمانية', 'تسعة', 'عشرة', 'أحد عشر', 'اثنا عشر', 'ثلاثة عشر', 'أربعة عشر', 'خمسة عشر', 'ستة عشر', 'سبعة عشر', 'ثمانية عشر', 'تسعة عشر'];
+  const tens = ['', '', 'عشرون', 'ثلاثون', 'أربعون', 'خمسون', 'ستون', 'سبعون', 'ثمانون', 'تسعون'];
+  const hundreds = ['', 'مائة', 'مائتان', 'ثلاثمائة', 'أربعمائة', 'خمسمائة', 'ستمائة', 'سبعمائة', 'ثمانمائة', 'تسعمائة'];
+  const below1000 = (x) => {
+    const parts = [];
+    if (x >= 100) { parts.push(hundreds[Math.floor(x / 100)]); x %= 100; }
+    if (x >= 20) { const o = x % 10; parts.push(o ? `${ones[o]} و${tens[Math.floor(x / 10)]}` : tens[Math.floor(x / 10)]); }
+    else if (x > 0) parts.push(ones[x]);
+    return parts.join(' و');
+  };
+  const scale = (x, one, two, few, many) => {
+    if (x === 1) return one;
+    if (x === 2) return two;
+    if (x >= 3 && x <= 10) return `${below1000(x)} ${few}`;
+    return `${below1000(x)} ${many}`;
+  };
+  if (n === 0 && !piastres) return 'صفر جنيه';
+  const parts = [];
+  const millions = Math.floor(n / 1e6), thousands = Math.floor((n % 1e6) / 1000), rest = n % 1000;
+  if (millions) parts.push(scale(millions, 'مليون', 'مليونان', 'ملايين', 'مليون'));
+  if (thousands) parts.push(scale(thousands, 'ألف', 'ألفان', 'آلاف', 'ألف'));
+  if (rest) parts.push(below1000(rest));
+  let text = parts.length ? parts.join(' و') + ' جنيهاً' : '';
+  if (piastres) text += `${text ? ' و' : ''}${below1000(piastres)} قرشاً`;
+  return text + ' فقط لا غير';
+}

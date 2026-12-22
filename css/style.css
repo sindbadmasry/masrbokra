@@ -264,3 +264,57 @@ button.close-modal { border: none; z-index: 5; }
 button.chip { font-family: inherit; }
 .bottom-nav { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
 .login-box img { display: block; margin: 0 auto 10px; }
+
+/* ================= الشؤون الإدارية والمالية ================= */
+.office-card { padding-bottom: 10px; }
+.office-group { margin: 18px 0 10px; font-size: 15px; color: var(--text-muted); }
+.office-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.office-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 10px; background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; font-family: inherit; font-weight: 800; font-size: 14px; color: var(--text-dark); transition: transform .15s, box-shadow .15s; }
+.office-tile:hover { transform: translateY(-2px); box-shadow: 0 8px 18px rgba(0,0,0,.06); }
+.office-tile i { font-size: 22px; width: 48px; height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center; }
+.office-tile .tile-count { position: absolute; top: 8px; left: 8px; background: var(--danger); color: #fff; min-width: 22px; height: 22px; border-radius: 11px; font-size: 12px; display: flex; align-items: center; justify-content: center; padding: 0 6px; }
+.office-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 15px; }
+.office-summary.four { grid-template-columns: repeat(4, 1fr); }
+.office-summary .value.small { font-size: 15px; }
+@media (max-width: 560px) { .office-summary.four { grid-template-columns: repeat(2, 1fr); } }
+.office-panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.office-panel-head h3 { margin: 0; font-size: 18px; }
+.office-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.office-toolbar .input-field { width: auto; flex: 1 1 140px; padding: 9px 12px; font-size: 14px; }
+.office-toolbar .btn { flex: 0 0 auto; }
+.office-table td, .office-table th { padding: 10px 6px; font-size: 13px; text-align: center; vertical-align: middle; word-wrap: break-word; }
+.office-table th { background: var(--surface-2); font-weight: 800; }
+.office-table tr + tr td { border-top: 1px solid var(--border); }
+.office-table td small { font-weight: 600; }
+.icon-btn.mini { padding: 6px 8px; font-size: 15px; margin: 2px; background: transparent; }
+.inline-check { display: flex; gap: 8px; align-items: center; font-weight: 700; }
+.inline-check input { width: 18px; height: 18px; }
+.slip-head { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 10px; font-size: 14px; }
+.slip-net { font-size: 18px; font-weight: 900; text-align: center; margin: 12px 0; color: var(--primary); }
+.slip-net small { font-size: 13px; color: var(--text-muted); font-weight: 700; }
+#print-area { display: none; }
+
+@media print {
+  body.printing-area > *:not(#print-area) { display: none !important; }
+  body.printing-area #print-area { display: block !important; }
+  .print-doc { font-family: 'Cairo', sans-serif; color: #000; padding: 10px; direction: rtl; }
+  .print-head { display: flex; align-items: center; gap: 12px; border-bottom: 2px solid #000; padding-bottom: 8px; }
+  .print-head img { width: 60px; height: 60px; object-fit: contain; }
+  .print-head h2 { margin: 0; font-size: 18px; }
+  .print-head .print-date { margin-right: auto; font-weight: 700; }
+  .print-title { text-align: center; margin: 16px 0; font-size: 18px; text-decoration: underline; }
+  .print-doc .report-table td, .print-doc .report-table th { color: #000 !important; border-color: #000 !important; font-size: 12px; }
+  .print-doc .print-kv th { width: 30%; }
+  .print-doc .slip-net { color: #000; }
+  .print-signs { display: flex; justify-content: space-around; margin-top: 40px; text-align: center; page-break-inside: avoid; }
+  .print-signs div { display: flex; flex-direction: column; gap: 40px; min-width: 180px; }
+  .print-signs span { border-top: 1px dotted #000; padding-top: 4px; min-height: 18px; }
+  .print-doc .office-group { color: #000; }
+  .print-doc .table-container { border: none; }
+}
+.money { white-space: nowrap; unicode-bidi: isolate; }
+.office-panel-body .table-container, #office-panel-body .table-container { overflow-x: auto; }
+.office-table { table-layout: auto; }
+.office-table td:has(.money), .office-table td:first-child { white-space: nowrap; }
+.office-table td:first-child:has(b) { white-space: normal; }
+.office-table td[style*="text-align:right"] { min-width: 150px; white-space: normal; }

@@ -9,6 +9,13 @@ service cloud.firestore {
     function userDoc() { return /databases/$(database)/documents/users/$(request.auth.uid); }
     function isMember() { return signedIn() && exists(userDoc()) && get(userDoc()).data.get('active', true) != false; }
     function isAdmin() { return isMember() && get(userDoc()).data.role == 'Admin'; }
+    // الشؤون الإدارية والمالية: المدير، أو من مُنح صلاحية "الشؤون المالية" (محاسب/مسؤول إداري)
+    function isFinance() { return isAdmin() || (isMember() && get(userDoc()).data.get('canManageFinance', false) == true); }
+    function owns(field) { return isMember() && resource.data[field] == request.auth.uid; }
+    function validAmount() {
+      return !('amount' in request.resource.data)
+        || (request.resource.data.amount is number && request.resource.data.amount >= 0);
+    }
     function setupDoc() { return /databases/$(database)/documents/meta/setup; }
     function onlyChanged(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
     function isOwnRecord() { return request.resource.data.createdBy == request.auth.uid; }
@@ -61,14 +68,82 @@ service cloud.firestore {
     }
 
     match /leaves/{id} {
-      // المدرس يرى إجازاته فقط، والمدير يرى الكل
-      allow read: if isAdmin() || (isMember() && resource.data.teacherUid == request.auth.uid);
+      // المدرس يرى إجازاته فقط، والمدير والمالية يرون الكل (لحساب خصم الإجازات بدون أجر)
+      allow read: if isFinance() || (isMember() && resource.data.teacherUid == request.auth.uid);
       // المدرس يقدّم طلباً معلقاً باسمه فقط، والمدير يسجل إجازة معتمدة لأي مدرس
       allow create: if isAdmin()
         || (isMember() && isOwnRecord() && validDate(request.resource.data.date)
             && request.resource.data.teacherUid == request.auth.uid
             && request.resource.data.status == 'Pending');
       allow update, delete: if isAdmin();
+    }
+
+    // ================= الشؤون الإدارية والمالية =================
+
+    match /meta/finance {
+      allow read, write: if isFinance();
+    }
+
+    // الطلبات الإدارية والمطالبات المالية: الموظف يقدّم ويتابع طلباته، والمالية تعتمد وتصرف
+    match /requests/{id} {
+      allow read: if isFinance() || owns('requesterUid');
+      allow create: if isFinance()
+        || (isMember() && isOwnRecord() && validAmount()
+            && request.resource.data.requesterUid == request.auth.uid
+            && request.resource.data.status == 'Pending');
+      // صاحب الطلب يعدّله أو يلغيه فقط وهو قيد المراجعة
+      allow update: if isFinance()
+        || (owns('requesterUid') && resource.data.status == 'Pending' && validAmount()
+            && request.resource.data.status in ['Pending', 'Cancelled']
+            && onlyChanged(['status', 'title', 'details', 'amount', 'installments', 'type', 'date', 'updatedAt', 'updatedBy']));
+      allow delete: if isFinance();
+    }
+
+    match /claims/{id} {
+      allow read: if isFinance() || owns('requesterUid');
+      allow create: if isFinance()
+        || (isMember() && isOwnRecord() && validAmount() && request.resource.data.amount > 0
+            && request.resource.data.requesterUid == request.auth.uid
+            && request.resource.data.status == 'Pending');
+      allow update: if isFinance()
+        || (owns('requesterUid') && resource.data.status == 'Pending' && validAmount()
+            && request.resource.data.status in ['Pending', 'Cancelled']
+            && onlyChanged(['status', 'category', 'description', 'amount', 'date', 'updatedAt', 'updatedBy']));
+      allow delete: if isFinance();
+    }
+
+    // بيانات الموظفين والمرتبات: سرية — المالية فقط، والموظف يرى ما يخصه
+    match /employees/{id} {
+      allow read: if isFinance() || owns('uid');
+      allow write: if isFinance();
+    }
+    match /adjustments/{id} {
+      allow read: if isFinance() || owns('employeeUid');
+      allow write: if isFinance() && (request.resource == null || validAmount());
+    }
+    match /advances/{id} {
+      allow read: if isFinance() || owns('employeeUid');
+      allow write: if isFinance() && (request.resource == null || validAmount());
+    }
+    match /payslips/{id} {
+      allow read: if isFinance() || owns('employeeUid');
+      allow write: if isFinance();
+    }
+    match /payrolls/{month} {
+      allow read, write: if isFinance();
+    }
+
+    // الخزينة: كل حركة لها تاريخ ونوع ومبلغ موجب
+    match /transactions/{id} {
+      allow read: if isFinance();
+      allow create, update: if isFinance() && validDate(request.resource.data.date)
+        && request.resource.data.type in ['income', 'expense']
+        && request.resource.data.amount is number && request.resource.data.amount > 0;
+      allow delete: if isFinance();
+    }
+
+    match /correspondence/{id} {
+      allow read, write: if isFinance();
     }
 
     match /{document=**} {

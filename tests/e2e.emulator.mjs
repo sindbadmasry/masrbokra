@@ -140,6 +140,93 @@ await wait(1200);
 ok('التقرير الشامل', (await A.textContent('#smart-report-content')).includes('مقدمة عامة'));
 await A.screenshot({ path: OUT + 'e2e-report.png' });
 
+/* ---------- الشؤون الإدارية والمالية ---------- */
+const money = (n) => new Intl.NumberFormat('ar-EG-u-nu-latn', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+const submitForm = async (p) => { await p.click('#office-form button[type=submit]'); await wait(1200); };
+const openTile = async (p, id) => { await p.click('[data-view="office"]'); if (await p.isVisible('[data-action="of-home"]')) await p.click('[data-action="of-home"]'); await p.click(`[data-action="of-open"][data-panel="${id}"]`); await wait(300); };
+
+ok('المدرس لا يرى أقسام المالية', (await (async () => { await T.click('[data-view="office"]'); await wait(300); return (await T.locator('[data-panel="treasury"]').count()) === 0 && (await T.locator('[data-panel="my-requests"]').count()) === 1; })()));
+
+// المدير: ملفات الموظفين من حسابات المستخدمين
+await openTile(A, 'employees');
+await A.click('[data-action="of-import-users"]');
+await wait(1500);
+ok('إنشاء ملفات الموظفين من المستخدمين', (await A.locator('[data-action="of-edit-employee"]').count()) === 2);
+await A.locator('tr', { hasText: 'محمد' }).locator('[data-action="of-edit-employee"]').click();
+await A.fill('#of-f-baseSalary', '3000'); await A.fill('#of-f-insurance', '100'); await A.fill('#of-f-jobTitle', 'مدرس كمبيوتر');
+await submitForm(A);
+ok('تعديل راتب الموظف', (await A.textContent('#office-panel-body')).includes(money(3000)));
+
+// المدرس: طلب سلفة ومطالبة مالية
+await openTile(T, 'my-requests');
+await T.click('[data-action="of-new-request"]');
+await T.selectOption('#of-f-type', 'سلفة');
+await T.fill('#of-f-amount', '600'); await T.fill('#of-f-installments', '2'); await T.fill('#of-f-title', 'ظروف طارئة');
+await submitForm(T);
+ok('المدرس يرسل طلب سلفة', (await T.textContent('#office-panel-body')).includes('قيد المراجعة'));
+await openTile(T, 'my-claims');
+await T.click('[data-action="of-new-claim"]');
+await T.selectOption('#of-f-category', 'مواصلات');
+await T.fill('#of-f-amount', '150'); await T.fill('#of-f-description', 'مواصلات رحلة الأطفال');
+await submitForm(T);
+ok('المدرس يرسل مطالبة مالية', (await T.textContent('#office-panel-body')).includes(money(150)));
+
+// المدير: اعتماد السلفة (تبدأ هذا الشهر) والمطالبة وصرفها
+await openTile(A, 'requests');
+await A.waitForSelector('[data-action="of-approve-request"]', { timeout: 10000 }).catch(() => {});
+ok('المدير يستلم الطلب لحظياً', (await A.locator('[data-action="of-approve-request"]').count()) === 1);
+await A.click('[data-action="of-approve-request"]');
+const thisMonth = await A.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; });
+await A.fill('#of-f-startMonth', thisMonth);
+await submitForm(A);
+await openTile(A, 'advances');
+ok('اعتماد السلفة ينشئ سلفة بأقساط', (await A.textContent('#office-panel-body')).includes(`2 × ${money(300)}`), await A.textContent('#office-panel-body'));
+await openTile(A, 'claims');
+await A.click('[data-action="of-approve-claim"]'); await submitForm(A);
+await A.click('[data-action="of-pay-claim"]'); await submitForm(A);
+ok('صرف المطالبة', (await A.textContent('#office-panel-body')).includes('تم الصرف'));
+
+// مكافأة وخصم على الشهر
+await openTile(A, 'adjustments');
+await A.click('[data-action="of-new-adjustment"]');
+await A.selectOption('#of-f-employeeId', { label: 'محمد' });
+await A.selectOption('#of-f-kind', 'bonus');
+await A.fill('#of-f-amount', '200');
+await submitForm(A);
+
+// الخزينة: إيراد
+await openTile(A, 'treasury');
+await A.click('[data-action="of-new-tx"][data-type="income"]');
+await A.fill('#of-f-amount', '10000'); await A.fill('#of-f-party', 'متبرع');
+await submitForm(A);
+ok('رصيد الخزينة = 10000 - سلفة 600 - مطالبة 150', (await A.textContent('#office-panel-body')).includes(money(9250)), (await A.textContent('#office-panel-body')).slice(0, 300));
+
+// كشف المرتبات: 3000 + 200 مكافأة - 300 قسط - 100 تأمينات = 2800
+await openTile(A, 'payroll');
+await wait(600);
+ok('معاينة كشف المرتبات محسوبة', (await A.textContent('#office-panel-body')).includes(money(2800)), (await A.textContent('#office-panel-body')).slice(0, 400));
+await A.click('[data-action="of-approve-payroll"]');
+await wait(1500);
+ok('اعتماد الكشف', (await A.textContent('#office-panel-body')).includes('معتمد'));
+await A.click('[data-action="of-pay-payroll"]'); await submitForm(A);
+await openTile(A, 'treasury');
+ok('صرف المرتبات يسجل في الخزينة', (await A.textContent('#office-panel-body')).includes(money(9250 - 2800)));
+await A.screenshot({ path: OUT + 'e2e-treasury.png' });
+
+// المدرس يرى قسيمته لحظياً والسلفة المتبقية
+await openTile(T, 'my-salary');
+await T.waitForFunction((v) => document.getElementById('office-panel-body').innerText.includes(v), money(2800), { timeout: 10000 }).catch(() => {});
+const salaryText = await T.textContent('#office-panel-body');
+ok('المدرس يرى قسيمة مرتبه', salaryText.includes(money(2800)) && salaryText.includes(money(300)), salaryText.slice(0, 400));
+await T.screenshot({ path: OUT + 'e2e-my-salary.png' });
+await openTile(T, 'my-requests');
+ok('المدرس يرى اعتماد طلبه', (await T.textContent('#office-panel-body')).includes('معتمد'));
+
+await A.click('[data-view="office"]'); await A.click('[data-action="of-home"]').catch(() => {});
+await A.screenshot({ path: OUT + 'e2e-office-home.png' });
+await openTile(A, 'reports'); await wait(500);
+ok('التقرير المالي السنوي', (await A.textContent('#office-panel-body')).includes(money(10000)));
+
 /* ---------- إعادة الفتح بدون إنترنت ---------- */
 await T.ctx.setOffline(true);
 await T.reload();

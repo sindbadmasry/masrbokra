@@ -84,6 +84,69 @@ await t('المدرس يقرأ إجازاته فقط (استعلام بفلتر)
 await t('المدرس لا يقرأ كل الإجازات', () => assertFails(getDocs(collection(teacher, 'leaves'))));
 await t('المدير يقرأ كل الإجازات', () => assertSucceeds(getDocs(collection(admin, 'leaves'))));
 
+// ---- الشؤون الإدارية والمالية ----
+const finance = env.authenticatedContext('f1').firestore();
+await t('المدير يمنح صلاحية المالية لمحاسب', () => assertSucceeds(setDoc(doc(admin, 'users/f1'), { username: 'acc', name: 'المحاسب', role: 'Teacher', canManageFinance: true })));
+const req = { type: 'سلفة', title: 'سلفة', amount: 500, installments: 2, requesterUid: 't1', requesterName: 'محمد', status: 'Pending', createdBy: 't1' };
+let reqId;
+await t('الموظف يقدم طلباً باسمه', async () => { const r = await assertSucceeds(addDoc(collection(teacher, 'requests'), req)); reqId = r.id; });
+await t('الموظف لا يقدم طلباً معتمداً', () => assertFails(addDoc(collection(teacher, 'requests'), { ...req, status: 'Approved' })));
+await t('الموظف لا يقدم طلباً باسم غيره', () => assertFails(addDoc(collection(teacher, 'requests'), { ...req, requesterUid: 'a1' })));
+await t('مبلغ سالب مرفوض', () => assertFails(addDoc(collection(teacher, 'requests'), { ...req, amount: -5 })));
+await t('الموظف يلغي طلبه المعلق', async () => {
+  const r = await addDoc(collection(teacher, 'requests'), req);
+  await assertSucceeds(updateDoc(doc(teacher, 'requests', r.id), { status: 'Cancelled' }));
+});
+await t('الموظف لا يعتمد طلبه', () => assertFails(updateDoc(doc(teacher, 'requests', reqId), { status: 'Approved' })));
+await t('الموظف لا يغير صاحب الطلب', () => assertFails(updateDoc(doc(teacher, 'requests', reqId), { requesterUid: 'a1' })));
+await t('الموظف يقرأ طلباته فقط', async () => {
+  await assertSucceeds(getDocs(query(collection(teacher, 'requests'), where('requesterUid', '==', 't1'))));
+  await assertFails(getDocs(collection(teacher, 'requests')));
+});
+await t('المحاسب يعتمد الطلب', () => assertSucceeds(updateDoc(doc(finance, 'requests', reqId), { status: 'Approved' })));
+await t('الموظف لا يعدل طلباً بعد اعتماده', () => assertFails(updateDoc(doc(teacher, 'requests', reqId), { status: 'Cancelled' })));
+
+const claim = { category: 'مواصلات', amount: 120, description: 'x', requesterUid: 't1', status: 'Pending', createdBy: 't1', date: '2026-12-08' };
+await t('الموظف يقدم مطالبة مالية', () => assertSucceeds(addDoc(collection(teacher, 'claims'), claim)));
+await t('مطالبة بمبلغ صفر مرفوضة', () => assertFails(addDoc(collection(teacher, 'claims'), { ...claim, amount: 0 })));
+await t('مطالبة بمبلغ نصي مرفوضة', () => assertFails(addDoc(collection(teacher, 'claims'), { ...claim, amount: '120' })));
+
+await t('المحاسب يضيف بيانات موظف', () => assertSucceeds(setDoc(doc(finance, 'employees/e1'), { name: 'محمد', uid: 't1', baseSalary: 3000 })));
+await t('الموظف يقرأ ملفه الوظيفي فقط', async () => {
+  await assertSucceeds(getDoc(doc(teacher, 'employees/e1')));
+  await assertSucceeds(setDoc(doc(finance, 'employees/e2'), { name: 'آخر', uid: 'zz', baseSalary: 9000 }));
+  await assertFails(getDoc(doc(teacher, 'employees/e2')));
+  await assertFails(getDocs(collection(teacher, 'employees')));
+});
+await t('الموظف لا يعدل راتبه', () => assertFails(updateDoc(doc(teacher, 'employees/e1'), { baseSalary: 99999 })));
+await t('المدرس العادي لا يرى الخزينة', () => assertFails(getDocs(collection(teacher, 'transactions'))));
+await t('المحاسب يسجل حركة خزينة', () => assertSucceeds(addDoc(collection(finance, 'transactions'), { date: '2026-12-08', type: 'income', amount: 1000, category: 'تبرعات' })));
+await t('حركة خزينة بنوع غير صالح مرفوضة', () => assertFails(addDoc(collection(finance, 'transactions'), { date: '2026-12-08', type: 'gift', amount: 1000 })));
+await t('حركة خزينة بمبلغ سالب مرفوضة', () => assertFails(addDoc(collection(finance, 'transactions'), { date: '2026-12-08', type: 'expense', amount: -1 })));
+await t('المحاسب يحفظ كشف مرتبات وقسائم', async () => {
+  const b = writeBatch(finance);
+  b.set(doc(finance, 'payrolls/2026-12'), { month: '2026-12', status: 'approved', lines: [] });
+  b.set(doc(finance, 'payslips/2026-12_e1'), { month: '2026-12', employeeId: 'e1', employeeUid: 't1', net: 3000 });
+  b.set(doc(finance, 'payslips/2026-12_e2'), { month: '2026-12', employeeId: 'e2', employeeUid: 'zz', net: 9000 });
+  await assertSucceeds(b.commit());
+});
+await t('الموظف يرى قسيمة مرتبه فقط ولا يرى الكشف المجمع', async () => {
+  await assertSucceeds(getDocs(query(collection(teacher, 'payslips'), where('employeeUid', '==', 't1'))));
+  await assertFails(getDoc(doc(teacher, 'payslips/2026-12_e2')));
+  await assertFails(getDoc(doc(teacher, 'payrolls/2026-12')));
+});
+await t('الموظف يرى خصوماته وسلفه فقط', async () => {
+  await assertSucceeds(addDoc(collection(finance, 'adjustments'), { employeeId: 'e1', employeeUid: 't1', kind: 'deduction', amount: 50, month: '2026-12' }));
+  await assertSucceeds(getDocs(query(collection(teacher, 'adjustments'), where('employeeUid', '==', 't1'))));
+  await assertFails(getDocs(collection(teacher, 'advances')));
+});
+await t('المدرس لا يرى الصادر والوارد ولا الإعدادات المالية', async () => {
+  await assertFails(getDocs(collection(teacher, 'correspondence')));
+  await assertFails(getDoc(doc(teacher, 'meta/finance')));
+  await assertSucceeds(setDoc(doc(finance, 'meta/finance'), { openingBalance: 0 }));
+});
+await t('المحاسب لا يغير صلاحيات المستخدمين', () => assertFails(updateDoc(doc(finance, 'users/t1'), { role: 'Admin' })));
+
 // ---- إيقاف الحساب ----
 await t('الحساب الموقوف يفقد الوصول', async () => {
   await assertSucceeds(updateDoc(doc(admin, 'users/t1'), { active: false }));

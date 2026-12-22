@@ -424,6 +424,14 @@
         </div>
       </div>
     </section>
+
+    <!-- ===== الشؤون الإدارية والمالية ===== -->
+    <section id="view-office" class="view hidden">
+      <div class="card office-card">
+        <div class="card-title"><span><i class="fas fa-briefcase text-primary"></i> الشؤون الإدارية والمالية</span></div>
+        <div id="office-root"></div>
+      </div>
+    </section>
   </main>
 
   <nav class="bottom-nav" aria-label="القائمة الرئيسية">
@@ -431,6 +439,7 @@
     <button class="nav-item" data-action="switch-view" data-view="reports"><i class="fas fa-chart-pie"></i><span>التقارير</span></button>
     <button class="nav-item" data-action="switch-view" data-view="leaves" id="nav-leaves"><i class="fas fa-calendar-alt"></i><span>الإجازات</span></button>
     <button class="nav-item hidden" data-action="switch-view" data-view="general" id="nav-general"><i class="fas fa-file-contract"></i><span>التقرير</span></button>
+    <button class="nav-item" data-action="switch-view" data-view="office" id="nav-office"><i class="fas fa-briefcase"></i><span>الإدارية</span></button>
     <button class="nav-item hidden" data-action="switch-view" data-view="admin" id="nav-admin"><i class="fas fa-cogs"></i><span>الإدارة</span></button>
   </nav>
 </div>
@@ -530,7 +539,7 @@
     <h3 style="margin-top: 0; border-bottom: 2px solid var(--bg); padding-bottom: 15px;"><i class="fas fa-user-edit text-warning"></i> تسجيل إجازة للمدرسين</h3>
     <div class="input-group" style="margin-top: 20px;"><label for="manual-teacher-name">اختر المدرس</label><select id="manual-teacher-name" class="input-field"></select></div>
     <div class="input-group"><label for="manual-leave-date">التاريخ</label><input type="date" id="manual-leave-date" class="input-field"></div>
-    <div class="input-group"><label for="manual-leave-type">نوع الإجازة</label><select id="manual-leave-type" class="input-field"><option value="اعتيادي">اعتيادي (خصم من الرصيد)</option><option value="عارضة">عارضة (خصم من الرصيد)</option><option value="مأمورية">مأمورية (بدون خصم)</option><option value="مرضي">مرضي (بدون خصم)</option></select></div>
+    <div class="input-group"><label for="manual-leave-type">نوع الإجازة</label><select id="manual-leave-type" class="input-field"><option value="اعتيادي">اعتيادي (خصم من الرصيد)</option><option value="عارضة">عارضة (خصم من الرصيد)</option><option value="مأمورية">مأمورية (بدون خصم)</option><option value="مرضي">مرضي (بدون خصم)</option><option value="بدون أجر">بدون أجر (خصم من المرتب)</option></select></div>
     <button class="btn btn-warning" style="margin-top: 15px;" data-action="submit-manual-leave">اعتماد الإجازة <i class="fas fa-check"></i></button>
   </div>
 </div>
@@ -540,7 +549,7 @@
     <button class="close-modal" data-action="close-modal" aria-label="إغلاق"><i class="fas fa-times"></i></button>
     <h3 style="margin-top: 0; border-bottom: 2px solid var(--bg); padding-bottom: 15px;"><i class="fas fa-calendar-plus text-primary"></i> نموذج طلب إجازة</h3>
     <div class="input-group" style="margin-top: 20px;"><label for="req-leave-date">التاريخ</label><input type="date" id="req-leave-date" class="input-field"></div>
-    <div class="input-group"><label for="req-leave-type">النوع</label><select id="req-leave-type" class="input-field"><option value="اعتيادي">اعتيادي</option><option value="عارضة">عارضة</option></select></div>
+    <div class="input-group"><label for="req-leave-type">النوع</label><select id="req-leave-type" class="input-field"><option value="اعتيادي">اعتيادي</option><option value="عارضة">عارضة</option><option value="بدون أجر">بدون أجر</option></select></div>
     <button class="btn btn-primary" style="margin-top: 15px;" data-action="submit-leave-request">إرسال الطلب للإدارة <i class="fas fa-paper-plane"></i></button>
   </div>
 </div>
@@ -608,6 +617,7 @@
     <div class="input-group"><label for="ue-role">الصلاحية</label><select id="ue-role" class="input-field"><option value="Teacher">مدرس</option><option value="Admin">مدير</option></select></div>
     <div class="input-group"><label for="ue-balance">رصيد الإجازات السنوي</label><input type="number" id="ue-balance" class="input-field" min="0" value="21"></div>
     <label style="display:flex; gap:8px; align-items:center; font-weight:700; margin-bottom: 10px;"><input type="checkbox" id="ue-report" style="width:18px;height:18px;"> يرى "تقرير الإدارة"</label>
+    <label style="display:flex; gap:8px; align-items:center; font-weight:700; margin-bottom: 10px;"><input type="checkbox" id="ue-finance" style="width:18px;height:18px;"> يدير "الشؤون الإدارية والمالية" (محاسب)</label>
     <label style="display:flex; gap:8px; align-items:center; font-weight:700; margin-bottom: 15px;"><input type="checkbox" id="ue-active" checked style="width:18px;height:18px;"> الحساب مفعّل</label>
     <button class="btn btn-primary" data-action="save-user"><i class="fas fa-save"></i> حفظ</button>
     <p class="muted-note" id="ue-online-note">إنشاء مستخدم جديد يحتاج اتصالاً بالإنترنت.</p>
@@ -623,6 +633,15 @@
     <button class="btn btn-primary" data-action="change-password">حفظ <i class="fas fa-check"></i></button>
   </div>
 </div>
+
+<div class="modal" id="office-modal" role="dialog" aria-modal="true">
+  <div class="modal-content">
+    <button class="close-modal" data-action="close-modal" aria-label="إغلاق"><i class="fas fa-times"></i></button>
+    <div id="office-modal-body"></div>
+  </div>
+</div>
+
+<div id="print-area" aria-hidden="true"></div>
 
 <script type="module" src="js/app.js"></script>
 </body>
