@@ -153,6 +153,14 @@ await t('المدرس لا يرى الصادر والوارد ولا الإعد�
   await assertFails(getDoc(doc(teacher, 'meta/finance')));
   await assertSucceeds(setDoc(doc(finance, 'meta/finance'), { openingBalance: 0 }));
 });
+await t('النماذج والمستندات: للمالية فقط وبصيغة صحيحة', async () => {
+  await assertSucceeds(setDoc(doc(finance, 'documents/d1'), { type: 'budget', tables: { main: { sections: [] } } }));
+  await assertSucceeds(getDoc(doc(admin, 'documents/d1')));
+  await assertFails(setDoc(doc(finance, 'documents/d2'), { type: 'budget' }));
+  await assertFails(getDoc(doc(teacher, 'documents/d1')));
+  await assertFails(setDoc(doc(teacher, 'documents/d3'), { type: 'budget', tables: {} }));
+  await assertSucceeds(deleteDoc(doc(finance, 'documents/d1')));
+});
 await t('المحاسب لا يغير صلاحيات المستخدمين', () => assertFails(updateDoc(doc(finance, 'users/t1'), { role: 'Admin' })));
 
 // ---- إيقاف الحساب ----

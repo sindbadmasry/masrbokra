@@ -148,6 +148,14 @@ service cloud.firestore {
       allow read, write: if isFinance();
     }
 
+    // النماذج والمستندات (تقارير البرامج، كشوف المرتبات، الميزانيات، المحاضر...)
+    match /documents/{id} {
+      allow read: if isFinance();
+      allow create, update: if isFinance() && request.resource.data.type is string
+        && request.resource.data.tables is map;
+      allow delete: if isFinance();
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

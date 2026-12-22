@@ -1641,6 +1641,8 @@ function init() {
   initOffice({
     esc, toast, showLoader, openModal, closeModal, fmtDate, getLocalToday, downloadCSV, loadScript, notify, LIBS, switchView,
     getUsers: () => raw.users || [],
+    getPrograms: () => allProgramNames(),
+    getStudents: () => raw.students || [],
     registerActions: (map) => Object.assign(ACTIONS, map)
   });
   applyThemeIcon();

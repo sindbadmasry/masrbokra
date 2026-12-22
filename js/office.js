@@ -9,6 +9,7 @@
 import * as DB from './data.js';
 import { buildDashboard } from './logic.js';
 import * as F from './finance.js';
+import { initDocuments, setDocuments, mountDocuments, refreshDocuments, leaveDocuments } from './documents.js';
 
 let ctx = null;   // أدوات مشتركة من app.js
 let me = null;    // المستخدم الحالي
@@ -17,7 +18,7 @@ let monthUnsub = null;
 
 const S = {
   requests: [], claims: [], employees: [], adjustments: [], advances: [], payrolls: [], payslips: [],
-  transactions: [], correspondence: [], leaves: [], settings: {}, monthAttendance: [], monthAttendanceKey: ''
+  transactions: [], correspondence: [], leaves: [], documents: [], settings: {}, monthAttendance: [], monthAttendanceKey: ''
 };
 const UI = { panel: 'home' };
 
@@ -56,6 +57,10 @@ function approvedMonths() {
 export function initOffice(context) {
   ctx = context;
   ctx.registerActions(ACTIONS);
+  initDocuments({
+    esc, toast: ctx.toast, today, me: () => me, settings: () => S.settings || {}, employees: () => S.employees,
+    programs: ctx.getPrograms, students: ctx.getStudents, registerActions: ctx.registerActions, openForm
+  });
   document.addEventListener('change', (e) => {
     const el = e.target.closest('[data-of-change]');
     if (el) { UI[el.dataset.ofChange] = el.type === 'checkbox' ? el.checked : el.value; renderPanel(); }
@@ -74,12 +79,13 @@ export function startOffice(user) {
       const prev = S[col];
       S[col] = rows;
       checkNotifications(col, prev, rows);
+      if (col === 'documents') { setDocuments(rows); return; }
       schedule();
     };
     unsubs.push(DB.watchOffice(col, onRows, (m) => ctx.toast(m, 'error'), field, field ? me.uid : undefined));
   };
   if (isFinance()) {
-    ['requests', 'claims', 'employees', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'leaves'].forEach(c => sub(c));
+    ['requests', 'claims', 'employees', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'leaves', 'documents'].forEach(c => sub(c));
     unsubs.push(DB.watchFinanceSettings(s => { S.settings = s || {}; schedule(); }, () => {}));
   } else {
     sub('requests', 'requesterUid');
@@ -94,6 +100,8 @@ export function startOffice(user) {
 }
 
 export function stopOffice() {
+  leaveDocuments();
+  setDocuments([]);
   unsubs.forEach(fn => { try { fn(); } catch (e) { /* */ } });
   unsubs = [];
   if (monthUnsub) { monthUnsub(); monthUnsub = null; S.monthAttendanceKey = ''; }
@@ -143,6 +151,7 @@ const TILES = [
   { id: 'my-requests', icon: 'fa-file-signature', title: 'طلباتي', color: '#2563eb', staff: true },
   { id: 'my-claims', icon: 'fa-receipt', title: 'مطالباتي المالية', color: '#0d9488', staff: true },
   { id: 'my-salary', icon: 'fa-wallet', title: 'مرتباتي', color: '#7c3aed', staff: true },
+  { id: 'documents', icon: 'fa-folder-open', title: 'النماذج والمستندات', color: '#0f766e' },
   { id: 'requests', icon: 'fa-inbox', title: 'الطلبات الإدارية', color: '#2563eb' },
   { id: 'claims', icon: 'fa-file-invoice-dollar', title: 'المطالبات المالية', color: '#0d9488' },
   { id: 'payroll', icon: 'fa-money-check-alt', title: 'كشوف المرتبات', color: '#7c3aed' },
@@ -230,10 +239,13 @@ function renderPanel() {
   if (!def || (!def.staff && !isFinance())) { UI.panel = 'home'; return renderOffice(); }
   const tile = TILES.find(t => t.id === UI.panel);
   // شريط الأدوات يُرسم مرة عند فتح القسم حتى لا يفقد المستخدم موضع الكتابة
-  if (lastPanel !== UI.panel || !$('office-panel-body')) {
+  const fresh = lastPanel !== UI.panel || !$('office-panel-body');
+  if (fresh) {
     root.innerHTML = panelShell(tile ? tile.title : '', def.toolbar ? def.toolbar() : '', '');
     lastPanel = UI.panel;
   }
+  // أقسام تدير رسمها بنفسها (المحرر لا يُعاد رسمه مع كل تحديث للبيانات)
+  if (def.mount) { if (fresh) def.mount($('office-panel-body')); else if (def.refresh) def.refresh(); return; }
   $('office-panel-body').innerHTML = def.body();
   if (def.after) def.after();
 }
@@ -251,6 +263,9 @@ const statusFilter = (key, list) => `<select class="input-field" data-of-change=
 /* ================= الأقسام ================= */
 
 const PANELS = {
+  /* ---------- النماذج والمستندات (documents.js) ---------- */
+  documents: { mount: (el) => mountDocuments(el), refresh: () => refreshDocuments() },
+
   /* ---------- طلباتي ---------- */
   'my-requests': {
     staff: true,
@@ -734,7 +749,7 @@ function slipHTML(l, month) {
 /* ================= الإجراءات ================= */
 
 const ACTIONS = {
-  'of-home': () => { UI.panel = 'home'; lastPanel = null; renderOffice(); window.scrollTo({ top: 0 }); },
+  'of-home': () => { if (UI.panel === 'documents') leaveDocuments(); UI.panel = 'home'; lastPanel = null; renderOffice(); window.scrollTo({ top: 0 }); },
   'of-open': (el) => { UI.panel = el.dataset.panel; lastPanel = null; renderPanel(); window.scrollTo({ top: 0 }); },
 
   /* ----- الموظف ----- */

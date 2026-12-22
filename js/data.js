@@ -283,7 +283,7 @@ export function deleteActivity(id) {
 /* ---------------- الشؤون الإدارية والمالية ---------------- */
 
 /** المجموعات المسموح الكتابة فيها من شاشة الشؤون الإدارية (والصلاحيات تفرضها firestore.rules) */
-const OFFICE_COLLECTIONS = new Set(['employees', 'requests', 'claims', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'meta']);
+const OFFICE_COLLECTIONS = new Set(['employees', 'requests', 'claims', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'documents', 'meta']);
 
 /** مجموعات يُسمح بالاشتراك فيها للقراءة فقط من الشؤون الإدارية */
 const OFFICE_READ_ONLY = new Set(['leaves']);
@@ -347,7 +347,7 @@ export async function officeBatch(me, ops, label = 'officeBatch') {
 /* ---------------- النسخ الاحتياطي ---------------- */
 
 const BACKUP_COLLECTIONS = ['users', 'students', 'activities', 'attendance', 'performance', 'leaves',
-  'employees', 'requests', 'claims', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence'];
+  'employees', 'requests', 'claims', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'documents'];
 
 export async function exportBackup() {
   const out = { app: 'masrbokra', version: 1, exportedAt: new Date().toISOString(), collections: {} };

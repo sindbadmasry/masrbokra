@@ -233,6 +233,29 @@ await A.screenshot({ path: OUT + 'e2e-office-home.png' });
 await openTile(A, 'reports'); await wait(500);
 ok('التقرير المالي السنوي', (await A.textContent('#office-panel-body')).includes(money(10000)));
 
+/* ---------- النماذج والمستندات ---------- */
+await A.click('[data-action="of-home"]').catch(() => {});
+await openTile(A, 'documents'); await wait(300);
+await A.click('[data-action="dc-new"][data-type="budget"]');
+await A.fill('[data-bind="meta.project"]', 'مشروع الاختبار');
+await A.fill('[data-bind="cell.main.0.0.item"]', 'وجبات');
+await A.fill('[data-bind="cell.main.0.0.count"]', '4');
+await A.fill('[data-bind="cell.main.0.0.price"]', '250');
+ok('الميزانية تحسب المبلغ والمصاريف الإدارية لحظياً', (await A.textContent('[data-grand="main|amount"]')) === '1,000.00' && (await A.textContent('[data-sum="main|1"]')) === '1,100.00');
+await A.waitForFunction(() => document.getElementById('dc-status').textContent.includes('محفوظ'), null, { timeout: 10000 }).catch(() => {});
+const [wordDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-word"]')]);
+const [xlDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-excel"]')]);
+const head = async (d) => (await import('fs')).readFileSync(await d.path()).slice(0, 2).toString();
+ok('تصدير Word و Excel', (await head(wordDl)) === 'PK' && (await head(xlDl)) === 'PK');
+await A.click('[data-action="dc-back"]'); await wait(500);
+ok('المستند محفوظ في القائمة', (await A.textContent('#office-panel-body')).includes('ميزانية تقديرية لمشروع الاختبار'));
+await A.reload();
+await A.waitForSelector('#app-content', { state: 'visible', timeout: 15000 });
+await A.click('.nav-item[data-view="office"]'); await openTile(A, 'documents'); await wait(800);
+ok('المستند باقٍ بعد إعادة التحميل', (await A.textContent('#office-panel-body')).includes('ميزانية تقديرية لمشروع الاختبار'));
+await openTile(T, 'my-requests').catch(() => {});
+ok('الموظف لا يرى قسم النماذج', !(await T.isVisible('[data-panel="documents"]')));
+
 /* ---------- إعادة الفتح بدون إنترنت ---------- */
 await T.ctx.setOffline(true);
 await T.reload();
