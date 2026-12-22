@@ -34,6 +34,8 @@ async function newApp(label) {
   return p;
 }
 const toastText = async (p) => (await p.textContent('#toast')).trim();
+// الإجازات صارت داخل "الإدارية"، والتقرير الشامل تبويب داخل "التقارير"
+const openLeaves = async (p) => { await p.click('.nav-item[data-view="office"]'); await p.click('.office-tile[data-view="leaves"]'); };
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
 /* ---------- المدير: الإعداد لأول مرة ---------- */
@@ -48,6 +50,7 @@ await A.click('#setup-form button[type=submit]');
 await A.waitForSelector('#app-content', { state: 'visible', timeout: 15000 });
 ok('تم إنشاء المدير والدخول', (await A.textContent('#display-role')).includes('المدير'));
 ok('تبويب الإدارة ظاهر للمدير', await A.isVisible('#nav-admin'));
+ok('القائمة 4 أقسام للمدير', (await A.locator('.nav-item:visible').count()) === 4);
 
 /* ---------- الطلاب ---------- */
 await A.click('[data-view="admin"]');
@@ -110,18 +113,20 @@ await T.fill('#user-input', 'mohamed'); await T.fill('#pass-input', 'teach1'); a
 await T.waitForSelector('#app-content', { state: 'visible', timeout: 15000 });
 ok('دخول المدرس', (await T.textContent('#display-role')).includes('مدرس'));
 ok('المدرس لا يرى الإدارة', !(await T.isVisible('#nav-admin')));
+ok('المدرس لا يرى تبويب التقرير الشامل', !(await T.isVisible('#tab-btn-general')));
+ok('القائمة 3 أقسام للمدرس', (await T.locator('.nav-item:visible').count()) === 3);
 await T.click('[data-view="reports"]'); await wait(800);
 ok('المدرس يرى الحضور الذي سجله المدير (بما فيه المرفوع بعد عودة الاتصال)', (await T.textContent('#visible-student-count')).includes('3'), await T.textContent('#visible-student-count'));
 
 /* ---------- الإجازات لحظياً ---------- */
-await T.click('[data-view="leaves"]');
+await openLeaves(T);
 await T.click('#teacher-leave-btn');
 await T.fill('#req-leave-date', '2026-12-20');
 await T.click('[data-action="submit-leave-request"]');
 await wait(1500);
 await A.waitForFunction(() => document.getElementById('header-pending-count').textContent.trim() === '1', null, { timeout: 10000 }).catch(() => {});
 ok('المدير يستلم الطلب لحظياً', (await A.textContent('#header-pending-count')).trim() === '1', await A.textContent('#header-pending-count'));
-await A.click('[data-view="leaves"]');
+await openLeaves(A);
 await A.click('[data-action="manage-leave"][data-status="Approved"]');
 await T.waitForFunction(() => document.querySelector('#table-leaves-history tbody').innerText.includes('مقبول'), null, { timeout: 10000 }).catch(() => {});
 ok('المدرس يرى القبول لحظياً', (await T.textContent('#table-leaves-history tbody')).includes('مقبول'));
@@ -134,7 +139,8 @@ ok('رصيد المدرس = 15 - 1 عارضة', (await T.textContent('#tp-balanc
 await T.keyboard.press('Escape');
 
 /* ---------- التقرير الشامل ---------- */
-await A.click('[data-view="general"]');
+await A.click('[data-view="reports"]');
+await A.click('#tab-btn-general');
 await A.click('[data-action="generate-report"]');
 await wait(1200);
 ok('التقرير الشامل', (await A.textContent('#smart-report-content')).includes('مقدمة عامة'));
@@ -143,9 +149,9 @@ await A.screenshot({ path: OUT + 'e2e-report.png' });
 /* ---------- الشؤون الإدارية والمالية ---------- */
 const money = (n) => new Intl.NumberFormat('ar-EG-u-nu-latn', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 const submitForm = async (p) => { await p.click('#office-form button[type=submit]'); await wait(1200); };
-const openTile = async (p, id) => { await p.click('[data-view="office"]'); if (await p.isVisible('[data-action="of-home"]')) await p.click('[data-action="of-home"]'); await p.click(`[data-action="of-open"][data-panel="${id}"]`); await wait(300); };
+const openTile = async (p, id) => { await p.click('.nav-item[data-view="office"]'); if (await p.isVisible('[data-action="of-home"]')) await p.click('[data-action="of-home"]'); await p.click(`[data-action="of-open"][data-panel="${id}"]`); await wait(300); };
 
-ok('المدرس لا يرى أقسام المالية', (await (async () => { await T.click('[data-view="office"]'); await wait(300); return (await T.locator('[data-panel="treasury"]').count()) === 0 && (await T.locator('[data-panel="my-requests"]').count()) === 1; })()));
+ok('المدرس لا يرى أقسام المالية', (await (async () => { await T.click('.nav-item[data-view="office"]'); await wait(300); return (await T.locator('[data-panel="treasury"]').count()) === 0 && (await T.locator('[data-panel="my-requests"]').count()) === 1; })()));
 
 // المدير: ملفات الموظفين من حسابات المستخدمين
 await openTile(A, 'employees');
@@ -222,7 +228,7 @@ await T.screenshot({ path: OUT + 'e2e-my-salary.png' });
 await openTile(T, 'my-requests');
 ok('المدرس يرى اعتماد طلبه', (await T.textContent('#office-panel-body')).includes('معتمد'));
 
-await A.click('[data-view="office"]'); await A.click('[data-action="of-home"]').catch(() => {});
+await A.click('.nav-item[data-view="office"]'); await A.click('[data-action="of-home"]').catch(() => {});
 await A.screenshot({ path: OUT + 'e2e-office-home.png' });
 await openTile(A, 'reports'); await wait(500);
 ok('التقرير المالي السنوي', (await A.textContent('#office-panel-body')).includes(money(10000)));

@@ -84,25 +84,32 @@
 
     <!-- ===== الرئيسية ===== -->
     <section id="view-home" class="view">
-      <button class="btn btn-warning btn-hero" data-action="open-modal" data-modal="performance-modal">
-        تسجيل الأداء اليومي للبرامج <i class="fas fa-clipboard-check"></i>
-      </button>
-      <button id="my-info-btn" class="btn btn-info btn-hero hidden" data-action="my-info">
-        معلوماتي (البروفايل) <i class="fas fa-id-card"></i>
-      </button>
+      <div class="page-head">
+        <div>
+          <h2>تسجيل الحضور</h2>
+          <p class="muted-note" id="home-subtitle">سجّل حضور الطلاب أو الأداء اليومي للبرامج</p>
+        </div>
+        <div class="quick-actions">
+          <button class="btn btn-warning" data-action="open-modal" data-modal="performance-modal">
+            <i class="fas fa-clipboard-check"></i> الأداء اليومي
+          </button>
+          <button id="my-info-btn" class="btn btn-info hidden" data-action="my-info">
+            <i class="fas fa-id-card"></i> بياناتي
+          </button>
+        </div>
+      </div>
 
       <div class="card">
-        <div class="card-title"><i class="fas fa-user-edit"></i> لوحة تسجيل الحضور</div>
-
-        <div class="form-section">
-          <h4><i class="fas fa-calendar-alt"></i> إعدادات اليوم</h4>
+        <div class="form-grid">
+        <div class="form-section sec-date">
+          <h4><i class="fas fa-calendar-alt"></i> اليوم</h4>
           <div class="input-group">
             <label for="att-date">تاريخ الحضور</label>
             <input type="date" id="att-date" class="input-field">
           </div>
         </div>
 
-        <div class="form-section">
+        <div class="form-section sec-students">
           <h4><i class="fas fa-users"></i> تحديد الطلاب</h4>
           <div class="input-group" style="z-index: 105;">
             <label for="search-student-name">البحث بالاسم أو الكود (لإضافة الكود تلقائياً)</label>
@@ -118,12 +125,12 @@
           </div>
         </div>
 
-        <div class="form-section">
+        <div class="form-section sec-programs">
           <h4><i class="fas fa-layer-group"></i> اختيار البرامج</h4>
           <div class="multi-select" id="prog-chips"></div>
         </div>
 
-        <div class="form-section">
+        <div class="form-section sec-teachers">
           <h4><i class="fas fa-chalkboard-teacher"></i> المدرسين</h4>
           <div class="custom-dropdown" id="teacher-dropdown-container">
             <div class="dropdown-header" data-action="toggle-teacher-dropdown" role="button" tabindex="0">
@@ -135,8 +142,9 @@
             </div>
           </div>
         </div>
+        </div>
 
-        <button class="btn btn-success" data-action="submit-attendance" style="margin-top: 10px;">
+        <button class="btn btn-success submit-wide" data-action="submit-attendance">
           إرسال البيانات <i class="fas fa-paper-plane"></i>
         </button>
       </div>
@@ -144,16 +152,25 @@
 
     <!-- ===== التقارير ===== -->
     <section id="view-reports" class="view hidden">
+      <div class="page-head">
+        <div>
+          <h2>التقارير</h2>
+          <p class="muted-note" id="report-period-chip"></p>
+        </div>
+      </div>
       <div class="filter-tools">
         <div class="btn-row" style="width:100%; margin-bottom: 0;">
           <button class="btn btn-outline primary" data-action="filter-today">اليوم <i class="fas fa-calendar-day"></i></button>
           <button class="btn btn-outline" data-action="filter-month">الشهر <i class="fas fa-calendar-alt"></i></button>
           <button class="btn btn-outline" data-action="filter-all-time">منذ البداية <i class="fas fa-infinity"></i></button>
         </div>
-        <label style="font-weight:800; font-size:14px; width:100%;"><i class="fas fa-filter text-primary"></i> الفلترة بتواريخ مخصصة</label>
-        <input type="date" id="report-start-date" class="input-field" style="flex:1; min-width:120px;" aria-label="من تاريخ">
-        <input type="date" id="report-end-date" class="input-field" style="flex:1; min-width:120px;" aria-label="إلى تاريخ">
-        <button class="btn btn-primary" style="width:auto; padding: 13px 20px;" data-action="apply-date-filter">تطبيق</button>
+        <div class="date-range">
+          <label class="range-label"><i class="fas fa-filter text-primary"></i> من</label>
+          <input type="date" id="report-start-date" class="input-field" aria-label="من تاريخ">
+          <label class="range-label">إلى</label>
+          <input type="date" id="report-end-date" class="input-field" aria-label="إلى تاريخ">
+          <button class="btn btn-primary" data-action="apply-date-filter">تطبيق</button>
+        </div>
       </div>
 
       <div class="sub-tabs" id="reports-sub-tabs" role="tablist">
@@ -162,6 +179,7 @@
         <button class="sub-tab-btn admin-only" data-action="sub-tab" data-tab="charts" id="tab-btn-charts">رسوم</button>
         <button class="sub-tab-btn admin-only" data-action="sub-tab" data-tab="programs" id="tab-btn-programs">البرامج</button>
         <button class="sub-tab-btn admin-only" data-action="sub-tab" data-tab="teachers" id="tab-btn-teachers">المدرسين</button>
+        <button class="sub-tab-btn hidden" data-action="sub-tab" data-tab="general" id="tab-btn-general"><i class="fas fa-file-contract"></i> التقرير الشامل</button>
       </div>
 
       <div id="sub-view-students" class="sub-view">
@@ -260,46 +278,8 @@
           </div>
         </div>
       </div>
-    </section>
 
-    <!-- ===== الإجازات ===== -->
-    <section id="view-leaves" class="view hidden">
-      <div class="btn-row">
-        <button id="admin-leave-btn" class="btn btn-warning hidden" data-action="open-modal" data-modal="admin-leave-modal">
-          <i class="fas fa-plus-circle"></i> تسجيل إجازة
-        </button>
-        <button id="teacher-leave-btn" class="btn btn-primary hidden" data-action="open-modal" data-modal="teacher-leave-modal">
-          <i class="fas fa-paper-plane"></i> تقديم طلب إجازة
-        </button>
-        <button id="notify-btn" class="btn btn-outline hidden" data-action="enable-notifications">
-          <i class="fas fa-bell"></i> تفعيل الإشعارات
-        </button>
-      </div>
-      <div class="card">
-        <div class="card-title"><i class="fas fa-hourglass-half"></i> الطلبات الجارية</div>
-        <div class="table-container">
-          <table id="table-leaves-pending">
-            <thead><tr><th>المدرس</th><th>التاريخ</th><th>النوع</th><th>إجراء</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-title">
-          <span><i class="fas fa-history"></i> سجل الإجازات المنتهية</span>
-          <span class="actions"><button class="icon-btn" data-action="export-leaves" title="تصدير Excel" aria-label="تصدير Excel"><i class="fas fa-file-excel" style="color: var(--success);"></i></button></span>
-        </div>
-        <div class="table-container">
-          <table id="table-leaves-history">
-            <thead><tr><th>المدرس</th><th>التاريخ</th><th>النوع</th><th>الحالة</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- ===== تقرير الإدارة ===== -->
-    <section id="view-general" class="view hidden">
+      <div id="sub-view-general" class="sub-view hidden">
       <div class="btn-row">
         <button class="btn btn-ai" data-action="generate-report">إنشاء التقرير الشامل <i class="fas fa-file-contract"></i></button>
         <button class="btn btn-outline primary" data-action="open-modal" data-modal="report-filter-modal">تخصيص التقرير <i class="fas fa-filter"></i></button>
@@ -335,10 +315,61 @@
           <div><p class="who">يعتمد،، رئيس مجلس الإدارة</p><p class="line">&nbsp;</p></div>
         </div>
       </div>
+      </div>
+    </section>
+
+    <!-- ===== الإجازات ===== -->
+    <section id="view-leaves" class="view hidden" data-parent="office">
+      <div class="page-head">
+        <div class="page-title-row">
+          <button class="icon-btn" data-action="switch-view" data-view="office" aria-label="رجوع"><i class="fas fa-arrow-right"></i></button>
+          <h2>الإجازات</h2>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button id="admin-leave-btn" class="btn btn-warning hidden" data-action="open-modal" data-modal="admin-leave-modal">
+          <i class="fas fa-plus-circle"></i> تسجيل إجازة
+        </button>
+        <button id="teacher-leave-btn" class="btn btn-primary hidden" data-action="open-modal" data-modal="teacher-leave-modal">
+          <i class="fas fa-paper-plane"></i> تقديم طلب إجازة
+        </button>
+        <button id="notify-btn" class="btn btn-outline hidden" data-action="enable-notifications">
+          <i class="fas fa-bell"></i> تفعيل الإشعارات
+        </button>
+      </div>
+      <div class="leaves-grid">
+      <div class="card">
+        <div class="card-title"><i class="fas fa-hourglass-half"></i> الطلبات الجارية</div>
+        <div class="table-container">
+          <table id="table-leaves-pending">
+            <thead><tr><th>المدرس</th><th>التاريخ</th><th>النوع</th><th>إجراء</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">
+          <span><i class="fas fa-history"></i> سجل الإجازات المنتهية</span>
+          <span class="actions"><button class="icon-btn" data-action="export-leaves" title="تصدير Excel" aria-label="تصدير Excel"><i class="fas fa-file-excel" style="color: var(--success);"></i></button></span>
+        </div>
+        <div class="table-container">
+          <table id="table-leaves-history">
+            <thead><tr><th>المدرس</th><th>التاريخ</th><th>النوع</th><th>الحالة</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+      </div>
     </section>
 
     <!-- ===== الإدارة (للمدير) ===== -->
     <section id="view-admin" class="view hidden">
+      <div class="page-head">
+        <div>
+          <h2>الإعدادات</h2>
+          <p class="muted-note">الطلاب، المستخدمون، السجلات، الأنشطة والنسخ الاحتياطي</p>
+        </div>
+      </div>
       <div class="sub-tabs" role="tablist">
         <button class="sub-tab-btn admin-tab active" data-action="admin-tab" data-tab="students">الطلاب</button>
         <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="users">المستخدمون</button>
@@ -427,20 +458,27 @@
 
     <!-- ===== الشؤون الإدارية والمالية ===== -->
     <section id="view-office" class="view hidden">
+      <div class="page-head">
+        <div>
+          <h2>الشؤون الإدارية</h2>
+          <p class="muted-note">الإجازات، الطلبات، المطالبات، المرتبات والخزينة</p>
+        </div>
+      </div>
       <div class="card office-card">
-        <div class="card-title"><span><i class="fas fa-briefcase text-primary"></i> الشؤون الإدارية والمالية</span></div>
         <div id="office-root"></div>
       </div>
     </section>
   </main>
 
   <nav class="bottom-nav" aria-label="القائمة الرئيسية">
-    <button class="nav-item active" data-action="switch-view" data-view="home"><i class="fas fa-home"></i><span>الرئيسية</span></button>
+    <div class="nav-brand">
+      <img src="logo.jpg" alt="" onerror="this.remove()">
+      <div><strong>مصر بكرة</strong><small>للتنمية</small></div>
+    </div>
+    <button class="nav-item active" data-action="switch-view" data-view="home"><i class="fas fa-user-check"></i><span>الحضور</span></button>
     <button class="nav-item" data-action="switch-view" data-view="reports"><i class="fas fa-chart-pie"></i><span>التقارير</span></button>
-    <button class="nav-item" data-action="switch-view" data-view="leaves" id="nav-leaves"><i class="fas fa-calendar-alt"></i><span>الإجازات</span></button>
-    <button class="nav-item hidden" data-action="switch-view" data-view="general" id="nav-general"><i class="fas fa-file-contract"></i><span>التقرير</span></button>
-    <button class="nav-item" data-action="switch-view" data-view="office" id="nav-office"><i class="fas fa-briefcase"></i><span>الإدارية</span></button>
-    <button class="nav-item hidden" data-action="switch-view" data-view="admin" id="nav-admin"><i class="fas fa-cogs"></i><span>الإدارة</span></button>
+    <button class="nav-item" data-action="switch-view" data-view="office" id="nav-office"><i class="fas fa-briefcase"></i><span>الإدارية</span><b class="nav-count hidden" id="nav-office-count"></b></button>
+    <button class="nav-item hidden" data-action="switch-view" data-view="admin" id="nav-admin"><i class="fas fa-cogs"></i><span>الإعدادات</span></button>
   </nav>
 </div>
 

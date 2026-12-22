@@ -139,6 +139,7 @@ function checkNotifications(col, prev, rows) {
 /* ================= العرض ================= */
 
 const TILES = [
+  { id: 'leaves', icon: 'fa-calendar-alt', title: 'الإجازات', color: '#ea580c', staff: true, view: 'leaves' },
   { id: 'my-requests', icon: 'fa-file-signature', title: 'طلباتي', color: '#2563eb', staff: true },
   { id: 'my-claims', icon: 'fa-receipt', title: 'مطالباتي المالية', color: '#0d9488', staff: true },
   { id: 'my-salary', icon: 'fa-wallet', title: 'مرتباتي', color: '#7c3aed', staff: true },
@@ -154,8 +155,17 @@ const TILES = [
   { id: 'settings', icon: 'fa-sliders-h', title: 'الإعدادات المالية', color: '#475569' }
 ];
 
+/** أعداد تأتي من خارج هذا القسم (مثل الإجازات المعلقة) */
+const externalBadges = {};
+export function setOfficeBadge(id, n) {
+  if (externalBadges[id] === n) return;
+  externalBadges[id] = n;
+  if (ctx && me && UI.panel === 'home') schedule();
+}
+
 function tileCount(id) {
   const pending = (list) => list.filter(r => r.status === 'Pending').length;
+  if (id in externalBadges) return externalBadges[id];
   switch (id) {
     case 'my-requests': return pending(S.requests.filter(r => r.requesterUid === me.uid));
     case 'my-claims': return pending(S.claims.filter(r => r.requesterUid === me.uid));
@@ -191,13 +201,14 @@ function renderHome(root) {
   root.innerHTML = `
     ${summary}
     ${fin ? '<h4 class="office-group">خدماتي</h4>' : ''}
-    <div class="office-grid">${tiles.filter(t => t.staff).map(tileHTML).join('')}</div>
+    <div class="office-grid four">${tiles.filter(t => t.staff).map(tileHTML).join('')}</div>
     ${fin ? `<h4 class="office-group">الشؤون الإدارية والمالية</h4><div class="office-grid">${tiles.filter(t => !t.staff).map(tileHTML).join('')}</div>` : ''}`;
 }
 
 function tileHTML(t) {
   const n = tileCount(t.id);
-  return `<button class="office-tile" data-action="of-open" data-panel="${t.id}">
+  const action = t.view ? `data-action="switch-view" data-view="${t.view}"` : `data-action="of-open" data-panel="${t.id}"`;
+  return `<button class="office-tile" ${action}>
     <i class="fas ${t.icon}" style="color:${t.color}; background:${t.color}1a;"></i>
     <span>${t.title}</span>${n ? `<b class="tile-count">${n}</b>` : ''}</button>`;
 }

@@ -5,7 +5,7 @@
    ========================================================= */
 import * as DB from './data.js';
 import { buildDashboard, isCadre, parseIds, studentsFromCSV, linkLegacyImport, tempPassword } from './logic.js';
-import { initOffice, startOffice, stopOffice, renderOffice } from './office.js';
+import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge } from './office.js';
 
 const LIBS = {
   chart: 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js',
@@ -251,7 +251,7 @@ function applyRoleUI() {
   $('display-name').textContent = currentUser.name || currentUser.username;
   $('display-role').textContent = isAdmin() ? 'المدير' : 'مدرس';
   $('avatar-initial').textContent = (currentUser.name || '؟').charAt(0);
-  $('nav-general').classList.toggle('hidden', !canViewReport());
+  $('tab-btn-general').classList.toggle('hidden', !canViewReport());
   $('nav-admin').classList.toggle('hidden', !isAdmin());
   document.querySelectorAll('.admin-only').forEach(el => el.classList.toggle('hidden', !isAdmin()));
   $('my-info-btn').classList.toggle('hidden', isAdmin());
@@ -325,6 +325,7 @@ function recompute() {
     }
   }
   $('report-period-text').textContent = `تقرير عن الفترة: ${start} إلى: ${end}`;
+  $('report-period-chip').textContent = `الفترة: من ${fmtDate(start)} إلى ${fmtDate(end)} — ${data.workingDays} يوم نشاط`;
   updateOfflineBanner();
   showLoader(false);
 }
@@ -428,8 +429,12 @@ function renderLeaves(d) {
   if (isAdmin()) {
     const count = d.pendingLeavesCount ?? pending.length;
     $('header-pending-count').textContent = count;
+    $('header-pending-count').classList.toggle('hidden', !count);
     $('admin-pending-badge').classList.toggle('hidden', false);
+    $('nav-office-count').textContent = count;
+    $('nav-office-count').classList.toggle('hidden', !count);
   }
+  setOfficeBadge('leaves', isAdmin() ? pending.length : 0);
 
   $('table-leaves-pending').tBodies[0].innerHTML = pending.map(l => {
     let actions = '-';
@@ -532,6 +537,8 @@ async function renderCharts() {
   Chart.defaults.font.family = 'Tajawal, sans-serif';
   Chart.defaults.color = dark ? '#cbd5e1' : '#334155';
   Chart.defaults.borderColor = dark ? '#1f2a44' : '#e2e8f0';
+  // الأعداد صحيحة دائماً (أيام، طلاب): لا كسور على المحاور
+  Chart.defaults.scales.linear.ticks.precision = 0;
 
   const colorFor = (name, i) => (PROGRAMS_LIST.find(p => p.name === name) || {}).color || ['#2563eb', '#0d9488', '#f59e0b', '#ec4899', '#8b5cf6', '#22c55e'][i % 6];
 
@@ -1144,18 +1151,22 @@ function openMyInfo() {
 /* ================= التنقل والفلاتر ================= */
 
 function switchView(viewName) {
+  // التقرير الشامل صار تبويباً داخل التقارير
+  if (viewName === 'general') { switchView('reports'); return switchSubTab('general'); }
   document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
   const view = $('view-' + viewName);
   view.classList.remove('hidden');
-  view.style.animation = 'none'; void view.offsetWidth; view.style.animation = 'fadeIn 0.4s ease';
-  document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === viewName));
+  view.style.animation = 'none'; void view.offsetWidth; view.style.animation = 'fadeIn 0.3s ease';
+  // صفحة فرعية (مثل الإجازات) تُبرز القسم الذي تتبعه في القائمة
+  const navView = view.dataset.parent || viewName;
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === navView));
   window.scrollTo({ top: 0 });
   if (viewName === 'office') renderOffice();
 }
 
 function switchSubTab(name) {
-  document.querySelectorAll('.sub-view').forEach(v => v.classList.add('hidden'));
-  document.querySelectorAll('.sub-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('#view-reports .sub-view').forEach(v => v.classList.add('hidden'));
+  document.querySelectorAll('#reports-sub-tabs .sub-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   $('sub-view-' + name).classList.remove('hidden');
   if (name === 'charts') renderCharts();
 }
@@ -1628,7 +1639,7 @@ function renderProgramChips() {
 function init() {
   bindEvents();
   initOffice({
-    esc, toast, showLoader, openModal, closeModal, fmtDate, getLocalToday, downloadCSV, loadScript, notify, LIBS,
+    esc, toast, showLoader, openModal, closeModal, fmtDate, getLocalToday, downloadCSV, loadScript, notify, LIBS, switchView,
     getUsers: () => raw.users || [],
     registerActions: (map) => Object.assign(ACTIONS, map)
   });
