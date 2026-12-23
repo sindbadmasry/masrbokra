@@ -240,7 +240,7 @@ function onSession(profile) {
     return DB.logout();
   }
   if (profile.active === false) {
-    toast('تم إيقاف هذا الحساب. تواصل مع المدير.', 'error');
+    toast(profile.loginReplaced ? 'عيّن المدير كلمة مرور جديدة لهذا الحساب. سجّل الدخول بها.' : 'تم إيقاف هذا الحساب. تواصل مع المدير.', 'error');
     return DB.logout();
   }
   const roleChanged = currentUser && (currentUser.role !== profile.role || !!currentUser.canManageFinance !== !!profile.canManageFinance);
@@ -952,6 +952,8 @@ function openUserEditor(uid) {
   $('ue-report').checked = u ? !!u.canViewReport : false;
   $('ue-finance').checked = u ? !!u.canManageFinance : false;
   $('ue-active').checked = !u || u.active !== false;
+  // كلمة مرورك أنت تغيّرها من زر المفتاح
+  $('ue-setpw-btn').classList.toggle('hidden', !u || u.uid === currentUser.uid);
   openModal('user-edit-modal');
 }
 
@@ -979,6 +981,29 @@ async function saveUserForm() {
       toast(`تم إنشاء المستخدم ${username}`, 'success');
     }
     closeModal('user-edit-modal');
+  } catch (e) { toast(DB.translateError(e), 'error'); }
+  showLoader(false);
+}
+
+function openSetPassword() {
+  const u = editingUser;
+  if (!u) return;
+  $('sp-for').textContent = `للمستخدم: ${u.name || ''} (${u.username || ''})`;
+  $('sp-password').value = tempPassword();
+  closeModal('user-edit-modal');
+  openModal('set-password-modal');
+}
+
+async function setPassword() {
+  const u = editingUser;
+  const password = $('sp-password').value.trim();
+  if (!u) return;
+  if (password.length < 6) return toast('كلمة المرور 6 أحرف على الأقل', 'warning');
+  showLoader(true);
+  try {
+    await DB.setUserPassword(currentUser, u, password);
+    closeModal('set-password-modal');
+    alert(`تم تعيين كلمة المرور الجديدة.\n\nاسم المستخدم: ${u.username}\nكلمة المرور: ${password}\n\nسلّمها للمستخدم واطلب منه تغييرها من زر المفتاح أعلى الشاشة.`);
   } catch (e) { toast(DB.translateError(e), 'error'); }
   showLoader(false);
 }
@@ -1378,6 +1403,9 @@ const ACTIONS = {
   'new-user': () => openUserEditor(null),
   'edit-user': (el) => openUserEditor(el.dataset.uid),
   'save-user': saveUserForm,
+  'open-set-password': openSetPassword,
+  'generate-password': () => { $('sp-password').value = tempPassword(); },
+  'set-password': setPassword,
   'delete-record': (el) => deleteRecord(+el.dataset.idx),
   'export-backup': exportBackupFile,
   'import-backup': () => $('backup-input').click()

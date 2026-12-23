@@ -34,6 +34,7 @@
 من تبويب **الإدارة**:
 - **الطلاب:** أضفهم يدوياً، أو **استورد ملف CSV**. من Google Sheets: ملف ← تنزيل ← CSV. الأعمدة المقبولة: `الكود، الاسم، الفترة، التصنيف، ولي الأمر، الهاتف، المستوى`، و"الكود" و"الاسم" إجباريان. زر "نموذج CSV" يحمّل ملفاً جاهزاً بالأعمدة.
 - **المستخدمون:** أنشئ حساباً لكل مدرس (اسم مستخدم إنجليزي + كلمة مرور). المدرس يدخل باسم المستخدم فقط، مثل `mohamed`.
+- **نسي مستخدم كلمة مروره؟** من الإدارة ← المستخدمون اضغط اسمه ثم **«تعيين كلمة مرور جديدة»**. تعمل الجديدة فوراً وتتوقف القديمة، ويبقى المستخدم بنفس سجلاته (يُنشأ له حساب دخول جديد مرتبط بحسابه الأصلي، ويُحفظ بريد الدخول في المجموعة `logins`). لا يحتاج ترقية Firebase.
 - **الأنشطة:** تُضاف تلقائياً عند أول "تسجيل أداء".
 
 > **ملاحظة عن البيانات القديمة:** سجلات الحضور والإجازات الموجودة في Google Sheets لا تُنقل تلقائياً لأن هيكلها غير معروف هنا. يمكن نقلها لاحقاً عبر "استرجاع نسخة" بعد تحويلها لصيغة النسخة الاحتياطية (انظر الجدول بالأسفل).
@@ -196,7 +197,7 @@
 
 | المجموعة | المحتوى |
 |---|---|
-| `users/{uid}` | `username, name, role (Admin/Teacher), annualBalance, canViewReport, active` |
+| `users/{uid}` | `username, name, role (Admin/Teacher), annualBalance, canViewReport, active, loginUid?` — وملف حساب الدخول البديل: `aliasOf` (معرّف الحساب الأصلي) |
 | `students/{الكود}` | `id, name, shift, type (طالب/كادر), guardianName, parentPhone, currentLevel, newLevel, active` |
 | `attendance/{auto}` | `date (YYYY-MM-DD), studentIds[], programs[], teacherNames[], teacherUids[], createdBy` |
 | `performance/{auto}` | `date, program, items[{keyword, level}], session?, kids?, methods[]?, outcomes[]?, issues[]?, stories[{studentId, name, progress, text}]?, achievements?, notes, teacher, teacherUid` |
@@ -214,6 +215,7 @@
 | `correspondence/{auto}` | `direction (in/out), serial, date, party, subject, reference, followUp` |
 | `meta/finance` | `openingBalance, workDaysPerMonth, financeOfficer, chairman, orgAddress, orgPhone` |
 | `documents/{auto}` | `type, title, subtitle, ref, date, meta, params, tables, texts, signatures, createdBy, updatedAt, sharing?, sharedId?, sharedEditors?` — للمالية فقط |
+| `logins/{username}` | بريد حساب الدخول الحالي بعد «تعيين كلمة مرور جديدة» — يُقرأ قبل الدخول، ويكتبه المدير فقط |
 | `shared/{auto}` | نسخة مثبتة للتعديل المشترك: `kind (report/document), title, subtitle, content, docId, rev, status (open/closed), editors[], createdBy, updatedBy` — يقرؤها كل الأعضاء، ويعدّل المدرس `content` فقط وهي مفتوحة |
 
 **رصيد الإجازات** = `annualBalance` ناقص الإجازات المعتمدة من نوع "اعتيادي" أو "عارضة" في السنة الحالية. "مأمورية" و"مرضي" لا تُخصم.

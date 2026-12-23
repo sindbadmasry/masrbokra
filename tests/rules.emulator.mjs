@@ -208,6 +208,42 @@ await t('بعد إنهاء التعديل لا يعدّل المدرس', async (
   await assertSucceeds(deleteDoc(doc(admin, 'shared/s1')));
 });
 
+// ---- تعيين المدير كلمة مرور جديدة (حساب دخول بديل) ----
+const alias = env.authenticatedContext('t1b').firestore();
+await t('المدير يعيّن كلمة مرور: حساب الدخول الجديد يعمل بهوية المدرس', async () => {
+  await assertFails(getDocs(collection(alias, 'students')));
+  await assertSucceeds(setDoc(doc(admin, 'users/t1b'), { aliasOf: 't1', username: 'teacher' }));
+  await assertSucceeds(updateDoc(doc(admin, 'users/t1'), { loginUid: 't1b', loginSeq: 1 }));
+  await assertSucceeds(setDoc(doc(admin, 'logins/teacher'), { email: 'teacher.login1@masrbokra.app' }));
+  await assertSucceeds(getDocs(collection(alias, 'students')));
+  await assertSucceeds(addDoc(collection(alias, 'attendance'), att));
+  await assertFails(addDoc(collection(alias, 'attendance'), { ...att, createdBy: 't1b' }));
+  await assertSucceeds(getDocs(query(collection(alias, 'leaves'), where('teacherUid', '==', 't1'))));
+});
+await t('حساب الدخول القديم يتوقف بعد تعيين كلمة المرور', async () => {
+  await assertFails(getDocs(collection(teacher, 'students')));
+  await assertSucceeds(getDoc(doc(teacher, 'users/t1')));
+});
+await t('بريد الدخول يُقرأ بدون تسجيل ولا يُكتب إلا من المدير', async () => {
+  await assertSucceeds(getDoc(doc(anon, 'logins/teacher')));
+  await assertFails(getDocs(collection(anon, 'logins')));
+  await assertFails(setDoc(doc(alias, 'logins/teacher'), { email: 'x@y.z' }));
+  await assertFails(updateDoc(doc(alias, 'users/t1'), { loginUid: 't1' }));
+  await assertFails(setDoc(doc(alias, 'users/t9'), { aliasOf: 'a1' }));
+});
+await t('ملف دخول بديل يشير لحساب آخر لا يمنح صلاحياته', async () => {
+  // ملف aliasOf لمدير بدون أن يكون loginUid للمدير = لا عضوية
+  await assertSucceeds(setDoc(doc(admin, 'users/evil'), { aliasOf: 'a1' }));
+  const evil = env.authenticatedContext('evil').firestore();
+  await assertFails(getDocs(collection(evil, 'students')));
+  await assertSucceeds(deleteDoc(doc(admin, 'users/evil')));
+});
+await t('إرجاع الدخول الأصلي', async () => {
+  await assertSucceeds(updateDoc(doc(admin, 'users/t1'), { loginUid: 't1' }));
+  await assertSucceeds(getDocs(collection(teacher, 'students')));
+  await assertFails(getDocs(collection(alias, 'students')));
+});
+
 // ---- إيقاف الحساب ----
 await t('الحساب الموقوف يفقد الوصول', async () => {
   await assertSucceeds(updateDoc(doc(admin, 'users/t1'), { active: false }));

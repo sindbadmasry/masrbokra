@@ -95,8 +95,19 @@ export function usernameToEmail(username) {
   return u.includes('@') ? u : `${u}@${USERNAME_DOMAIN}`;
 }
 
+/** بريد حساب الدخول الحالي: البريد الافتراضي، أو حساب دخول جديد عيّن له المدير كلمة مرور */
+async function loginEmail(username) {
+  const email = usernameToEmail(username);
+  if (String(username).includes('@')) return email;
+  try {
+    const snap = await getDoc(doc(db, 'logins', String(username).trim().toLowerCase()));
+    if (snap.exists() && snap.data().email) return snap.data().email;
+  } catch (e) { /* بدون اتصال: البريد الافتراضي */ }
+  return email;
+}
+
 export async function login(username, password) {
-  await signInWithEmailAndPassword(auth, usernameToEmail(username), password);
+  await signInWithEmailAndPassword(auth, await loginEmail(username), password);
 }
 
 export function logout() { return signOut(auth); }
@@ -108,13 +119,33 @@ export function watchSession(fn) {
   return onAuthStateChanged(auth, (user) => {
     if (unsubProfile) { unsubProfile(); unsubProfile = null; }
     if (!user) return fn(null);
-    unsubProfile = onSnapshot(doc(db, 'users', user.uid), { includeMetadataChanges: true }, (snap) => {
-      if (!snap.exists()) return fn({ uid: user.uid, missingProfile: true, fromCache: snap.metadata.fromCache });
+    let unsubPrimary = null;
+    const stopPrimary = () => { if (unsubPrimary) { unsubPrimary(); unsubPrimary = null; } };
+    const onErr = (err) => fn({ uid: user.uid, missingProfile: true, error: translateError(err) });
+    const unsubLogin = onSnapshot(doc(db, 'users', user.uid), { includeMetadataChanges: true }, (snap) => {
+      if (!snap.exists()) { stopPrimary(); return fn({ uid: user.uid, missingProfile: true, fromCache: snap.metadata.fromCache }); }
       // ملف لم يصل للخادم بعد (مثل لحظة إنشاء أول مدير): ننتظر تأكيده قبل بدء الاشتراكات
       if (snap.metadata.hasPendingWrites) return;
-      fn(Object.assign({ uid: user.uid }, snap.data()));
-    }, (err) => fn({ uid: user.uid, missingProfile: true, error: translateError(err) }));
+      const data = snap.data();
+      if (!data.aliasOf) { stopPrimary(); return fn(profileOf(user.uid, user.uid, data)); }
+      // حساب دخول بكلمة مرور عيّنها المدير: الهوية والصلاحيات من الحساب الأصلي
+      if (unsubPrimary && unsubPrimary.id === data.aliasOf) return;
+      stopPrimary();
+      unsubPrimary = onSnapshot(doc(db, 'users', data.aliasOf), (p) => {
+        if (!p.exists()) return fn({ uid: user.uid, missingProfile: true, fromCache: p.metadata.fromCache });
+        fn(profileOf(data.aliasOf, user.uid, p.data()));
+      }, onErr);
+      unsubPrimary.id = data.aliasOf;
+    }, onErr);
+    unsubProfile = () => { unsubLogin(); stopPrimary(); };
   });
+}
+
+/** الملف الشخصي: uid هو هوية المستخدم في كل السجلات، وحساب دخول قديم بعد تعيين كلمة مرور جديدة يُعامل كموقوف */
+function profileOf(uid, authUid, data) {
+  const p = Object.assign({ uid }, data);
+  if ((data.loginUid || uid) !== authUid) { p.active = false; p.loginReplaced = true; }
+  return p;
 }
 
 export async function isSetupDone() {
@@ -155,6 +186,42 @@ export async function createUserAccount({ username, name, password, role, annual
   }
 }
 
+/**
+ * المدير يعيّن كلمة مرور جديدة لمستخدم (بدون Cloud Functions):
+ * يُنشأ حساب دخول جديد بنفس اسم المستخدم يشير للحساب الأصلي، فيبقى المستخدم بنفس سجلاته،
+ * ويتوقف حساب الدخول القديم (وكلمة مروره) فوراً بقواعد الأمان.
+ */
+export async function setUserPassword(me, user, password) {
+  if (!navigator.onLine) throw new Error('تعيين كلمة المرور يحتاج اتصالاً بالإنترنت');
+  const username = String(user.username || '').trim().toLowerCase();
+  if (!username) throw new Error('لا يوجد اسم مستخدم لهذا الحساب');
+  let seq = Number(user.loginSeq) || 0, email, newUid;
+  const secondary = initializeApp(firebaseConfig, 'secondary-' + Date.now());
+  try {
+    const secAuth = getAuth(secondary);
+    if (useEmulator) connectAuthEmulator(secAuth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    // محاولة سابقة لم تكتمل قد تكون حجزت البريد التالي: نتخطاه
+    for (let tries = 0; !newUid; tries++) {
+      seq++;
+      email = `${username}.login${seq}@${USERNAME_DOMAIN}`;
+      try { newUid = (await createUserWithEmailAndPassword(secAuth, email, password)).user.uid; }
+      catch (e) { if (e.code !== 'auth/email-already-in-use' || tries >= 5) throw e; }
+    }
+    await signOut(secAuth);
+  } finally {
+    deleteApp(secondary).catch(() => {});
+  }
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'users', newUid), { aliasOf: user.uid, username, createdBy: me.uid, createdAt: serverTimestamp() });
+  batch.update(doc(db, 'users', user.uid), {
+    loginUid: newUid, loginSeq: seq, passwordSetAt: serverTimestamp(), passwordSetBy: me.name || '', updatedAt: serverTimestamp()
+  });
+  batch.set(doc(db, 'logins', username), { email, updatedAt: serverTimestamp() });
+  // حساب الدخول السابق (إن وُجد من تعيين سابق) لم يعد له حاجة
+  if (user.loginUid && user.loginUid !== user.uid) batch.delete(doc(db, 'users', user.loginUid));
+  await batch.commit();
+}
+
 export function updateUserProfile(uid, data) {
   return write(() => updateDoc(doc(db, 'users', uid), Object.assign({}, data, { updatedAt: serverTimestamp() })), 'updateUser');
 }
@@ -185,7 +252,8 @@ function watch(q, fn, onError) {
   return () => { stopped = true; clearTimeout(timer); if (unsub) unsub(); };
 }
 
-export const watchUsers = (fn, e) => watch(collection(db, 'users'), rows => fn(rows.map(r => Object.assign({ uid: r._id }, r))), e);
+// ملفات حسابات الدخول البديلة (aliasOf) ليست مستخدمين مستقلين
+export const watchUsers = (fn, e) => watch(collection(db, 'users'), rows => fn(rows.filter(r => !r.aliasOf).map(r => Object.assign({ uid: r._id }, r))), e);
 export const watchStudents = (fn, e) => watch(collection(db, 'students'), fn, e);
 export const watchActivities = (fn, e) => watch(collection(db, 'activities'), fn, e);
 

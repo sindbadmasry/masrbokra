@@ -432,6 +432,29 @@ await A.click('[data-action="dc-back"]'); await wait(500);
 ok('المستند المحفوظ فيه تعديل المدرس واسمه', /عدّله:/.test(await A.textContent('#office-panel-body')));
 ok('المدرس يخرج من المستند بعد الإنهاء', await waitToast(T, /أنهى المدير التعديل/));
 
+/* ---------- المدير يعيّن كلمة مرور جديدة ---------- */
+await A.click('[data-action="of-home"]').catch(() => {});
+await A.click('[data-view="admin"]');
+await A.click('[data-action="admin-tab"][data-tab="users"]'); await wait(300);
+await A.click('tr[data-action="edit-user"]:has-text("mohamed")');
+ok('زر «تعيين كلمة مرور جديدة» في بيانات المستخدم', await A.isVisible('#ue-setpw-btn'));
+await A.click('#ue-setpw-btn');
+ok('كلمة مرور مقترحة', (await A.inputValue('#sp-password')).length >= 6);
+await A.fill('#sp-password', 'newpass9');
+await A.click('[data-action="set-password"]');
+await A.waitForSelector('#set-password-modal', { state: 'hidden', timeout: 15000 }).catch(() => {});
+ok('تعيين كلمة المرور', !(await A.isVisible('#set-password-modal')));
+ok('المدرس المتصل بكلمة المرور القديمة يخرج تلقائياً', await T.waitForSelector('#login-form', { state: 'visible', timeout: 15000 }).then(() => true, () => false));
+await T.fill('#user-input', 'mohamed'); await T.fill('#pass-input', 'teach1'); await T.press('#pass-input', 'Enter'); await wait(2500);
+ok('كلمة المرور القديمة لا تعمل', !(await T.isVisible('#app-content')), await toastText(T));
+await T.fill('#user-input', 'mohamed'); await T.fill('#pass-input', 'newpass9'); await T.press('#pass-input', 'Enter');
+ok('الدخول بكلمة المرور الجديدة', await T.waitForSelector('#app-content', { state: 'visible', timeout: 15000 }).then(() => true, () => false));
+ok('نفس المستخدم وصلاحياته', (await T.textContent('#display-name')).includes('محمد') && (await T.textContent('#display-role')).includes('مدرس'));
+await openLeaves(T);
+ok('سجلات المدرس السابقة باقية (إجازته المقبولة)', await T.waitForFunction(() => document.querySelector('#table-leaves-history tbody').innerText.includes('مقبول'), null, { timeout: 10000 }).then(() => true, () => false));
+await T.click('.nav-item[data-view="home"]');
+ok('قائمة المستخدمين لا تعرض حساب الدخول الجديد كمستخدم آخر', (await A.locator('tr[data-action="edit-user"]:has-text("mohamed")').count()) === 1);
+
 /* ---------- إعادة الفتح بدون إنترنت ---------- */
 await T.ctx.setOffline(true);
 await T.reload();

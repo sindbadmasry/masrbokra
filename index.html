@@ -424,7 +424,7 @@
               <tbody></tbody>
             </table>
           </div>
-          <p class="muted-note">لإعادة تعيين كلمة مرور مستخدم نسيها: من Firebase Console ← Authentication. ويمكن لكل مستخدم تغيير كلمة مروره من زر المفتاح أعلى الشاشة.</p>
+          <p class="muted-note">لتعيين كلمة مرور جديدة لمستخدم نسيها: اضغط على اسمه ثم «تعيين كلمة مرور جديدة». ويمكن لكل مستخدم تغيير كلمة مروره من زر المفتاح أعلى الشاشة.</p>
         </div>
       </div>
 
@@ -648,8 +648,25 @@
     <label style="display:flex; gap:8px; align-items:center; font-weight:700; margin-bottom: 10px;"><input type="checkbox" id="ue-report" style="width:18px;height:18px;"> يرى "تقرير الإدارة"</label>
     <label style="display:flex; gap:8px; align-items:center; font-weight:700; margin-bottom: 10px;"><input type="checkbox" id="ue-finance" style="width:18px;height:18px;"> يدير "الشؤون الإدارية والمالية" (محاسب)</label>
     <label style="display:flex; gap:8px; align-items:center; font-weight:700; margin-bottom: 15px;"><input type="checkbox" id="ue-active" checked style="width:18px;height:18px;"> الحساب مفعّل</label>
-    <button class="btn btn-primary" data-action="save-user"><i class="fas fa-save"></i> حفظ</button>
+    <div class="ue-actions">
+      <button class="btn btn-primary" data-action="save-user"><i class="fas fa-save"></i> حفظ</button>
+      <button class="btn btn-outline hidden" id="ue-setpw-btn" data-action="open-set-password"><i class="fas fa-key"></i> تعيين كلمة مرور جديدة</button>
+    </div>
     <p class="muted-note" id="ue-online-note">إنشاء مستخدم جديد يحتاج اتصالاً بالإنترنت.</p>
+  </div>
+</div>
+
+<div class="modal" id="set-password-modal" role="dialog" aria-modal="true">
+  <div class="modal-content">
+    <button class="close-modal" data-action="close-modal" aria-label="إغلاق"><i class="fas fa-times"></i></button>
+    <h3 style="margin-top: 0;"><i class="fas fa-key text-primary"></i> تعيين كلمة مرور جديدة</h3>
+    <p class="muted-note" id="sp-for"></p>
+    <div class="input-group"><label for="sp-password">كلمة المرور الجديدة</label>
+      <div class="sp-row"><input type="text" id="sp-password" class="input-field" dir="ltr" autocomplete="new-password" placeholder="6 أحرف على الأقل">
+        <button class="btn btn-outline" type="button" data-action="generate-password" title="توليد كلمة مرور"><i class="fas fa-shuffle"></i> توليد</button></div>
+    </div>
+    <button class="btn btn-primary" data-action="set-password"><i class="fas fa-check"></i> تعيين</button>
+    <p class="muted-note">تعمل كلمة المرور الجديدة فوراً وتتوقف القديمة، ويبقى المستخدم بنفس بياناته وسجلاته. سلّمها له واطلب منه تغييرها من زر المفتاح أعلى الشاشة. يحتاج اتصالاً بالإنترنت.</p>
   </div>
 </div>
 
