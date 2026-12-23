@@ -485,7 +485,7 @@ function perfFacts(g) {
     </ul>
     ${ach.length ? `<p class="rd-quote"><b>من سجل الإنجازات:</b> ${ach.map(a => `${esc(a.text)} <small>(${esc(R.arDate(a.date))})</small>`).join(' — ')}</p>` : ''}
     ${g.stories.length ? `<div class="rd-stories"><h4 class="rd-mini"><i class="fas fa-arrow-trend-up" data-docx="skip"></i> قصص النجاح</h4>
-      <ul class="rd-list">${g.stories.map(s => `<li><b>${esc(s.name)}</b>${s.progress ? `: ${esc(s.progress)}` : ''}${s.text ? ` — ${esc(s.text)}` : ''}</li>`).join('')}</ul></div>` : ''}`;
+      <ul class="rd-list">${g.stories.map(s => `<li><b>${esc(s.name)}</b>${s.progress ? `: ${esc(s.progress)}` : ''}${s.text ? `${s.progress ? ' — ' : ': '}${esc(s.text)}` : ''}</li>`).join('')}</ul></div>` : ''}`;
 }
 
 function programNarrative(prog, info, levels, total, g) {
