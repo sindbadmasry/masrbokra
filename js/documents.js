@@ -17,6 +17,8 @@ import {
   doclineHTML, themeVars, fileNameOf, dayDate, shortDate, figureOf, footerLines, footerTextOf, thumbSVG, isBlankRow, ORG
 } from './doctemplates.js';
 import { buildDocx, buildXlsx } from './ooxml.js';
+import { lessonSections, aggregatePerformance, issuesOverall, rankedText } from './perflogic.js';
+import { count } from './reportlogic.js';
 
 let api = null;          // أدوات من office.js
 let rows = [];           // المستندات المحفوظة والنماذج الخاصة (لحظياً)
@@ -456,8 +458,11 @@ function toolsHTML(t) {
   const list = [];
   if (t.id === 'payroll-sheet') list.push(tool('dc-fill-employees', 'fa-users', 'إضافة الموظفين', 'من شؤون الموظفين: الاسم وإجمالي الاستحقاقات'));
   if (t.id === 'minutes') list.push(tool('dc-fill-board', 'fa-user-tie', 'إضافة أعضاء المجلس', 'من آخر كشف أعضاء محفوظ'));
-  if (t.id === 'program-report') list.push(tool('dc-fill-attendance', 'fa-user-check', 'أيام النشاط من الحضور', 'تاريخ كل يوم والفترة وعدد الأولاد'));
-  if (t.id === 'activities-report') list.push(tool('dc-fill-activities', 'fa-chart-line', 'تجميع الأنشطة من الحضور', 'أيام التنفيذ والمستفيدون والمسؤولون لكل برنامج في الفترة'));
+  if (t.id === 'program-report') {
+    list.push(tool('dc-fill-performance', 'fa-clipboard-check', 'الدروس من الأداء اليومي', 'كل درس بتاريخه وفترته وعدد الأولاد والإنجازات والأساليب، مقسمة حسب الوحدة'));
+    list.push(tool('dc-fill-attendance', 'fa-user-check', 'أيام النشاط من الحضور', 'تاريخ كل يوم والفترة وعدد الأولاد'));
+  }
+  if (t.id === 'activities-report') list.push(tool('dc-fill-activities', 'fa-chart-line', 'تجميع الأنشطة من الحضور والأداء', 'أيام التنفيذ والمستفيدون والمسؤولون، والأنشطة والإنجازات والمعوقات المسجلة في الأداء اليومي'));
   if (['certificate', 'attendance-sheet', 'aid-distribution'].includes(t.id)) list.push(tool('dc-fill-students', 'fa-children', 'إضافة أسماء الطلاب', 'من بيانات الطلاب: كل الطلاب أو فترة واحدة'));
   if (t.id === 'student-registration') list.push(tool('dc-fill-student', 'fa-id-card', 'بيانات طالب مسجل', 'اختر طالباً لتعبئة الاستمارة من بياناته'));
   if (['experience-certificate', 'custody-receipt'].includes(t.id)) list.push(tool('dc-fill-employee', 'fa-id-badge', 'بيانات موظف', 'الاسم والوظيفة وتاريخ التعيين من شؤون الموظفين'));
@@ -1435,38 +1440,112 @@ function fillAttendance() {
   });
 }
 
-/** تقرير الأنشطة: تجميع كل برنامج في الفترة (أيام التنفيذ، المستفيدون، المسؤولون) */
+/** تقرير الأنشطة: تجميع كل برنامج في الفترة (أيام التنفيذ، المستفيدون، المسؤولون)
+    مع ما سُجّل في «الأداء اليومي»: الأنشطة المنفذة والإنجازات وقصص النجاح والمعوقات */
 function fillActivities() {
   const d = UI.doc;
   const { from, to } = d.meta;
   if (!from || !to || from > to) { api.toast('حدد الفترة (من تاريخ — إلى تاريخ) في بيانات المستند أولاً', 'warning'); return; }
-  attendanceOnce(from, to, (recs) => {
+  const perfP = DB.fetchPerformance(from, to).catch(() => ({ rows: [] }));
+  attendanceOnce(from, to, async (recs) => {
     if (!recs || UI.doc !== d) return;
+    const perfRows = (await perfP).rows || [];
+    if (UI.doc !== d) return;
+    const perf = new Map(aggregatePerformance(perfRows).map(g => [g.program, g]));
     const byProg = new Map();
-    recs.forEach(r => listOf(r.programs).forEach(p => {
+    const group = (p) => {
       if (!byProg.has(p)) byProg.set(p, { dates: new Set(), kids: new Set(), teachers: new Set() });
-      const g = byProg.get(p);
+      return byProg.get(p);
+    };
+    recs.forEach(r => listOf(r.programs).forEach(p => {
+      const g = group(p);
       g.dates.add(r.date);
       (r.studentIds || []).forEach(id => g.kids.add(String(id)));
       listOf(r.teacherNames).forEach(n => g.teachers.add(n));
     }));
-    if (!byProg.size) { api.toast('لا توجد سجلات حضور في هذه الفترة', 'warning'); return; }
+    // برامج سُجّل لها أداء بلا كشف حضور (مثل منتسوري)
+    perf.forEach((pg, p) => {
+      if (byProg.has(p)) return;
+      const g = group(p);
+      perfRows.forEach(r => { if (r.program === p && r.date) g.dates.add(r.date); });
+      g.kidsMax = pg.maxKids;
+      pg.teachers.forEach(n => g.teachers.add(n));
+    });
+    if (!byProg.size) { api.toast('لا توجد سجلات حضور أو أداء في هذه الفترة', 'warning'); return; }
     structural(() => {
       const tbl = d.tables.main;
       tbl.sections = tbl.sections.filter(s => s.title || s.rows.some(r => !isBlankRow(r)));
       [...byProg.entries()].sort((a, b) => b[1].dates.size - a[1].dates.size).forEach(([p, g]) => {
         const dates = [...g.dates].sort();
+        const pg = perf.get(p);
+        const results = pg ? [
+          pg.outcomes.length ? rankedText(pg.outcomes, { max: 4, counts: false, maxChars: 140 }) : '',
+          pg.achievements.slice(-2).map(a => a.text.length > 160 ? a.text.slice(0, 160).replace(/\s+\S*$/, '') + '…' : a.text).join('. '),
+          pg.stories.length ? `قصص النجاح: ${pg.stories.slice(0, 4).map(x => x.progress ? `${x.name} (${x.progress})` : x.name).join('، ')}` : ''
+        ].filter(Boolean).join('. ') : '';
         const row = {
-          activity: `أنشطة ${p}`,
+          activity: pg && pg.activities.length ? `أنشطة ${p}: ${rankedText(pg.activities, { max: 6, counts: false, maxChars: 160 })}` : `أنشطة ${p}`,
           when: dates.length > 1 ? `${shortDate(dates[0])} - ${shortDate(dates[dates.length - 1])}` : shortDate(dates[0]),
-          days: String(dates.length), beneficiaries: String(g.kids.size),
-          owner: [...g.teachers].slice(0, 3).join('، '), results: ''
+          days: String(dates.length), beneficiaries: String(g.kids.size || g.kidsMax || ''),
+          owner: [...g.teachers].slice(0, 3).join('، '), results
         };
         const sec = tbl.sections.find(s => s.title === p);
         if (sec) { sec.rows = sec.rows.filter(r => !isBlankRow(r)); sec.rows.push(row); } else tbl.sections.push({ title: p, rows: [row] });
       });
+      // المعوقات المسجلة في الأداء اليومي ← «التحديات والصعوبات» إن كانت فارغة
+      const issues = issuesOverall(perfRows);
+      const texts = obj(d, 'texts');
+      if (issues.length && !String(texts.challenges || '').trim()) {
+        texts.challenges = issues.slice(0, 6).map(x => `${x.label}${x.programs.length ? ` (${x.programs.join('، ')})` : ''}`).join('، ') + '.';
+      }
     });
-    api.toast(`أُضيفت أنشطة ${byProg.size} برنامج من سجلات الحضور`, 'success');
+    api.toast(`أُضيفت أنشطة ${count(byProg.size, 'program', 'gen')} من سجلات الحضور${perf.size ? ' والأداء اليومي' : ''}`, 'success');
+  });
+}
+
+/** تقرير برنامج / مشروع (نمط تقرير بروك): الدروس من «الأداء اليومي» مقسمة حسب الوحدة */
+function fillPerformance() {
+  const d = UI.doc;
+  const programs = api.programs();
+  const guess = programs.find(p => String(d.meta.project || '').includes(p)) || programs[0] || '';
+  api.openForm({
+    title: '<i class="fas fa-clipboard-check"></i> الدروس من الأداء اليومي',
+    fields: [
+      { id: 'program', label: 'البرنامج', type: 'select', options: programs.map(p => [p, p]), value: guess },
+      { id: 'from', label: 'من تاريخ', type: 'date', value: api.today().slice(0, 8) + '01', required: true },
+      { id: 'to', label: 'إلى تاريخ', type: 'date', value: api.today(), required: true },
+      { id: 'about', type: 'info', html: 'يُضاف صف لكل درس سُجّل في «تسجيل الأداء اليومي»: أول تاريخ في الفترة الصباحية والمسائية، وعدد الأولاد، والإنجازات، والأساليب (عمود «النشاط»)، مقسمة حسب الوحدة كما في قائمة الاختيارات.' }
+    ],
+    submitLabel: 'إضافة الدروس',
+    onSubmit: async (v) => {
+      if (v.from > v.to) { api.toast('تاريخ البداية بعد تاريخ النهاية', 'warning'); return false; }
+      const { rows } = await DB.fetchPerformance(v.from, v.to);
+      if (UI.doc !== d) return false;
+      const secs = lessonSections(rows, v.program, api.activities());
+      if (!secs.length) { api.toast(`لا توجد دروس مسجلة لبرنامج ${v.program} في هذه الفترة`, 'warning'); return false; }
+      const g = aggregatePerformance(rows).find(x => x.program === v.program);
+      let n = 0;
+      structural(() => {
+        const tbl = d.tables.main;
+        tbl.sections = tbl.sections.filter(s => s.rows.some(r => !isBlankRow(r)));
+        secs.forEach(sec => {
+          n += sec.rows.length;
+          const same = tbl.sections.find(s => String(s.title || '').trim() === sec.title);
+          if (same) same.rows.push(...sec.rows); else tbl.sections.push({ title: sec.title, rows: sec.rows });
+        });
+        if (!String(d.meta.project || '').trim()) d.meta.project = v.program;
+        if (!String(d.meta.period || '').trim()) d.meta.period = `الفترة من ${shortDate(v.from)} إلى ${shortDate(v.to)}`;
+        const texts = obj(d, 'texts');
+        if (g && !String(texts.notes || '').trim()) {
+          const parts = [];
+          if (g.issues.length) parts.push(`المعوقات والاحتياجات: ${rankedText(g.issues, { max: 5, counts: false })}.`);
+          if (g.stories.length) parts.push(`قصص النجاح: ${g.stories.slice(0, 5).map(x => x.progress ? `${x.name} (${x.progress})` : x.name).join('، ')}.`);
+          if (g.notes.length) parts.push(g.notes.slice(-2).map(x => x.text || x).join(' '));
+          if (parts.length) texts.notes = parts.join(' ');
+        }
+      });
+      return { message: `أُضيف ${n} ${n === 1 ? 'درس' : n === 2 ? 'درسان' : n <= 10 ? 'دروس' : 'درساً'} في ${secs.length} ${secs.length === 1 ? 'قسم' : secs.length === 2 ? 'قسمان' : secs.length <= 10 ? 'أقسام' : 'قسماً'}` };
+    }
   });
 }
 
@@ -1846,6 +1925,7 @@ const ACTIONS = {
     api.toast(`أُضيف ${add.length} عضو`, 'success');
   },
   'dc-fill-attendance': () => fillAttendance(),
+  'dc-fill-performance': () => fillPerformance(),
   'dc-fill-activities': () => fillActivities(),
   'dc-fill-students': () => fillStudents(),
   'dc-fill-student': () => fillStudent(),

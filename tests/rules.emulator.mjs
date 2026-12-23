@@ -71,6 +71,25 @@ await t('المدرس يسجل أداء ونشاط جديد بدفعة واحد�
 });
 await t('المدرس لا يسجل أداء باسم غيره', () => assertFails(addDoc(collection(teacher, 'performance'), { date: '2026-12-08', program: 'x', teacherUid: 'a1', createdBy: 't1' })));
 
+// ---- اختيارات الأداء اليومي (في مجموعة الأنشطة: kind/order/hidden) ----
+let choiceId;
+await t('المدير يستورد اختيارات بأنواعها وترتيبها', async () => {
+  const b = writeBatch(admin);
+  const ref = doc(collection(admin, 'activities'));
+  choiceId = ref.id;
+  b.set(ref, { kind: 'activity', program: 'بروك', level: 'الوحدة الأولى', keyword: 'درس 1', order: 10, source: 'brooke', createdBy: 'a1' });
+  b.set(doc(collection(admin, 'activities')), { kind: 'method', program: '', level: 'العرض والمشاهدة', keyword: 'عرض صور', order: 10, createdBy: 'a1' });
+  await assertSucceeds(b.commit());
+});
+await t('المدرس يسجل أداءً بالاختيارات (الفترة والعدد والأساليب والمعوقات وقصص النجاح)', () => assertSucceeds(addDoc(collection(teacher, 'performance'), {
+  date: '2026-12-09', program: 'بروك', items: [{ keyword: 'درس 1', level: 'الوحدة الأولى' }], session: 'مسائي', kids: 25,
+  methods: ['عرض صور'], outcomes: ['تفاعل الأولاد بحماس'], issues: ['عدم وجود شاشة عرض'],
+  stories: [{ studentId: '1', name: 'أحمد', progress: 'انتقل إلى مستوى أعلى', text: '' }], achievements: 'رسم الأولاد', teacherUid: 't1', teacher: 'محمد', createdBy: 't1'
+})));
+await t('المدرس لا يخفي اختياراً ولا يعدله', () => assertFails(updateDoc(doc(teacher, 'activities', choiceId), { hidden: true })));
+await t('المدرس لا يحذف اختياراً', () => assertFails(deleteDoc(doc(teacher, 'activities', choiceId))));
+await t('المدير يرتب ويخفي الاختيارات', () => assertSucceeds(updateDoc(doc(admin, 'activities', choiceId), { order: 20, hidden: true })));
+
 // ---- الإجازات ----
 const leave = { teacherUid: 't1', teacher: 'محمد', date: '2026-12-20', type: 'عارضة', status: 'Pending', createdBy: 't1' };
 let leaveId;

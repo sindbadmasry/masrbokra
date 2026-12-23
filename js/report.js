@@ -5,6 +5,7 @@
    ========================================================= */
 import { buildDashboard, isCadre } from './logic.js';
 import * as R from './reportlogic.js';
+import { rankedText, sortChoices, isActivity, normText } from './perflogic.js';
 import { buildDocx, buildXlsx } from './ooxml.js';
 import { ORG, footerTextOf, letterheadHTML } from './doctemplates.js';
 import { financeSnapshot, officeSettings, moneyText, canSeeFinance } from './office.js';
@@ -177,7 +178,7 @@ async function generate() {
     }
   }
 
-  state.A = R.buildReportAnalytics({ data, prevData, prev, start, end, activities: raw.activities || [], isCadre });
+  state.A = R.buildReportAnalytics({ data, prevData, prev, start, end, activities: raw.activities || [], performance: raw.performance || [], isCadre });
   state.data = data;
   state.fin = financeSnapshot(start, end);
   state.generatedAt = new Date();
@@ -383,40 +384,98 @@ function bodyPrograms(A) {
         <td>${x.defined ? `${x.done} من ${x.defined}` : '—'}</td>
         <td>${x.coverage == null ? '—' : x.coverage + '%'}</td></tr>`).join('')}</tbody>
     </table></div>
-    ${programDetails(progs, p.narrative)}`;
+    ${programDetails(progs, p.narrative, A)}`;
 }
 
-function programDetails(progs, narrative) {
+/** تفاصيل كل برنامج: الأنشطة المنفذة حسب المستوى + ما سجله المدرسون في «الأداء اليومي» */
+function programDetails(progs, narrative, A) {
+  const p = prefs();
   const names = progs.map(x => x.name);
-  const active = ((state.data && state.data.settings) || []).filter(s => s.count > 0 && names.includes(s.program));
-  if (!active.length) return '<p class="rd-note">لم تُسجل أنشطة تفصيلية في «سجل المتابعة» للبرامج المختارة خلال الفترة.</p>';
-  const map = new Map();
-  active.forEach(s => {
-    if (!map.has(s.program)) map.set(s.program, new Map());
-    const lv = map.get(s.program), level = s.level || 'عام';
-    if (!lv.has(level)) lv.set(level, []);
-    lv.get(level).push(s);
-  });
-  let html = '<h3>تفاصيل الأنشطة المنفذة</h3>';
-  for (const prog of names.filter(n => map.has(n))) {
-    const levels = map.get(prog);
+  const settings = ((state.data && state.data.settings) || []).filter(s => s.count > 0);
+  const perf = (A.perf || []).filter(g => !p.progOff.includes(g.program));
+  // برامج الحضور أولاً، ثم برامج لها سجل أداء فقط (مثل منتسوري)
+  const order = [...names, ...perf.map(g => g.program).filter(n => !names.includes(n))];
+  const blocks = [];
+  for (const prog of order) {
+    const acts = byChoiceOrder(settings.filter(s => s.program === prog), prog);
+    const g = perf.find(x => x.program === prog);
+    if (!acts.length && !g) continue;
     const info = progs.find(x => x.name === prog);
-    const total = [...levels.values()].reduce((n, a) => n + a.length, 0);
-    if (narrative) {
-      const parts = [...levels.entries()].map(([lvl, acts]) => `في ${lvl}: ${acts.map(a => a.keyword).join('، ')}`);
-      html += `<p class="narrative-para"><b>برنامج ${esc(prog)}:</b> نُفّذ البرنامج على مدار ${esc(R.count(info.days, 'day', 'gen'))}${info.teachers.length ? ` بإشراف ${esc(info.teachers.join(' و'))}` : ''}، واستفاد منه ${esc(R.count(info.beneficiaries, 'beneficiary'))}. وتضمنت الأنشطة ${esc(R.count(total, 'activity', 'acc'))}: ${esc(parts.join('؛ '))}.</p>`;
-    } else {
+    const levels = new Map();
+    acts.forEach(a => {
+      const level = a.level || 'عام';
+      if (!levels.has(level)) levels.set(level, []);
+      levels.get(level).push(a);
+    });
+    if (narrative) blocks.push(programNarrative(prog, info, levels, acts.length, g));
+    else {
       let rows = '';
-      for (const [lvl, acts] of levels) {
-        acts.forEach((a, i) => {
-          rows += `<tr>${i === 0 ? `<td rowspan="${acts.length}" class="strong">${esc(lvl)}</td>` : ''}<td class="txt">${esc(a.keyword)}</td><td>${a.count}</td></tr>`;
+      for (const [lvl, list] of levels) {
+        list.forEach((a, i) => {
+          rows += `<tr>${i === 0 ? `<td rowspan="${list.length}" class="strong">${esc(lvl)}</td>` : ''}<td class="txt">${esc(a.keyword)}</td><td>${a.count}</td></tr>`;
         });
       }
-      html += `<div class="rd-prog"><h4>${esc(prog)} <small>${esc(R.count(total, 'activity'))}</small></h4>
-        <div class="table-container"><table class="report-table rd-table"><thead><tr><th style="width:26%">المستوى</th><th>النشاط المنفذ</th><th style="width:16%">مرات التنفيذ</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+      const meta = [acts.length ? R.count(acts.length, 'activity') : '', g ? R.count(g.sessions, 'session') : ''].filter(Boolean).join(' · ');
+      blocks.push(`<div class="rd-prog"><h4>${esc(prog)} <small>${esc(meta)}</small></h4>
+        ${rows ? `<div class="table-container"><table class="report-table rd-table"><thead><tr><th style="width:26%">المستوى / الوحدة</th><th>النشاط المنفذ</th><th style="width:16%">مرات التنفيذ</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+        ${g ? perfFacts(g) : ''}</div>`);
     }
   }
-  return html;
+  if (!blocks.length) return '<p class="rd-note">لم تُسجل أنشطة تفصيلية في «الأداء اليومي» للبرامج المختارة خلال الفترة.</p>';
+  return '<h3>تفاصيل الأنشطة المنفذة</h3>' + blocks.join('');
+}
+
+/** ترتيب الأنشطة المنفذة (ومستوياتها) بترتيب قائمة الاختيارات: الوحدة الأولى قبل الثانية وهكذا */
+function byChoiceOrder(acts, prog) {
+  const choices = sortChoices(((ctx.getRaw() || {}).activities || []).filter(c => isActivity(c) && c.program === prog));
+  const act = new Map(), lvl = new Map();
+  choices.forEach((c, i) => {
+    const k = normText(c.keyword);
+    if (!act.has(k)) act.set(k, i);
+    const l = c.level || 'عام';
+    if (!lvl.has(l)) lvl.set(l, i);
+  });
+  const rank = (m, k) => (m.has(k) ? m.get(k) : Infinity);
+  return acts.map((a, i) => ({ a, i })).sort((x, y) =>
+    (rank(lvl, x.a.level || 'عام') - rank(lvl, y.a.level || 'عام')) || (rank(act, normText(x.a.keyword)) - rank(act, normText(y.a.keyword))) || (x.i - y.i)
+  ).map(x => x.a);
+}
+
+const sessionsText = (g) => {
+  const by = g.sessionsBy.map(x => `${x.label} ${x.count}`).join('، ');
+  const kids = g.avgKids ? `، بمتوسط حضور ${R.count(g.avgKids, 'child')} في الجلسة${g.maxKids > g.avgKids ? ` (أعلاها ${g.maxKids})` : ''}` : '';
+  return `${R.count(g.sessions, 'session')}${by ? ` (${by})` : ''}${kids}`;
+};
+
+/** حقائق الأداء اليومي لبرنامج: الجلسات، الأساليب، الإنجازات، المعوقات، قصص النجاح */
+function perfFacts(g) {
+  const li = (label, list) => list.length ? `<li><b>${label}:</b> ${esc(rankedText(list, { max: 8 }))}</li>` : '';
+  const ach = g.achievements.slice(-3);
+  return `<ul class="rd-list rd-pfacts">
+      <li><b>الجلسات المسجلة:</b> ${esc(sessionsText(g))}</li>
+      ${li('الأساليب والوسائل', g.methods)}
+      ${li('الإنجازات والنتائج', g.outcomes)}
+      ${li('المعوقات والاحتياجات', g.issues)}
+    </ul>
+    ${ach.length ? `<p class="rd-quote"><b>من سجل الإنجازات:</b> ${ach.map(a => `${esc(a.text)} <small>(${esc(R.arDate(a.date))})</small>`).join(' — ')}</p>` : ''}
+    ${g.stories.length ? `<div class="rd-stories"><h4 class="rd-mini"><i class="fas fa-arrow-trend-up" data-docx="skip"></i> قصص النجاح</h4>
+      <ul class="rd-list">${g.stories.map(s => `<li><b>${esc(s.name)}</b>${s.progress ? `: ${esc(s.progress)}` : ''}${s.text ? ` — ${esc(s.text)}` : ''}</li>`).join('')}</ul></div>` : ''}`;
+}
+
+function programNarrative(prog, info, levels, total, g) {
+  const parts = [...levels.entries()].map(([lvl, acts]) => `في ${lvl}: ${acts.map(a => a.keyword).join('، ')}`);
+  let t = `<b>برنامج ${esc(prog)}:</b> `;
+  if (info) t += `نُفّذ البرنامج على مدار ${esc(R.count(info.days, 'day', 'gen'))}${info.teachers.length ? ` بإشراف ${esc(info.teachers.join(' و'))}` : ''}، واستفاد منه ${esc(R.count(info.beneficiaries, 'beneficiary'))}. `;
+  else if (g) t += `سُجّلت له ${esc(R.count(g.sessions, 'session'))} في الأداء اليومي. `;
+  if (total) t += `وتضمنت الأنشطة ${esc(R.count(total, 'activity', 'acc'))}: ${esc(parts.join('؛ '))}. `;
+  if (g) {
+    if (g.avgKids) t += `وبلغ متوسط الحضور في الجلسة ${esc(R.count(g.avgKids, 'child'))}. `;
+    if (g.methods.length) t += `واعتمد التنفيذ على ${esc(rankedText(g.methods, { max: 4, counts: false }))}. `;
+    if (g.outcomes.length) t += `ومن أبرز النتائج: ${esc(rankedText(g.outcomes, { max: 4, counts: false }))}. `;
+    if (g.issues.length) t += `وواجه البرنامج: ${esc(rankedText(g.issues, { max: 3, counts: false }))}. `;
+    if (g.stories.length) t += `ومن قصص النجاح: ${esc(g.stories.slice(0, 4).map(s => s.progress ? `${s.name} (${s.progress})` : s.name).join('، '))}.`;
+  }
+  return `<p class="narrative-para">${t.trim()}</p>`;
 }
 
 function bodyStudents(A) {

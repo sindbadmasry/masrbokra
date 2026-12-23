@@ -195,6 +195,32 @@ test('تجميع التقرير والمقارنة بالفترة السابقة
   assert.ok(recs.some(s => s.includes('المنقطعين')));
 });
 
+test('الأداء اليومي في التقرير: الجلسات والمعوقات وقصص النجاح', () => {
+  const perf = [
+    ...performance,
+    { date: '2026-11-04', program: 'تعليم', items: [{ keyword: 'الأرقام', level: 'أول' }], session: 'صباحي', kids: 12, methods: ['كروت الكلمات'], outcomes: ['فهم أغلب الأولاد الدرس'], issues: ['عدم وجود شاشة عرض'], stories: [{ studentId: '2', name: 'منتظم ثان', progress: 'انتقل من مبتدئ إلى متوسط' }], teacher: 'أحمد', teacherUid: 'u1' },
+    { date: '2026-11-05', program: 'كمبيوتر', items: [{ keyword: 'الكتابة', level: 'أساسيات' }], session: 'مسائي', kids: 8, issues: ['عدم وجود شاشة عرض', 'أعطال الأجهزة'], teacher: 'سارة', teacherUid: 'u2' },
+    { date: '2026-10-20', program: 'كمبيوتر', items: [{ keyword: 'الرسم', level: 'أساسيات' }], issues: ['أعطال الأجهزة'], teacher: 'سارة', teacherUid: 'u2' } // خارج الفترة
+  ];
+  const A = buildReportAnalytics({ data: dash('2026-11-01', '2026-11-30', nov, perf), start: '2026-11-01', end: '2026-11-30', activities, performance: perf, isCadre });
+  assert.deepEqual(A.perf.map(g => [g.program, g.sessions]), [['تعليم', 2], ['كمبيوتر', 1]]);
+  const taleem = A.perf.find(g => g.program === 'تعليم');
+  assert.equal(taleem.avgKids, 12);
+  assert.deepEqual(taleem.methods.map(m => m.label), ['كروت الكلمات']);
+  assert.equal(A.stories.length, 1);
+  assert.equal(A.stories[0].program, 'تعليم');
+  // سجل أكتوبر خارج الفترة فلا يُحسب «أعطال الأجهزة» مرتين
+  assert.deepEqual(A.issues.map(x => [x.label, x.count]), [['عدم وجود شاشة عرض', 2], ['أعطال الأجهزة', 1]]);
+  assert.ok(reportInsights(A).some(s => s.includes('قصة نجاح واحدة') && s.includes('لبرنامج تعليم')));
+  const recs = reportRecommendations(A);
+  assert.ok(recs[0].includes('«عدم وجود شاشة عرض»') && recs[0].includes('مرتين') && recs[0].includes('تعليم، كمبيوتر'), recs[0]);
+  assert.ok(!recs.some(s => s.includes('أعطال الأجهزة')));   // ذُكر مرة واحدة فقط
+  // بدون سجلات أداء: لا تتغير التوصيات
+  const none = buildReportAnalytics({ data: dash('2026-11-01', '2026-11-30', nov), start: '2026-11-01', end: '2026-11-30', activities, isCadre });
+  assert.deepEqual(none.perf, []);
+  assert.deepEqual(none.issues, []);
+});
+
 test('فترة بلا بيانات وفترة "منذ البداية"', () => {
   const empty = buildReportAnalytics({ data: dash('2026-01-01', '2026-01-31', []), start: '2026-01-01', end: '2026-01-31', activities, isCadre });
   assert.equal(empty.kpis.workingDays, 0);

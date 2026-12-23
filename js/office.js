@@ -59,7 +59,8 @@ export function initOffice(context) {
   ctx.registerActions(ACTIONS);
   initDocuments({
     esc, toast: ctx.toast, today, me: () => me, settings: () => S.settings || {}, employees: () => S.employees,
-    programs: ctx.getPrograms, students: ctx.getStudents, registerActions: ctx.registerActions, openForm
+    programs: ctx.getPrograms, students: ctx.getStudents, activities: ctx.getActivities || (() => []),
+    registerActions: ctx.registerActions, openForm
   });
   document.addEventListener('change', (e) => {
     const el = e.target.closest('[data-of-change]');
@@ -650,7 +651,7 @@ async function drawAnnualChart() {
  * نافذة نموذج عامة.
  * fields: [{ id, label, type: text|number|date|month|select|textarea|checkbox|info, options, value, required, min, step, help }]
  */
-function openForm({ title, fields, submitLabel = 'حفظ', onSubmit, danger }) {
+export function openForm({ title, fields, submitLabel = 'حفظ', onSubmit, danger }) {
   const body = $('office-modal-body');
   body.innerHTML = `<h3 style="margin-top:0;">${title}</h3>
     <form id="office-form" novalidate>
@@ -695,9 +696,11 @@ function fieldHTML(f) {
   let input;
   if (f.type === 'info') return `<div class="muted-note" data-field-wrap="${f.id}" style="margin-bottom:12px;">${f.html}</div>`;
   if (f.type === 'select') input = `<select id="${id}" class="input-field">${options(f.options, val)}</select>`;
-  else if (f.type === 'textarea') input = `<textarea id="${id}" class="input-field" rows="3">${esc(val)}</textarea>`;
+  else if (f.type === 'textarea') input = `<textarea id="${id}" class="input-field" rows="${f.rows || 3}">${esc(val)}</textarea>`;
   else if (f.type === 'checkbox') return `<label class="inline-check" data-field-wrap="${f.id}" style="margin-bottom:12px;"><input type="checkbox" id="${id}" ${val ? 'checked' : ''}> ${f.label}</label>`;
-  else input = `<input id="${id}" type="${f.type || 'text'}" class="input-field" value="${esc(val)}" ${f.min != null ? `min="${f.min}"` : ''} ${f.type === 'number' ? `step="${f.step || '0.01'}" inputmode="decimal"` : ''} ${f.dir ? `dir="${f.dir}"` : ''}>`;
+  else input = `<input id="${id}" type="${f.type || 'text'}" class="input-field" value="${esc(val)}" ${f.min != null ? `min="${f.min}"` : ''} ${f.type === 'number' ? `step="${f.step || '0.01'}" inputmode="decimal"` : ''} ${f.dir ? `dir="${f.dir}"` : ''} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''} ${f.suggest && f.suggest.length ? `list="${id}-dl" autocomplete="off"` : ''}>`
+    + (f.suggest && f.suggest.length ? `<datalist id="${id}-dl">${f.suggest.map(x => `<option value="${esc(x)}"></option>`).join('')}</datalist>` : '');
+  if (f.type === 'textarea' && f.placeholder) input = input.replace('<textarea ', `<textarea placeholder="${esc(f.placeholder)}" `);
   return `<div class="input-group" data-field-wrap="${f.id}"><label for="${id}">${f.label}${f.required ? ' *' : ''}</label>${input}${f.help ? `<small class="muted-note">${f.help}</small>` : ''}</div>`;
 }
 

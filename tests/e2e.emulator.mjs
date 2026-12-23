@@ -139,6 +139,32 @@ await T.waitForFunction(() => document.getElementById('tp-balance').textContent.
 ok('رصيد المدرس = 15 - 1 عارضة', (await T.textContent('#tp-balance')).trim() === '14', await T.textContent('#tp-balance'));
 await T.keyboard.press('Escape');
 
+/* ---------- اختيارات الأداء اليومي (من تقارير الجمعية) ---------- */
+await A.click('[data-view="admin"]');
+await A.click('[data-action="admin-tab"][data-tab="activities"]');
+await A.waitForSelector('#ch-banner [data-action="ch-import"]', { timeout: 10000 }).catch(() => {});
+ok('اقتراح استيراد الاختيارات الجاهزة من التقارير', /جاهز للإضافة/.test(await A.textContent('#ch-banner')), await A.textContent('#ch-banner'));
+await A.click('#ch-banner [data-action="ch-import"]');
+await A.click('#office-form button[type=submit]');
+await A.waitForFunction(() => /تم استيراد/.test(document.getElementById('toast').textContent), null, { timeout: 20000 }).catch(() => {});
+ok('استيراد الاختيارات إلى الإعدادات', /تم استيراد \d+ اختيار/.test(await toastText(A)) && (await A.textContent('#ch-banner')).trim() === '', await toastText(A));
+ok('أنواع الاختيارات الخمسة', (await A.$$eval('.ch-kind > b', els => els.filter(b => Number(b.textContent) > 0).length)) === 5);
+await T.click('[data-view="home"]');
+await T.click('[data-action="open-performance"]');
+await T.selectOption('#perf-program', 'بروك');
+const hasLesson = await T.waitForFunction(() => [...document.querySelectorAll('#pf-acts .pf-chip')].some(c => c.textContent.includes('مرض التيتانوس')), null, { timeout: 15000 }).then(() => true, () => false);
+ok('المدرس يرى دروس بروك بوحداتها لحظياً', hasLesson && (await T.$$eval('#pf-acts .pf-group', els => els.length)) >= 4);
+await T.evaluate(() => [...document.querySelectorAll('#pf-acts .pf-chip')].find(c => c.textContent.includes('مرض التيتانوس')).click());
+await T.click('#pf-session [data-val="مسائي"]');
+await T.fill('#pf-kids', '25');
+await T.evaluate(() => [...document.querySelectorAll('#pf-method .pf-chip')].find(c => c.textContent.trim() === 'عرض صور').click());
+await T.click('#pf-issue-wrap > summary');
+await T.evaluate(() => [...document.querySelectorAll('#pf-issue .pf-chip')].find(c => c.textContent.trim() === 'عدم وجود شاشة عرض').click());
+ok('عدّاد المختار في زر التسجيل', /نشاط واحد/.test(await T.textContent('#pf-submit-count')), await T.textContent('#pf-submit-count'));
+await T.click('[data-action="submit-performance"]');
+await T.waitForFunction(() => /تم تسجيل الأداء/.test(document.getElementById('toast').textContent), null, { timeout: 10000 }).catch(() => {});
+ok('المدرس يسجل الأداء بالاختيارات', /تم تسجيل الأداء: نشاط واحد في بروك/.test(await toastText(T)), await toastText(T));
+
 /* ---------- التقرير الشامل ---------- */
 await A.click('[data-view="reports"]');
 await A.click('#tab-btn-general');
@@ -147,6 +173,7 @@ await A.waitForSelector('#smart-report-container:not(.hidden)', { timeout: 15000
 const reportText = await A.textContent('#smart-report-content');
 ok('التقرير الشامل', ['الملخص التنفيذي', 'أبرز النتائج', 'اتجاهات الحضور', 'التوصيات المقترحة'].every(t => reportText.includes(t)), reportText.slice(0, 80));
 ok('رسم اتجاه الحضور', await A.$eval('#sec-trends canvas', c => c.width > 0 && c.height > 0).catch(() => false));
+ok('الأداء اليومي في التقرير: الأساليب والمعوقات والجلسات', ['جلسة واحدة (مسائي 1)', 'الأساليب والوسائل: عرض صور', 'عدم وجود شاشة عرض'].every(t => reportText.includes(t)), reportText.slice(reportText.indexOf('بروك'), reportText.indexOf('بروك') + 300));
 await A.$eval('[data-rb-sec="team"]', el => el.click());
 ok('إخفاء قسم من التقرير', await A.$eval('#sec-team', el => getComputedStyle(el).display === 'none'));
 await A.$eval('[data-rb-sec="team"]', el => el.click());
@@ -321,6 +348,23 @@ await A.fill('[data-bind="cell.main.0.1.name"]', 'طالبة متفوقة');
 ok('معاينة الشهادة وعددها', (await A.textContent('[data-certprev]')).includes('طالب متفوق') && (await A.textContent('[data-certcount]')).includes('2'));
 const [certDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-word"]')]);
 ok('تصدير الشهادات إلى Word', (await head(certDl)) === 'PK');
+await A.click('[data-action="dc-back"]'); await wait(300);
+
+/* ---------- تقرير برنامج من الأداء اليومي (نمط تقرير بروك) ---------- */
+await A.click('[data-action="dc-new"][data-type="program-report"]'); await wait(300);
+await A.evaluate(() => document.querySelector('[data-action="dc-fill-performance"]').click()); await wait(300);
+await A.selectOption('#of-f-program', 'بروك');
+await A.click('#office-form button[type=submit]');
+await A.waitForFunction(() => [...document.querySelectorAll('[data-bind$=".lesson"]')].some(i => i.value.includes('التيتانوس')), null, { timeout: 10000 }).catch(() => {});
+const lessonRow = await A.evaluate(() => {
+  const i = [...document.querySelectorAll('[data-bind$=".lesson"]')].find(x => x.value.includes('التيتانوس'));
+  if (!i) return null;
+  const pre = i.dataset.bind.replace(/\.lesson$/, '');
+  const v = (k) => (document.querySelector(`[data-bind="${pre}.${k}"]`) || {}).value || '';
+  return { pm: v('pm'), count: v('count'), activity: v('activity'), unit: (document.querySelector(`[data-bind="sec.${pre.split('.')[1]}.${pre.split('.')[2]}"]`) || {}).value };
+});
+ok('تقرير البرنامج يُملأ من الأداء: الدرس بوحدته وتاريخه المسائي وعدد الأولاد والأساليب', !!lessonRow && lessonRow.count === '25' && !!lessonRow.pm && lessonRow.activity === 'عرض صور' && /الوحدة الثالثة/.test(lessonRow.unit), JSON.stringify(lessonRow));
+ok('ملاحظات التقرير من المعوقات', ((await A.inputValue('[data-bind="texts.notes"]').catch(() => '')) || '').includes('عدم وجود شاشة عرض'));
 await A.click('[data-action="dc-back"]'); await wait(300);
 await openTile(T, 'my-requests').catch(() => {});
 ok('الموظف لا يرى قسم النماذج', !(await T.isVisible('[data-panel="documents"]')));

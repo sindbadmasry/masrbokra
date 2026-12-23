@@ -3,6 +3,7 @@
    المدخل: ناتج buildDashboard للفترة الحالية (والسابقة للمقارنة)
    المخرج: أرقام ومؤشرات ونصوص عربية جاهزة للتقرير.
    ========================================================= */
+import { aggregatePerformance, issuesOverall } from './perflogic.js';
 
 export const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 export const AR_WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -77,7 +78,12 @@ export const N = {
   activity: { one: 'نشاط واحد', oneAcc: 'نشاطاً واحداً', two: 'نشاطان', two2: 'نشاطين', few: 'أنشطة', many: 'نشاطاً', single: 'نشاط' },
   time: { one: 'مرة واحدة', two: 'مرتان', two2: 'مرتين', few: 'مرات', many: 'مرة', single: 'مرة' },
   member: { one: 'عضو واحد', oneAcc: 'عضواً واحداً', two: 'عضوان', two2: 'عضوين', few: 'أعضاء', many: 'عضواً', single: 'عضو' },
-  cadre: { one: 'كادر واحد', oneAcc: 'كادراً واحداً', two: 'كادران', two2: 'كادرين', few: 'كوادر', many: 'كادراً', single: 'كادر' }
+  cadre: { one: 'كادر واحد', oneAcc: 'كادراً واحداً', two: 'كادران', two2: 'كادرين', few: 'كوادر', many: 'كادراً', single: 'كادر' },
+  choice: { one: 'اختيار واحد', oneAcc: 'اختياراً واحداً', two: 'اختياران', two2: 'اختيارين', few: 'اختيارات', many: 'اختياراً', single: 'اختيار' },
+  group: { one: 'مجموعة واحدة', two: 'مجموعتان', two2: 'مجموعتين', few: 'مجموعات', many: 'مجموعة', single: 'مجموعة' },
+  session: { one: 'جلسة واحدة', two: 'جلستان', two2: 'جلستين', few: 'جلسات', many: 'جلسة', single: 'جلسة' },
+  story: { one: 'قصة نجاح واحدة', two: 'قصتا نجاح', two2: 'قصتي نجاح', few: 'قصص نجاح', many: 'قصة نجاح', single: 'قصة نجاح' },
+  child: { one: 'ولد واحد', oneAcc: 'ولداً واحداً', two: 'ولدان', two2: 'ولدين', few: 'أولاد', many: 'ولداً', single: 'ولد' }
 };
 export const count = (n, kind, grammaticalCase) => countAr(n, N[kind], grammaticalCase);
 
@@ -183,8 +189,10 @@ export function followUpList(students, workingDates, opts = {}) {
 /* ---------------- البرامج وفريق العمل ---------------- */
 
 /** أنشطة المناهج المعرّفة التي نُفذت فعلاً في الفترة (بدون الأنشطة الحرة غير المعرّفة) */
+const onlyActivities = (list) => (list || []).filter(a => a && (!a.kind || a.kind === 'activity'));
+
 export function executedActivities(settings = [], activities = []) {
-  const known = new Set(activities.map(a => `${a.program}|${a.keyword}`));
+  const known = new Set(onlyActivities(activities).map(a => `${a.program}|${a.keyword}`));
   const seen = new Set();
   return settings.filter(a => {
     const key = `${a.program}|${a.keyword}`;
@@ -194,13 +202,22 @@ export function executedActivities(settings = [], activities = []) {
   });
 }
 
+/** المنهج المعرّف: الأنشطة الظاهرة بدون تكرار، ومعها ما نُفّذ فعلاً حتى لو أُخفي لاحقاً */
+export function definedActivities(activities = [], executed = []) {
+  const seen = new Map();
+  onlyActivities(activities).forEach(a => { const k = `${a.program}|${a.keyword}`; if (!a.hidden && !seen.has(k)) seen.set(k, a); });
+  executed.forEach(a => { const k = `${a.program}|${a.keyword}`; if (!seen.has(k)) seen.set(k, a); });
+  return [...seen.values()];
+}
+
 export function programStats({ programs = [], students = [], teachersReport = [], settings = [], activities = [] }) {
   const benef = new Map(), teachers = new Map();
   students.forEach(s => (s.programs || []).forEach(p => { if (!benef.has(p)) benef.set(p, new Set()); benef.get(p).add(String(s.id)); }));
   teachersReport.forEach(t => Object.keys(t.programs || {}).forEach(p => { if (!teachers.has(p)) teachers.set(p, []); teachers.get(p).push(t.name); }));
   const done = new Map(), defined = new Map();
-  executedActivities(settings, activities).forEach(a => done.set(a.program, (done.get(a.program) || 0) + 1));
-  activities.forEach(a => defined.set(a.program, (defined.get(a.program) || 0) + 1));
+  const executed = executedActivities(settings, activities);
+  executed.forEach(a => done.set(a.program, (done.get(a.program) || 0) + 1));
+  definedActivities(activities, executed).forEach(a => defined.set(a.program, (defined.get(a.program) || 0) + 1));
   return programs.map(p => {
     const d = done.get(p.name) || 0, def = defined.get(p.name) || 0;
     return {
@@ -233,7 +250,7 @@ const SHIFT_ORDER = ['صباحي', 'مسائي', 'كوادر', 'غير محدد'
  * @param {Array}  p.activities الأنشطة المعرّفة (المناهج)
  * @param {function} p.isCadre
  */
-export function buildReportAnalytics({ data, prevData, prev, start, end, activities = [], isCadre = () => false }) {
+export function buildReportAnalytics({ data, prevData, prev, start, end, activities = [], performance = [], isCadre = () => false }) {
   const students = data.students || [];
   const registered = data.allStudents || [];
   const perDay = perDayCounts(students);
@@ -288,10 +305,13 @@ export function buildReportAnalytics({ data, prevData, prev, start, end, activit
   const programs = programStats({ programs: data.programs, students, teachersReport: data.teachersReport, settings: data.settings, activities });
   const curriculum = {
     done: executedActivities(data.settings, activities).length,
-    defined: new Set(activities.map(a => `${a.program}|${a.keyword}`)).size,
+    defined: definedActivities(activities, executedActivities(data.settings, activities)).length,
     free: (data.settings || []).filter(a => a.count > 0).length - executedActivities(data.settings, activities).length
   };
   curriculum.coverage = curriculum.defined ? Math.min(100, pct(curriculum.done, curriculum.defined)) : null;
+
+  const perfRecords = (performance || []).filter(r => r && r.date && (!start || r.date >= start) && (!end || r.date <= end));
+  const perfInRange = aggregatePerformance(perfRecords);
 
   // إذا بدأت الفترة قبل أول تسجيل بأكثر من شهر (مثل "منذ البداية") نعرض بداية البيانات الفعلية
   const shownStart = workingDays && start && dayCount(start, workingDates[0]) > 31 ? workingDates[0] : start;
@@ -312,7 +332,11 @@ export function buildReportAnalytics({ data, prevData, prev, start, end, activit
     cadres: students.filter(isCadre).sort((a, b) => (b.days || 0) - (a.days || 0)),
     programs, curriculum,
     team: teamStats(data.teachersReport, workingDays),
-    notes: (data.notes || []).filter(n => n && String(n).trim())
+    notes: (data.notes || []).filter(n => n && String(n).trim()),
+    // تفاصيل «الأداء اليومي»: الجلسات والأساليب والإنجازات والمعوقات وقصص النجاح لكل برنامج
+    perf: perfInRange,
+    issues: issuesOverall(perfRecords),
+    stories: perfInRange.flatMap(g => g.stories.map(s => Object.assign({ program: g.program }, s)))
   };
 }
 
@@ -376,6 +400,11 @@ export function reportInsights(A) {
   if (A.upgrades.length) out.push(`انتقل ${count(A.upgrades.length, 'student')} إلى مستوى أعلى خلال الفترة.`);
   if (A.curriculum.defined && A.curriculum.done) out.push(`نُفّذ ${count(A.curriculum.done, 'activity')} من أنشطة المناهج المعرّفة (${A.curriculum.coverage}% من ${A.curriculum.defined}).`);
   if (A.cadres.length) out.push(`شارك ${count(A.cadres.length, 'cadre')} (قادة المستقبل) في الأنشطة.`);
+  const stories = A.stories || [];
+  if (stories.length) {
+    const progs = [...new Set(stories.map(s => s.program))];
+    out.push(`سُجّلت ${count(stories.length, 'story')} في الأداء اليومي ${progs.length > 1 ? `لبرامج ${progs.join(' و')}` : `لبرنامج ${progs[0]}`}.`);
+  }
   return out;
 }
 
@@ -385,6 +414,10 @@ const EVENT_PROGRAMS = /حفلة|رحلة|معسكر|إجتماع|اجتماع|�
 export function reportRecommendations(A) {
   const k = A.kpis, out = [];
   if (!k.workingDays) return ['انتظام تسجيل الحضور اليومي في النظام حتى تعكس التقارير القادمة أداء البرامج.'];
+  // المعوقات التي تكرر ذكرها في الأداء اليومي (يسجلها المدرسون بأنفسهم) أولى بالمعالجة
+  (A.issues || []).filter(x => x.count >= 2).slice(0, 2).forEach(x => {
+    out.push(`وضع خطة لمعالجة «${x.label}»؛ إذ سُجّل في الأداء اليومي ${count(x.count, 'time', 'acc')}${x.programs.length ? ` (${x.programs.join('، ')})` : ''}.`);
+  });
   if (A.followUp.length) out.push(`التواصل مع أسر الطلاب المنقطعين (${count(A.followUp.length, 'student')}) خلال أسبوع لمعرفة أسباب الانقطاع ومعالجتها.`);
   if (k.registered && k.reach < 60) out.push(`مراجعة كشف الطلاب المسجلين (${count(A.absentRegistered.length, 'student')} لم يحضروا خلال الفترة): تحديث حالة من ترك الجمعية ودعوة الباقين للعودة.`);
   const irr = pct(A.segments.irregular.length, k.beneficiaries);

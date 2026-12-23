@@ -49,7 +49,7 @@ export function onWriteError(fn) { errorListeners.add(fn); }
  * ننتظر لحظة قصيرة فقط لنعرف هل وصلت للخادم أم حُفظت محلياً.
  * @returns {Promise<'synced'|'local'>}
  */
-async function write(promiseFactory, label) {
+async function write(promiseFactory, label, waitMs = 1500) {
   setPending(1);
   let settled = false; // هل أخبرنا المستخدم بالنتيجة بالفعل؟
   const p = Promise.resolve().then(promiseFactory);
@@ -60,7 +60,7 @@ async function write(promiseFactory, label) {
     if (settled) errorListeners.forEach(fn => fn(translateError(err), label));
   });
   try {
-    return await Promise.race([p.then(() => 'synced'), new Promise(r => setTimeout(() => r('local'), 1500))]);
+    return await Promise.race([p.then(() => 'synced'), new Promise(r => setTimeout(() => r('local'), waitMs))]);
   } catch (err) {
     throw new Error(translateError(err));
   } finally {
@@ -209,7 +209,11 @@ export const watchPerformance = (start, end, fn, e) => watch(rangeQuery('perform
  * ننتظر نسخة الخادم حتى لا نقارن ببيانات ناقصة من الذاكرة المحلية،
  * وبدون إنترنت (أو إذا تأخر الخادم) نكتفي بآخر نسخة محلية.
  */
-export function fetchAttendance(start, end, { timeout = 6000 } = {}) {
+export function fetchAttendance(start, end, opts) { return fetchRange('attendance', start, end, opts); }
+/** سجلات الأداء اليومي لفترة مرة واحدة (لمتابعة ما نُفّذ من المنهج وتعبئة تقارير البرامج) */
+export function fetchPerformance(start, end, opts) { return fetchRange('performance', start, end, opts); }
+
+function fetchRange(name, start, end, { timeout = 6000 } = {}) {
   return new Promise((resolve) => {
     let last = null, lastFromCache = true, done = false, unsub = null;
     const finish = () => {
@@ -221,7 +225,7 @@ export function fetchAttendance(start, end, { timeout = 6000 } = {}) {
     };
     const timer = setTimeout(finish, navigator.onLine === false ? 800 : timeout);
     try {
-      unsub = onSnapshot(rangeQuery('attendance', start, end), { includeMetadataChanges: true }, (snap) => {
+      unsub = onSnapshot(rangeQuery(name, start, end), { includeMetadataChanges: true }, (snap) => {
         last = snap.docs.map(d => Object.assign({ _id: d.id }, d.data()));
         lastFromCache = snap.metadata.fromCache;
         if (!lastFromCache) finish();
@@ -246,14 +250,44 @@ export function deleteAttendance(id) {
   return write(() => deleteDoc(doc(db, 'attendance', id)), 'deleteAttendance');
 }
 
-export function submitPerformance(me, { date, program, items, notes, newActivity }) {
+/** حقول اختيار الأداء المسموح حفظها (بدون قيم undefined التي يرفضها Firestore) */
+function choiceData(c) {
+  const out = {
+    program: String(c.program || '').trim(),
+    kind: c.kind || 'activity',
+    level: String(c.level || '').trim(),
+    keyword: String(c.keyword || '').trim()
+  };
+  if (typeof c.order === 'number' && Number.isFinite(c.order)) out.order = c.order;
+  if (c.hidden) out.hidden = true;
+  if (c.source) out.source = String(c.source);
+  return out;
+}
+
+/**
+ * تسجيل الأداء اليومي: الأنشطة المختارة وتفاصيل الجلسة، مع إضافة الأنشطة الجديدة
+ * التي كتبها المدرس إلى قائمة اختيارات البرنامج في نفس العملية.
+ */
+export function submitPerformance(me, rec) {
+  const { date, program, items, notes, newActivity } = rec;
+  const adds = rec.newActivities || (newActivity ? [newActivity] : []);
+  const list = (v) => (Array.isArray(v) ? v.map(x => String(x || '').trim()).filter(Boolean) : []);
   return write(async () => {
     const batch = writeBatch(db);
-    if (newActivity) batch.set(doc(collection(db, 'activities')), { program, keyword: newActivity.keyword, level: newActivity.level || '', createdBy: me.uid, createdAt: serverTimestamp() });
-    batch.set(doc(collection(db, 'performance')), {
+    adds.forEach(a => batch.set(doc(collection(db, 'activities')), Object.assign(choiceData(Object.assign({ kind: 'activity', program }, a)), { createdBy: me.uid, createdAt: serverTimestamp() })));
+    const data = {
       date, program, items, notes: notes || '',
       teacher: me.name, teacherUid: me.uid, createdBy: me.uid, createdAt: serverTimestamp()
-    });
+    };
+    if (rec.session) data.session = String(rec.session);
+    if (Number(rec.kids) > 0) data.kids = Math.round(Number(rec.kids));
+    ['methods', 'outcomes', 'issues'].forEach(k => { const v = list(rec[k]); if (v.length) data[k] = v; });
+    const stories = (rec.stories || []).filter(x => x && (x.name || x.studentId)).map(x => ({
+      studentId: String(x.studentId || ''), name: String(x.name || ''), progress: String(x.progress || ''), text: String(x.text || '')
+    }));
+    if (stories.length) data.stories = stories;
+    if (rec.achievements && String(rec.achievements).trim()) data.achievements = String(rec.achievements).trim();
+    batch.set(doc(collection(db, 'performance')), data);
     await batch.commit();
   }, 'submitPerformance');
 }
@@ -305,6 +339,27 @@ export function importStudents(me, students) {
 
 export function deleteActivity(id) {
   return write(() => deleteDoc(doc(db, 'activities', id)), 'deleteActivity');
+}
+
+/**
+ * حفظ اختيارات الأداء دفعة واحدة: إضافة (من مكتبة التقارير أو يدوياً) وتحديث (ترتيب، اسم، مجموعة، إخفاء) وحذف.
+ * الدفعات تُرسل معاً بدون انتظار متتابع حتى تُطبق كلها على الجهاز فوراً حتى بدون إنترنت.
+ */
+export function saveChoices(me, { add = [], update = [], remove = [] } = {}) {
+  return write(async () => {
+    const ops = [
+      ...add.map(c => (b) => b.set(doc(collection(db, 'activities')), Object.assign(choiceData(c), { createdBy: me.uid, createdAt: serverTimestamp() }))),
+      ...update.map(u => (b) => b.update(doc(db, 'activities', u.id), Object.assign({}, u.data, { updatedAt: serverTimestamp() }))),
+      ...remove.map(id => (b) => b.delete(doc(db, 'activities', id)))
+    ];
+    const commits = [];
+    for (let i = 0; i < ops.length; i += 400) {
+      const b = writeBatch(db);
+      ops.slice(i, i + 400).forEach(f => f(b));
+      commits.push(b.commit());
+    }
+    await Promise.all(commits);
+  }, 'saveChoices', (add.length + update.length + remove.length > 40 && navigator.onLine !== false) ? 15000 : 1500);
 }
 
 /* ---------------- الشؤون الإدارية والمالية ---------------- */

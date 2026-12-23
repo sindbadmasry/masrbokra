@@ -90,7 +90,7 @@
           <p class="muted-note" id="home-subtitle">سجّل حضور الطلاب أو الأداء اليومي للبرامج</p>
         </div>
         <div class="quick-actions">
-          <button class="btn btn-warning" data-action="open-modal" data-modal="performance-modal">
+          <button class="btn btn-warning" data-action="open-performance">
             <i class="fas fa-clipboard-check"></i> الأداء اليومي
           </button>
           <button id="my-info-btn" class="btn btn-info hidden" data-action="my-info">
@@ -370,7 +370,7 @@
       <div class="page-head">
         <div>
           <h2>الإعدادات</h2>
-          <p class="muted-note">الطلاب، المستخدمون، السجلات، الأنشطة والنسخ الاحتياطي</p>
+          <p class="muted-note">الطلاب، المستخدمون، السجلات، اختيارات الأداء والنسخ الاحتياطي</p>
         </div>
       </div>
       <div class="kpi-row" id="admin-kpis"></div>
@@ -378,7 +378,7 @@
         <button class="sub-tab-btn admin-tab active" data-action="admin-tab" data-tab="students"><i class="fas fa-user-graduate"></i> الطلاب</button>
         <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="users"><i class="fas fa-users-gear"></i> المستخدمون</button>
         <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="records"><i class="fas fa-list-check"></i> السجلات</button>
-        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="activities"><i class="fas fa-list-ul"></i> الأنشطة</button>
+        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="activities"><i class="fas fa-list-check"></i> اختيارات الأداء</button>
         <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="backup"><i class="fas fa-database"></i> النسخ</button>
       </div>
 
@@ -441,18 +441,21 @@
       </div>
 
       <div id="admin-view-activities" class="admin-view hidden">
-        <div class="card">
+        <div class="card" id="choices-admin">
           <div class="card-title">
-            <span><i class="fas fa-tasks"></i> قائمة الأنشطة لكل برنامج</span>
-            <span class="actions"><span id="admin-activities-count" class="count-pill">0</span></span>
+            <span><i class="fas fa-list-check"></i> اختيارات الأداء اليومي</span>
+            <span class="actions"><span id="ch-total" class="count-pill">0</span></span>
           </div>
-          <p class="muted-note">تُضاف الأنشطة تلقائياً من نافذة "تسجيل الأداء اليومي".</p>
-          <div class="table-container">
-            <table id="table-admin-activities">
-              <thead><tr><th style="width:25%">البرنامج</th><th style="width:25%">المستوى</th><th style="width:35%">النشاط</th><th style="width:15%"></th></tr></thead>
-              <tbody></tbody>
-            </table>
+          <p class="muted-note">ما يضغطه المدرس في نافذة «تسجيل الأداء اليومي» بدل الكتابة، ومنها تُبنى تفاصيل البرامج في التقارير. <span id="ch-hint"></span></p>
+          <div id="ch-banner"></div>
+          <div class="ch-kinds" id="ch-kinds" role="tablist" aria-label="نوع الاختيارات"></div>
+          <div class="ch-tools">
+            <select id="ch-program" class="input-field" aria-label="البرنامج"></select>
+            <div class="search-box ch-search"><i class="fas fa-search"></i><input type="search" id="ch-search" class="input-field" placeholder="ابحث في الاختيارات..." aria-label="بحث في الاختيارات"></div>
+            <button class="btn btn-primary" data-action="ch-add"><i class="fas fa-plus"></i> إضافة</button>
+            <button class="btn btn-outline primary" data-action="ch-import"><i class="fas fa-file-import"></i> من التقارير</button>
           </div>
+          <div id="ch-list" class="ch-list"></div>
         </div>
       </div>
 
@@ -499,33 +502,25 @@
 
 <!-- ============ النوافذ ============ -->
 <div class="modal" id="performance-modal" role="dialog" aria-modal="true" aria-labelledby="perf-title">
-  <div class="modal-content">
+  <div class="modal-content pf-modal">
     <button class="close-modal" data-action="close-modal" aria-label="إغلاق"><i class="fas fa-times"></i></button>
-    <h3 id="perf-title" style="margin-top:0; border-bottom:2px solid var(--bg); padding-bottom:15px;">
-      <i class="fas fa-clipboard-check text-primary"></i> تسجيل الأداء اليومي
-    </h3>
-    <div class="input-group" style="margin-top: 20px;">
-      <label for="perf-date">التاريخ</label>
-      <input type="date" id="perf-date" class="input-field">
+    <h3 id="perf-title" class="pf-title"><i class="fas fa-clipboard-check"></i> تسجيل الأداء اليومي</h3>
+    <div class="pf-top">
+      <div class="input-group">
+        <label for="perf-date">التاريخ</label>
+        <input type="date" id="perf-date" class="input-field">
+      </div>
+      <div class="input-group">
+        <label for="perf-program">البرنامج</label>
+        <select id="perf-program" class="input-field"><option value="">اختر البرنامج...</option></select>
+      </div>
     </div>
-    <div class="input-group">
-      <label for="perf-program">اختر البرنامج</label>
-      <select id="perf-program" class="input-field"><option value="">اختر البرنامج...</option></select>
+    <div id="perf-body"></div>
+    <div class="input-group pf-notes">
+      <label for="prog-notes"><i class="fas fa-lightbulb"></i> التوصيات والملاحظات <small class="muted-note">تُدرج في التقرير الشامل</small></label>
+      <textarea id="prog-notes" class="input-field" rows="2" placeholder="توصية إدارية أو فنية، أو ملاحظة للمتابعة..."></textarea>
     </div>
-    <div class="input-group">
-      <label>الأنشطة المنفذة (موجودة مسبقاً)</label>
-      <div class="multi-select" id="perf-keywords"><p class="muted-note">يرجى اختيار البرنامج أولاً لظهور الأنشطة.</p></div>
-    </div>
-    <div style="margin-top: 20px; border-top: 2px dashed var(--border); padding-top: 15px;">
-      <label style="font-size: 13px; font-weight: bold; color: var(--info); display: block; margin-bottom: 10px;"><i class="fas fa-plus"></i> إضافة نشاط غير موجود بالقائمة</label>
-      <div class="input-group"><input type="text" id="perf-new-activity" class="input-field" placeholder="اكتب اسم النشاط الجديد هنا..." aria-label="نشاط جديد"></div>
-      <div class="input-group"><input type="text" id="perf-new-level" class="input-field" placeholder="المستوى (مثال: مستوى أول، متقدم...)" aria-label="المستوى"></div>
-    </div>
-    <div class="input-group" style="margin-top: 15px;">
-      <label for="prog-notes" style="color: var(--primary);">التوصيات (تُدرج في التقرير الشامل)</label>
-      <textarea id="prog-notes" class="input-field" rows="3" placeholder="اكتب التوصيات والملاحظات الإدارية والفنية هنا..."></textarea>
-    </div>
-    <button class="btn btn-warning" data-action="submit-performance" style="margin-top: 15px;">تسجيل الإنجاز <i class="fas fa-save"></i></button>
+    <button class="btn btn-warning pf-submit" data-action="submit-performance"><i class="fas fa-save"></i> تسجيل الإنجاز <span id="pf-submit-count"></span></button>
   </div>
 </div>
 

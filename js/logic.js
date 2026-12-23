@@ -142,7 +142,8 @@ export function buildDashboard(p) {
 
   /* ---------- الأنشطة (settings) ---------- */
   const counts = new Map();
-  (p.activities || []).forEach(a => {
+  // الأنشطة فقط (الأساليب والإنجازات والمعوقات اختيارات من نوع آخر في نفس المجموعة)
+  (p.activities || []).filter(a => !a.kind || a.kind === 'activity').forEach(a => {
     const key = `${a.program}|${a.level || ''}|${a.keyword}`;
     if (!counts.has(key)) counts.set(key, { program: a.program, keyword: a.keyword, level: a.level || '', count: 0 });
   });

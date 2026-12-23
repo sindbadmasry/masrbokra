@@ -5,8 +5,9 @@
    ========================================================= */
 import * as DB from './data.js';
 import { buildDashboard, isCadre, parseIds, studentsFromCSV, linkLegacyImport, tempPassword } from './logic.js';
-import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge } from './office.js';
+import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge, openForm } from './office.js';
 import { initReport, renderReportBuilder, renderProgramFilters, setReportPeriod, reportBusy } from './report.js';
+import { initPerf, refreshPerformance, renderChoicesAdmin } from './perf.js';
 
 const LIBS = {
   chart: 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js',
@@ -315,6 +316,7 @@ function recompute() {
   populatePrograms();
   renderUI(data);
   renderAdmin();
+  refreshPerformance();
   // تحديث نافذة المدرس المفتوحة إذا وصلت بيانات جديدة (مثل الإجازات بعد الدخول مباشرة)
   if (openProfileUid && $('teacher-profile-modal').style.display === 'flex') {
     const t = data.teachersReport.find(x => x.uid === openProfileUid);
@@ -702,42 +704,6 @@ async function submitAttendance() {
   showLoader(false);
 }
 
-function renderKeywords() {
-  const prog = $('perf-program').value;
-  const box = $('perf-keywords');
-  if (!prog) { box.innerHTML = '<p class="muted-note">يرجى اختيار البرنامج أولاً لظهور الأنشطة.</p>'; return; }
-  const seen = new Set();
-  const acts = (raw.activities || []).filter(a => a.program === prog && a.keyword)
-    .filter(a => { const k = a.keyword + '|' + (a.level || ''); if (seen.has(k)) return false; seen.add(k); return true; });
-  box.innerHTML = acts.length
-    ? acts.map(a => `<button type="button" class="chip" data-action="toggle-chip" data-val="${esc(a.keyword)}" data-level="${esc(a.level || '')}">${esc(a.keyword)}${a.level ? ` <small class="text-muted">(${esc(a.level)})</small>` : ''}</button>`).join('')
-    : '<p class="muted-note">لا توجد أنشطة مسجلة. يمكنك إضافتها يدوياً بالأسفل.</p>';
-}
-
-async function submitPerformanceData() {
-  const date = $('perf-date').value;
-  const program = $('perf-program').value;
-  const items = Array.from(document.querySelectorAll('#perf-keywords .chip.selected')).map(c => ({ keyword: c.dataset.val, level: c.dataset.level || '' }));
-  const keyword = $('perf-new-activity').value.trim();
-  const level = $('perf-new-level').value.trim();
-  const notes = $('prog-notes').value.trim();
-
-  if (!date || !program) return toast('يرجى اختيار التاريخ والبرنامج.', 'warning');
-  if (!items.length && !keyword) return toast('يرجى اختيار نشاط من القائمة أو إدخال نشاط جديد يدوياً.', 'warning');
-
-  const exists = keyword && (raw.activities || []).some(a => a.program === program && a.keyword === keyword && (a.level || '') === level);
-  if (keyword) items.push({ keyword, level });
-
-  showLoader(true);
-  try {
-    const result = await DB.submitPerformance(currentUser, { date, program, items, notes, newActivity: keyword && !exists ? { keyword, level } : null });
-    afterSubmit(result, 'تم الحفظ بنجاح');
-    $('perf-new-activity').value = ''; $('perf-new-level').value = ''; $('prog-notes').value = '';
-    closeModal('performance-modal');
-  } catch (e) { toast(e.message || 'حدث خطأ.', 'error'); }
-  showLoader(false);
-}
-
 async function submitManualLeave() {
   const teacher = teachersCache[+$('manual-teacher-name').value];
   const date = $('manual-leave-date').value;
@@ -804,7 +770,6 @@ let editingStudent = null;
 let editingUser = null;
 let adminStudentRows = [];
 let adminRecordRows = [];
-let adminActivityRows = [];
 
 function renderAdmin() {
   if (!isAdmin()) return;
@@ -842,18 +807,14 @@ function renderAdmin() {
   const activeUsers = users.filter(u => u.active !== false).length;
   $('admin-users-count').textContent = `${users.length} مستخدم`;
   $('admin-records-count').textContent = `${adminRecordRows.length} سجل`;
-  $('admin-activities-count').textContent = `${(raw.activities || []).length} نشاط`;
   $('admin-kpis').innerHTML = [
     ['fa-user-graduate', activeStudents, 'طالب مسجل', 'blue'],
     ['fa-chalkboard-user', activeUsers, 'مستخدم نشط', 'green'],
     ['fa-list-check', adminRecordRows.length, 'سجل حضور في الفترة', 'violet'],
-    ['fa-list-ul', (raw.activities || []).length, 'نشاط', 'orange']
+    ['fa-square-check', (raw.activities || []).filter(a => a && a.keyword && !a.hidden).length, 'اختيار للأداء اليومي', 'orange']
   ].map(([i, v, l, c]) => `<div class="kpi ${c}"><i class="fas ${i}"></i><div><b>${esc(v.toLocaleString('en-US'))}</b><span>${l}</span></div></div>`).join('');
 
-  adminActivityRows = [...(raw.activities || [])].sort((a, b) => `${a.program}${a.level}${a.keyword}`.localeCompare(`${b.program}${b.level}${b.keyword}`, 'ar'));
-  $('table-admin-activities').tBodies[0].innerHTML = adminActivityRows.map((a, i) => `
-    <tr><td>${esc(a.program)}</td><td>${esc(a.level || '-')}</td><td>${esc(a.keyword)}</td>
-    <td><button class="icon-btn danger" style="padding:4px 8px; font-size:12px;" data-action="delete-activity" data-idx="${i}" aria-label="حذف"><i class="fas fa-trash"></i></button></td></tr>`).join('') || emptyRow(4);
+  renderChoicesAdmin();
 }
 
 function switchAdminTab(name) {
@@ -977,12 +938,6 @@ async function deleteRecord(idx) {
   const r = adminRecordRows[idx];
   if (!r || !confirm(`حذف سجل حضور يوم ${fmtDate(r.date)} (${(r.studentIds || []).length} طالب)؟`)) return;
   try { afterSubmit(await DB.deleteAttendance(r._id), 'تم حذف السجل'); } catch (e) { toast(e.message, 'error'); }
-}
-
-async function deleteActivityRow(idx) {
-  const a = adminActivityRows[idx];
-  if (!a || !confirm(`حذف النشاط "${a.keyword}" من القائمة؟ (السجلات السابقة لن تتأثر)`)) return;
-  try { afterSubmit(await DB.deleteActivity(a._id), 'تم الحذف'); } catch (e) { toast(e.message, 'error'); }
 }
 
 async function exportBackupFile() {
@@ -1340,7 +1295,6 @@ const ACTIONS = {
   },
   'open-scanner': openScanner,
   'submit-attendance': submitAttendance,
-  'submit-performance': submitPerformanceData,
   'submit-manual-leave': submitManualLeave,
   'submit-leave-request': submitLeaveRequest,
   'manage-leave': (el) => manageLeave(el.dataset.id, el.dataset.status),
@@ -1375,7 +1329,6 @@ const ACTIONS = {
   'edit-user': (el) => openUserEditor(el.dataset.uid),
   'save-user': saveUserForm,
   'delete-record': (el) => deleteRecord(+el.dataset.idx),
-  'delete-activity': (el) => deleteActivityRow(+el.dataset.idx),
   'export-backup': exportBackupFile,
   'import-backup': () => $('backup-input').click()
 };
@@ -1422,7 +1375,6 @@ function bindEvents() {
   $('teacher-search').addEventListener('input', () => filterTable('teacher-search', 'table-teachers-report'));
   $('admin-student-search').addEventListener('input', renderAdmin);
   $('absence-threshold').addEventListener('input', renderAbsenceTable);
-  $('perf-program').addEventListener('change', renderKeywords);
   $('students-csv-input').addEventListener('change', importStudentsFile);
   $('backup-input').addEventListener('change', importBackupFile);
 
@@ -1450,6 +1402,17 @@ function init() {
     getUsers: () => raw.users || [],
     getPrograms: () => allProgramNames(),
     getStudents: () => raw.students || [],
+    getActivities: () => raw.activities || [],
+    registerActions: (map) => Object.assign(ACTIONS, map)
+  });
+  initPerf({
+    esc, toast, showLoader, openModal, closeModal, getLocalToday, afterSubmit, openForm,
+    getRaw: () => raw,
+    getRange: () => ({ start: $('report-start-date').value, end: $('report-end-date').value }),
+    me: () => currentUser,
+    isAdmin: () => isAdmin(),
+    programList: () => PROGRAMS_LIST,
+    programNames: () => allProgramNames(),
     registerActions: (map) => Object.assign(ACTIONS, map)
   });
   initReport({
