@@ -147,21 +147,21 @@ function checkNotifications(col, prev, rows) {
 /* ================= العرض ================= */
 
 const TILES = [
-  { id: 'leaves', icon: 'fa-calendar-alt', title: 'الإجازات', color: '#ea580c', staff: true, view: 'leaves' },
-  { id: 'my-requests', icon: 'fa-file-signature', title: 'طلباتي', color: '#2563eb', staff: true },
-  { id: 'my-claims', icon: 'fa-receipt', title: 'مطالباتي المالية', color: '#0d9488', staff: true },
-  { id: 'my-salary', icon: 'fa-wallet', title: 'مرتباتي', color: '#7c3aed', staff: true },
-  { id: 'documents', icon: 'fa-folder-open', title: 'النماذج والمستندات', color: '#0f766e' },
-  { id: 'requests', icon: 'fa-inbox', title: 'الطلبات الإدارية', color: '#2563eb' },
-  { id: 'claims', icon: 'fa-file-invoice-dollar', title: 'المطالبات المالية', color: '#0d9488' },
-  { id: 'payroll', icon: 'fa-money-check-alt', title: 'كشوف المرتبات', color: '#7c3aed' },
-  { id: 'adjustments', icon: 'fa-balance-scale', title: 'الخصومات والمكافآت', color: '#dc2626' },
-  { id: 'advances', icon: 'fa-hand-holding-usd', title: 'السلف', color: '#ea580c' },
-  { id: 'treasury', icon: 'fa-cash-register', title: 'الخزينة والتعاملات', color: '#16a34a' },
-  { id: 'employees', icon: 'fa-id-badge', title: 'شؤون الموظفين', color: '#0284c7' },
-  { id: 'correspondence', icon: 'fa-envelope-open-text', title: 'الصادر والوارد', color: '#64748b' },
-  { id: 'reports', icon: 'fa-chart-line', title: 'التقارير المالية', color: '#db2777' },
-  { id: 'settings', icon: 'fa-sliders-h', title: 'الإعدادات المالية', color: '#475569' }
+  { id: 'leaves', icon: 'fa-calendar-alt', title: 'الإجازات', color: '#ea580c', staff: true, view: 'leaves', desc: 'طلب إجازة ومتابعة الرصيد' },
+  { id: 'my-requests', icon: 'fa-file-signature', title: 'طلباتي', color: '#2563eb', staff: true, desc: 'طلبات إدارية وسلف' },
+  { id: 'my-claims', icon: 'fa-receipt', title: 'مطالباتي المالية', color: '#0d9488', staff: true, desc: 'مصروفات دفعتها للجمعية' },
+  { id: 'my-salary', icon: 'fa-wallet', title: 'مرتباتي', color: '#7c3aed', staff: true, desc: 'قسائم المرتب والخصومات' },
+  { id: 'documents', icon: 'fa-folder-open', title: 'النماذج والمستندات', color: '#0f766e', desc: 'تقارير وكشوف ومحاضر وخطابات' },
+  { id: 'requests', icon: 'fa-inbox', title: 'الطلبات الإدارية', color: '#2563eb', desc: 'اعتماد ورفض الطلبات' },
+  { id: 'claims', icon: 'fa-file-invoice-dollar', title: 'المطالبات المالية', color: '#0d9488', desc: 'اعتماد وصرف المطالبات' },
+  { id: 'payroll', icon: 'fa-money-check-alt', title: 'كشوف المرتبات', color: '#7c3aed', desc: 'الكشف الشهري والقسائم' },
+  { id: 'adjustments', icon: 'fa-balance-scale', title: 'الخصومات والمكافآت', color: '#dc2626', desc: 'جزاءات وحوافز ومكافآت' },
+  { id: 'advances', icon: 'fa-hand-holding-usd', title: 'السلف', color: '#ea580c', desc: 'أقساط تُخصم من المرتب' },
+  { id: 'treasury', icon: 'fa-cash-register', title: 'الخزينة والتعاملات', color: '#16a34a', desc: 'الإيرادات والمصروفات والرصيد' },
+  { id: 'employees', icon: 'fa-id-badge', title: 'شؤون الموظفين', color: '#0284c7', desc: 'الرواتب والبدلات والتأمينات' },
+  { id: 'correspondence', icon: 'fa-envelope-open-text', title: 'الصادر والوارد', color: '#64748b', desc: 'سجل المراسلات بالترقيم' },
+  { id: 'reports', icon: 'fa-chart-line', title: 'التقارير المالية', color: '#db2777', desc: 'الملخص الشهري والسنوي' },
+  { id: 'settings', icon: 'fa-sliders-h', title: 'الإعدادات المالية', color: '#475569', desc: 'الخزينة والتوقيعات والعنوان' }
 ];
 
 /** أعداد تأتي من خارج هذا القسم (مثل الإجازات المعلقة) */
@@ -201,17 +201,17 @@ function renderHome(root) {
     const month = thisMonth();
     const pr = S.payrolls.find(p => p.month === month);
     summary = `
-      <div class="office-summary">
-        <div class="stat-item"><span class="value" style="color:var(--success); font-size:18px;">${money(st.closing)}</span><span class="label">رصيد الخزينة</span></div>
-        <div class="stat-item"><span class="value" style="color:var(--warning);">${S.requests.filter(r => r.status === 'Pending').length + S.claims.filter(r => r.status === 'Pending').length}</span><span class="label">بانتظار المراجعة</span></div>
-        <div class="stat-item"><span class="value" style="color:var(--primary); font-size:16px;">${pr ? F.STATUS_LABELS[pr.status] : 'لم يُعتمد'}</span><span class="label">مرتبات ${F.monthLabel(month)}</span></div>
+      <div class="office-summary home">
+        <div class="kpi green"><i class="fas fa-cash-register"></i><div><b>${money(st.closing)}</b><span>رصيد الخزينة</span></div></div>
+        <div class="kpi orange"><i class="fas fa-hourglass-half"></i><div><b>${S.requests.filter(r => r.status === 'Pending').length + S.claims.filter(r => r.status === 'Pending').length}</b><span>بانتظار المراجعة</span></div></div>
+        <div class="kpi violet"><i class="fas fa-money-check-dollar"></i><div><b>${pr ? F.STATUS_LABELS[pr.status] : 'لم يُعتمد'}</b><span>مرتبات ${F.monthLabel(month)}</span></div></div>
       </div>`;
   }
   root.innerHTML = `
     ${summary}
-    ${fin ? '<h4 class="office-group">خدماتي</h4>' : ''}
+    ${fin ? '<h4 class="office-group"><i class="fas fa-user"></i> خدماتي</h4>' : ''}
     <div class="office-grid four">${tiles.filter(t => t.staff).map(tileHTML).join('')}</div>
-    ${fin ? `<h4 class="office-group">الشؤون الإدارية والمالية</h4><div class="office-grid">${tiles.filter(t => !t.staff).map(tileHTML).join('')}</div>` : ''}`;
+    ${fin ? `<h4 class="office-group"><i class="fas fa-building-columns"></i> الشؤون الإدارية والمالية</h4><div class="office-grid">${tiles.filter(t => !t.staff).map(tileHTML).join('')}</div>` : ''}`;
 }
 
 function tileHTML(t) {
@@ -219,7 +219,7 @@ function tileHTML(t) {
   const action = t.view ? `data-action="switch-view" data-view="${t.view}"` : `data-action="of-open" data-panel="${t.id}"`;
   return `<button class="office-tile" ${action}>
     <i class="fas ${t.icon}" style="color:${t.color}; background:${t.color}1a;"></i>
-    <span>${t.title}</span>${n ? `<b class="tile-count">${n}</b>` : ''}</button>`;
+    <span class="tile-text"><span class="tile-title">${t.title}</span>${t.desc ? `<small>${t.desc}</small>` : ''}</span>${n ? `<b class="tile-count">${n}</b>` : ''}</button>`;
 }
 
 function panelShell(title, toolbar, body) {

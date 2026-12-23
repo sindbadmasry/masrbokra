@@ -871,7 +871,7 @@ button.chip { font-family: inherit; }
 .kpi i { width: 34px; height: 34px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; flex: 0 0 auto; }
 .kpi div { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
 .kpi b { font-size: 19px; font-weight: 900; color: var(--text-dark); }
-.kpi span { font-size: 11.5px; font-weight: 700; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi div > span { font-size: 11.5px; font-weight: 700; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kpi.blue i { background: #dbeafe; color: #2563eb; } .kpi.green i { background: #dcfce7; color: #16a34a; }
 .kpi.violet i { background: #ede9fe; color: #7c3aed; } .kpi.orange i { background: #ffedd5; color: #ea580c; }
 [data-theme="dark"] .kpi i { background: var(--surface-2); }
@@ -905,4 +905,41 @@ button.chip { font-family: inherit; }
   #reports-sub-tabs .sub-tab-btn.hidden { display: none; }
   #view-reports .control-item { padding: 7px 4px; flex: 1 1 0; min-width: 0; }
   #view-reports .control-item i { display: none; }
+}
+
+/* ===== صفحة الإدارية ===== */
+#view-office .office-card { padding: 16px 18px; }
+#office-root .office-group { display: flex; align-items: center; gap: 8px; margin: 18px 0 10px; font-size: 14px; font-weight: 900; color: var(--text-dark); }
+#office-root .office-group i { font-size: 12px; color: var(--primary); width: 24px; height: 24px; border-radius: 50%; background: var(--primary-soft); display: inline-flex; align-items: center; justify-content: center; }
+#office-root .office-summary.home + .office-group { margin-top: 4px; }
+#office-root .office-summary .kpi b { font-size: 17px; white-space: nowrap; }
+#office-root .office-grid, #office-root .office-grid.four { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+#office-root .office-tile { flex-direction: row; align-items: center; justify-content: flex-start; text-align: right; gap: 12px; padding: 11px 12px; border-radius: 14px; font-size: 14px; }
+#office-root .office-tile:hover { transform: none; border-color: color-mix(in srgb, var(--primary) 35%, var(--border)); box-shadow: 0 6px 16px rgba(15,23,42,.06); }
+#office-root .office-tile > i { width: 38px; height: 38px; font-size: 16px; border-radius: 11px; flex: 0 0 auto; }
+.tile-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.tile-title { font-weight: 900; font-size: 14px; line-height: 1.4; }
+.tile-text small { font-size: 11.5px; font-weight: 600; color: var(--text-muted); line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#office-root .office-tile .tile-count { position: static; margin-right: auto; flex: 0 0 auto; }
+/* الأرقام الملخصة داخل الأقسام */
+#office-root .stat-item { text-align: right; padding: 10px 14px; border-radius: 14px; box-shadow: none; }
+#office-root .stat-item::before { display: none; }
+#office-root .stat-item .value { font-size: 18px !important; margin-bottom: 0; }
+#office-root .stat-item .label { font-size: 11.5px; }
+#office-root .office-panel-head { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+#office-root .office-panel-head h3 { font-size: 16.5px; }
+#office-root .office-panel-head .icon-btn { padding: 8px 10px; }
+#office-root .office-toolbar .btn, #office-root .btn-row > .btn { width: auto; flex: 0 0 auto; min-width: 0; padding: 8px 14px; font-size: 13.5px; border-radius: 11px; }
+#office-root .office-toolbar .input-field { padding: 8px 11px; font-size: 13.5px; border-radius: 10px; border-width: 1px; }
+#office-root .btn-row { gap: 8px; }
+#office-root td, #office-root th { padding-top: 9px; padding-bottom: 9px; }
+@media (max-width: 759px) {
+  #view-office .office-card { padding: 14px 12px; }
+  #office-root .office-summary.home { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #office-root .office-summary.home .kpi:first-child { grid-column: 1 / -1; }
+  #office-root .office-grid, #office-root .office-grid.four { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  #office-root .office-summary .kpi b { font-size: 15.5px; }
+  #office-root .stat-item .value { font-size: 15.5px !important; }
+  #office-root .stat-item { padding: 8px 10px; }
+  #office-root .office-toolbar .btn, #office-root .btn-row > .btn { flex: 1 1 auto; }
 }
