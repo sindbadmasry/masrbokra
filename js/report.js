@@ -401,12 +401,11 @@ function bodyPrograms(A) {
   if (!progs.length) return muted('لم يتم اختيار أي برنامج. اختر البرامج من «إعداد التقرير».');
   const maxDays = Math.max(1, ...progs.map(x => x.days));
   return `<div class="table-container"><table class="report-table rd-table">
-      <thead><tr><th style="width:20%">البرنامج</th><th style="width:19%">أيام التنفيذ</th><th style="width:12%">المستفيدون</th><th style="width:25%">فريق العمل</th><th style="width:12%">أنشطة المنهج</th><th style="width:12%">التغطية</th></tr></thead>
+      <thead><tr><th style="width:28%">البرنامج</th><th style="width:26%">أيام التنفيذ</th><th style="width:16%">المستفيدون</th><th style="width:15%">أنشطة المنهج</th><th style="width:15%">التغطية</th></tr></thead>
       <tbody>${progs.map(x => `<tr>
         <td class="strong">${esc(x.name)}</td>
         <td><span class="cell-bar" data-docx="skip"><span style="width:${Math.round(x.days / maxDays * 100)}%"></span></span><b>${x.days}</b></td>
         <td>${x.beneficiaries}</td>
-        <td class="small">${esc(x.teachers.join('، ') || '—')}</td>
         <td>${x.defined ? `${x.done} من ${x.defined}` : '—'}</td>
         <td>${x.coverage == null ? '—' : x.coverage + '%'}</td></tr>`).join('')}</tbody>
     </table></div>
@@ -441,7 +440,7 @@ function programDetails(progs, narrative, A) {
           rows += `<tr>${i === 0 ? `<td rowspan="${list.length}" class="strong">${esc(lvl)}</td>` : ''}<td class="txt">${esc(a.keyword)}</td><td>${a.count}</td></tr>`;
         });
       }
-      const meta = [acts.length ? R.count(acts.length, 'activity') : '', g ? R.count(g.sessions, 'session') : ''].filter(Boolean).join(' · ');
+      const meta = acts.length ? R.count(acts.length, 'activity') : '';
       blocks.push(`<div class="rd-prog"><h4>${esc(prog)} <small>${esc(meta)}</small></h4>
         ${rows ? `<div class="table-container"><table class="report-table rd-table"><thead><tr><th style="width:26%">المستوى / الوحدة</th><th>النشاط المنفذ</th><th style="width:16%">مرات التنفيذ</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
         ${g ? perfFacts(g) : ''}</div>`);
@@ -467,18 +466,14 @@ function byChoiceOrder(acts, prog) {
   ).map(x => x.a);
 }
 
-const sessionsText = (g) => {
-  const by = g.sessionsBy.map(x => `${x.label} ${x.count}`).join('، ');
-  const kids = g.avgKids ? `، بمتوسط حضور ${R.count(g.avgKids, 'child')} في الجلسة${g.maxKids > g.avgKids ? ` (أعلاها ${g.maxKids})` : ''}` : '';
-  return `${R.count(g.sessions, 'session')}${by ? ` (${by})` : ''}${kids}`;
-};
+const kidsText = (g) => !g.avgKids ? '' : g.maxKids > g.avgKids ? `${R.count(g.avgKids, 'child')} في المتوسط (أعلاه ${g.maxKids})` : R.count(g.avgKids, 'child');
 
 /** حقائق الأداء اليومي لبرنامج: الجلسات، الأساليب، الإنجازات، المعوقات، قصص النجاح */
 function perfFacts(g) {
   const li = (label, list) => list.length ? `<li><b>${label}:</b> ${esc(rankedText(list, { max: 8 }))}</li>` : '';
   const ach = g.achievements.slice(-3);
   return `<ul class="rd-list rd-pfacts">
-      <li><b>الجلسات المسجلة:</b> ${esc(sessionsText(g))}</li>
+      ${kidsText(g) ? `<li><b>عدد الأولاد:</b> ${esc(kidsText(g))}</li>` : ''}
       ${li('الأساليب والوسائل', g.methods)}
       ${li('الإنجازات والنتائج', g.outcomes)}
       ${li('المعوقات والاحتياجات', g.issues)}
@@ -491,11 +486,10 @@ function perfFacts(g) {
 function programNarrative(prog, info, levels, total, g) {
   const parts = [...levels.entries()].map(([lvl, acts]) => `في ${lvl}: ${acts.map(a => a.keyword).join('، ')}`);
   let t = `<b>برنامج ${esc(prog)}:</b> `;
-  if (info) t += `نُفّذ البرنامج على مدار ${esc(R.count(info.days, 'day', 'gen'))}${info.teachers.length ? ` بإشراف ${esc(info.teachers.join(' و'))}` : ''}، واستفاد منه ${esc(R.count(info.beneficiaries, 'beneficiary'))}. `;
-  else if (g) t += `سُجّلت له ${esc(R.count(g.sessions, 'session'))} في الأداء اليومي. `;
+  if (info) t += `نُفّذ البرنامج على مدار ${esc(R.count(info.days, 'day', 'gen'))}، واستفاد منه ${esc(R.count(info.beneficiaries, 'beneficiary'))}. `;
   if (total) t += `وتضمنت الأنشطة ${esc(R.count(total, 'activity', 'acc'))}: ${esc(parts.join('؛ '))}. `;
   if (g) {
-    if (g.avgKids) t += `وبلغ متوسط الحضور في الجلسة ${esc(R.count(g.avgKids, 'child'))}. `;
+    if (g.avgKids) t += `وبلغ متوسط عدد الأولاد ${esc(R.count(g.avgKids, 'child'))}. `;
     if (g.methods.length) t += `واعتمد التنفيذ على ${esc(rankedText(g.methods, { max: 4, counts: false }))}. `;
     if (g.outcomes.length) t += `ومن أبرز النتائج: ${esc(rankedText(g.outcomes, { max: 4, counts: false }))}. `;
     if (g.issues.length) t += `وواجه البرنامج: ${esc(rankedText(g.issues, { max: 3, counts: false }))}. `;
@@ -1324,8 +1318,8 @@ async function exportExcel() {
     T([{ label: 'م', width: 0.5, num: true }, { label: 'الكود', width: 0.8, center: true }, { label: 'الاسم', width: 2.6 }, { label: 'الفترة', width: 1, center: true }],
       A.absentRegistered.map((s, i) => [i + 1, String(s.id), s.name, isCadre(s) ? 'كادر' : (s.shift || '')])),
     { kind: 'heading', text: 'البرامج' },
-    T([{ label: 'البرنامج', width: 1.6 }, { label: 'أيام التنفيذ', width: 1, num: true }, { label: 'المستفيدون', width: 1, num: true }, { label: 'فريق العمل', width: 2.6 }, { label: 'أنشطة المنهج المنفذة', width: 1.2, num: true }, { label: 'أنشطة المنهج المعرّفة', width: 1.2, num: true }],
-      A.programs.map(p => [p.name, p.days, p.beneficiaries, p.teachers.join('، '), p.done, p.defined])),
+    T([{ label: 'البرنامج', width: 1.6 }, { label: 'أيام التنفيذ', width: 1, num: true }, { label: 'المستفيدون', width: 1, num: true }, { label: 'أنشطة المنهج المنفذة', width: 1.2, num: true }, { label: 'أنشطة المنهج المعرّفة', width: 1.2, num: true }],
+      A.programs.map(p => [p.name, p.days, p.beneficiaries, p.done, p.defined])),
     { kind: 'heading', text: 'فريق العمل' },
     T([{ label: 'الاسم', width: 1.6 }, { label: 'أيام الحضور', width: 1, num: true }, { label: 'الإجازات', width: 1, num: true }, { label: 'المشاركة %', width: 1, num: true }, { label: 'البرامج', width: 2.6 }],
       A.team.map(t => [t.name, t.presentDays, t.leaveDays, t.participation, t.programs.join('، ')])),

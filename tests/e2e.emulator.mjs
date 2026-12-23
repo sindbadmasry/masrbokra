@@ -173,7 +173,7 @@ await A.waitForSelector('#smart-report-container:not(.hidden)', { timeout: 15000
 const reportText = await A.textContent('#smart-report-content');
 ok('التقرير الشامل', ['الملخص التنفيذي', 'أبرز النتائج', 'اتجاهات الحضور', 'التوصيات المقترحة'].every(t => reportText.includes(t)), reportText.slice(0, 80));
 ok('رسم اتجاه الحضور', await A.$eval('#sec-trends canvas', c => c.width > 0 && c.height > 0).catch(() => false));
-ok('الأداء اليومي في التقرير: الأساليب والمعوقات والجلسات', ['جلسة واحدة (مسائي 1)', 'الأساليب والوسائل: عرض صور', 'عدم وجود شاشة عرض'].every(t => reportText.includes(t)), reportText.slice(reportText.indexOf('بروك'), reportText.indexOf('بروك') + 300));
+ok('الأداء اليومي في التقرير: الأساليب والمعوقات وعدد الأولاد بدون عدد الجلسات', ['عدد الأولاد:', 'الأساليب والوسائل: عرض صور', 'عدم وجود شاشة عرض'].every(t => reportText.includes(t)) && !/جلس/.test(reportText), reportText.slice(reportText.indexOf('بروك'), reportText.indexOf('بروك') + 300));
 await A.$eval('[data-rb-sec="team"]', el => el.click());
 ok('إخفاء قسم من التقرير', await A.$eval('#sec-team', el => getComputedStyle(el).display === 'none'));
 await A.$eval('[data-rb-sec="team"]', el => el.click());
