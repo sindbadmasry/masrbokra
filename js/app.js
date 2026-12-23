@@ -1165,7 +1165,7 @@ function presetRanges() {
   return {
     today: [t, t],
     month: [toISODate(new Date(now.getFullYear(), now.getMonth(), 1)), toISODate(new Date(now.getFullYear(), now.getMonth() + 1, 0))],
-    last: [toISODate(new Date(now.getFullYear(), now.getMonth() - 1, 1)), toISODate(new Date(now.getFullYear(), now.getMonth(), 0))],
+    year: [`${now.getFullYear()}-01-01`, `${now.getFullYear()}-12-31`],
     all: [ALL_TIME_START, t]
   };
 }
@@ -1186,7 +1186,7 @@ function setRange(start, end) {
 function applyPreset(name) { setRange(...presetRanges()[name]); markPreset(); fetchDashboard(); }
 function setFilterToToday() { applyPreset('today'); }
 function setFilterToMonth() { applyPreset('month'); }
-function setFilterLastMonth() { applyPreset('last'); }
+function setFilterYear() { applyPreset('year'); }
 function setFilterAllTime() { applyPreset('all'); }
 function applyDateFilter() {
   const s = $('report-start-date').value, e = $('report-end-date').value;
@@ -1310,7 +1310,7 @@ const ACTIONS = {
   'filter-today': setFilterToToday,
   'filter-month': setFilterToMonth,
   'filter-all-time': setFilterAllTime,
-  'filter-last-month': setFilterLastMonth,
+  'filter-year': setFilterYear,
   'apply-date-filter': applyDateFilter,
   'export-students': exportStudents,
   'export-absence': exportAbsence,
