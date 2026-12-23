@@ -367,19 +367,20 @@
           <p class="muted-note">الطلاب، المستخدمون، السجلات، الأنشطة والنسخ الاحتياطي</p>
         </div>
       </div>
-      <div class="sub-tabs" role="tablist">
-        <button class="sub-tab-btn admin-tab active" data-action="admin-tab" data-tab="students">الطلاب</button>
-        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="users">المستخدمون</button>
-        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="records">السجلات</button>
-        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="activities">الأنشطة</button>
-        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="backup">النسخ</button>
+      <div class="kpi-row" id="admin-kpis"></div>
+      <div class="sub-tabs" id="admin-sub-tabs" role="tablist">
+        <button class="sub-tab-btn admin-tab active" data-action="admin-tab" data-tab="students"><i class="fas fa-user-graduate"></i> الطلاب</button>
+        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="users"><i class="fas fa-users-gear"></i> المستخدمون</button>
+        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="records"><i class="fas fa-list-check"></i> السجلات</button>
+        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="activities"><i class="fas fa-list-ul"></i> الأنشطة</button>
+        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="backup"><i class="fas fa-database"></i> النسخ</button>
       </div>
 
       <div id="admin-view-students" class="admin-view">
         <div class="card">
           <div class="card-title">
             <span><i class="fas fa-user-graduate"></i> بيانات الطلاب</span>
-            <span class="actions"><span id="admin-students-count" class="badge" style="background: var(--primary); color: white; font-size: 13px; padding: 5px 12px;">0</span></span>
+            <span class="actions"><span id="admin-students-count" class="count-pill">0</span></span>
           </div>
           <div class="btn-row">
             <button class="btn btn-primary" data-action="new-student"><i class="fas fa-plus"></i> طالب جديد</button>
@@ -402,8 +403,11 @@
 
       <div id="admin-view-users" class="admin-view hidden">
         <div class="card">
-          <div class="card-title"><i class="fas fa-users-cog"></i> المستخدمون والمدرسون</div>
-          <button class="btn btn-primary" data-action="new-user" style="margin-bottom: 15px;"><i class="fas fa-user-plus"></i> مستخدم جديد</button>
+          <div class="card-title">
+            <span><i class="fas fa-users-cog"></i> المستخدمون والمدرسون</span>
+            <span class="actions"><span id="admin-users-count" class="count-pill">0</span></span>
+          </div>
+          <div class="btn-row"><button class="btn btn-primary" data-action="new-user"><i class="fas fa-user-plus"></i> مستخدم جديد</button></div>
           <div class="table-container">
             <table id="table-admin-users">
               <thead><tr><th style="width:35%">الاسم</th><th style="width:25%">المستخدم</th><th style="width:20%">الصلاحية</th><th style="width:20%">الرصيد</th></tr></thead>
@@ -416,7 +420,10 @@
 
       <div id="admin-view-records" class="admin-view hidden">
         <div class="card">
-          <div class="card-title"><i class="fas fa-list-check"></i> سجلات الحضور في الفترة المختارة</div>
+          <div class="card-title">
+            <span><i class="fas fa-list-check"></i> سجلات الحضور في الفترة المختارة</span>
+            <span class="actions"><span id="admin-records-count" class="count-pill">0</span></span>
+          </div>
           <p class="muted-note">تتبع الفترة المحددة في صفحة التقارير. يمكنك حذف سجل أُدخل بالخطأ ثم إعادة تسجيله.</p>
           <div class="table-container">
             <table id="table-admin-records">
@@ -429,7 +436,10 @@
 
       <div id="admin-view-activities" class="admin-view hidden">
         <div class="card">
-          <div class="card-title"><i class="fas fa-tasks"></i> قائمة الأنشطة لكل برنامج</div>
+          <div class="card-title">
+            <span><i class="fas fa-tasks"></i> قائمة الأنشطة لكل برنامج</span>
+            <span class="actions"><span id="admin-activities-count" class="count-pill">0</span></span>
+          </div>
           <p class="muted-note">تُضاف الأنشطة تلقائياً من نافذة "تسجيل الأداء اليومي".</p>
           <div class="table-container">
             <table id="table-admin-activities">
@@ -443,11 +453,13 @@
       <div id="admin-view-backup" class="admin-view hidden">
         <div class="card">
           <div class="card-title"><i class="fas fa-database"></i> النسخ الاحتياطي</div>
-          <p class="muted-note">تحميل نسخة كاملة من قاعدة البيانات (JSON) للاحتفاظ بها، أو استرجاع نسخة سابقة. الاسترجاع يضيف ويحدّث ولا يحذف شيئاً.</p>
-          <div class="btn-row">
-            <button class="btn btn-success" data-action="export-backup"><i class="fas fa-download"></i> تحميل نسخة</button>
-            <button class="btn btn-outline primary" data-action="import-backup"><i class="fas fa-upload"></i> استرجاع نسخة</button>
+          <div class="backup-grid">
+            <button class="backup-opt" data-action="export-backup"><i class="fas fa-download" style="color:#16a34a; background:#16a34a1a;"></i>
+              <span class="tile-text"><span class="tile-title">تحميل نسخة</span><small>ملف JSON بكل البيانات للاحتفاظ به</small></span></button>
+            <button class="backup-opt" data-action="import-backup"><i class="fas fa-upload" style="color:#2563eb; background:#2563eb1a;"></i>
+              <span class="tile-text"><span class="tile-title">استرجاع نسخة</span><small>يضيف ويحدّث ولا يحذف شيئاً</small></span></button>
           </div>
+          <p class="muted-note">يُنصح بتحميل نسخة كل شهر وحفظها في مكان آمن.</p>
           <input type="file" id="backup-input" accept=".json,application/json" class="hidden">
         </div>
       </div>

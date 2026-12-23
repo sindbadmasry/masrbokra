@@ -816,7 +816,7 @@ function renderAdmin() {
   const term = $('admin-student-search').value.trim().toLowerCase();
   const all = [...(raw.students || [])].sort((a, b) => String(a.id).localeCompare(String(b.id), 'ar', { numeric: true }));
   adminStudentRows = all.filter(s => !term || String(s.name || '').toLowerCase().includes(term) || String(s.id).includes(term));
-  $('admin-students-count').textContent = all.length;
+  $('admin-students-count').textContent = `${all.length} طالب`;
   $('table-admin-students').tBodies[0].innerHTML = adminStudentRows.slice(0, 300).map((s, i) => `
     <tr class="clickable" data-action="edit-student" data-idx="${i}" style="${s.active === false ? 'opacity:0.5' : ''}">
       <td style="font-weight:900; color:var(--primary)">${esc(s.id)}</td>
@@ -842,6 +842,18 @@ function renderAdmin() {
       <td style="font-size:12px;">${esc(r.createdByName || '')}<br><span class="text-muted">${esc((r.teacherNames || []).join('، '))}</span></td>
       <td>${esc((r.studentIds || []).length)} <button class="icon-btn danger" style="padding:4px 8px; font-size:12px;" data-action="delete-record" data-idx="${i}" aria-label="حذف السجل"><i class="fas fa-trash"></i></button></td>
     </tr>`).join('') || emptyRow(4, 'لا توجد سجلات في هذه الفترة');
+
+  const activeStudents = all.filter(s => s.active !== false).length;
+  const activeUsers = users.filter(u => u.active !== false).length;
+  $('admin-users-count').textContent = `${users.length} مستخدم`;
+  $('admin-records-count').textContent = `${adminRecordRows.length} سجل`;
+  $('admin-activities-count').textContent = `${(raw.activities || []).length} نشاط`;
+  $('admin-kpis').innerHTML = [
+    ['fa-user-graduate', activeStudents, 'طالب مسجل', 'blue'],
+    ['fa-chalkboard-user', activeUsers, 'مستخدم نشط', 'green'],
+    ['fa-list-check', adminRecordRows.length, 'سجل حضور في الفترة', 'violet'],
+    ['fa-list-ul', (raw.activities || []).length, 'نشاط', 'orange']
+  ].map(([i, v, l, c]) => `<div class="kpi ${c}"><i class="fas ${i}"></i><div><b>${esc(v.toLocaleString('en-US'))}</b><span>${l}</span></div></div>`).join('');
 
   adminActivityRows = [...(raw.activities || [])].sort((a, b) => `${a.program}${a.level}${a.keyword}`.localeCompare(`${b.program}${b.level}${b.keyword}`, 'ar'));
   $('table-admin-activities').tBodies[0].innerHTML = adminActivityRows.map((a, i) => `

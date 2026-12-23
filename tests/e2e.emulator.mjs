@@ -63,7 +63,7 @@ fs.writeFileSync(csvPath, '﻿الكود,الاسم,الفترة,التصنيف\
 const [chooser] = await Promise.all([A.waitForEvent('filechooser'), A.click('[data-action="import-students"]')]);
 await chooser.setFiles(csvPath);
 await wait(1500);
-ok('إضافة واستيراد الطلاب', (await A.textContent('#admin-students-count')).trim() === '3', await A.textContent('#admin-students-count'));
+ok('إضافة واستيراد الطلاب', (await A.textContent('#admin-students-count')).trim() === '3 طالب', await A.textContent('#admin-students-count'));
 
 /* ---------- مستخدم مدرس ---------- */
 await A.click('[data-tab="users"]');
