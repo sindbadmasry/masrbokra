@@ -5,8 +5,9 @@
    ========================================================= */
 import * as DB from './data.js';
 import { buildDashboard, isCadre, parseIds, studentsFromCSV, linkLegacyImport, tempPassword } from './logic.js';
-import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge, openForm } from './office.js';
-import { initReport, renderReportBuilder, renderProgramFilters, setReportPeriod, reportBusy } from './report.js';
+import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge, openForm, openSharedDoc } from './office.js';
+import { initReport, renderReportBuilder, renderProgramFilters, setReportPeriod, reportBusy, openSharedReport, openSavedReport, setSharedList } from './report.js';
+import { setSharedDocs } from './documents.js';
 import { initPerf, refreshPerformance, renderChoicesAdmin } from './perf.js';
 
 const LIBS = {
@@ -273,9 +274,57 @@ function startApp() {
   unsubs.push(DB.watchStudents(rows => { raw.students = rows; scheduleRecompute(); }, onErr));
   unsubs.push(DB.watchActivities(rows => { raw.activities = rows; scheduleRecompute(); }, onErr));
   unsubs.push(DB.watchLeaves(currentUser, rows => { raw.leaves = rows; checkLeaveNotifications(rows); scheduleRecompute(); }, onErr));
+  knownShared = null;
+  unsubs.push(DB.watchShared(onSharedList, (m) => console.warn('shared', m)));
   fetchDashboard();
   startOffice(currentUser);
   renderReportBuilder();
+}
+
+/* ================= النسخ المثبتة للتعديل المشترك ================= */
+
+let sharedRows = [];
+let knownShared = null;
+function onSharedList(rows) {
+  sharedRows = rows.sort((a, b) => ((b.createdAt && b.createdAt.seconds) || 0) - ((a.createdAt && a.createdAt.seconds) || 0));
+  if (knownShared && currentUser) {
+    rows.filter(r => !knownShared.has(r._id) && r.createdBy !== currentUser.uid).forEach(r => notify('مستند جديد للتعديل', `ثبّت ${r.createdByName || 'المدير'} «${r.title}» لتعديله`));
+  }
+  knownShared = new Set(rows.map(r => r._id));
+  setSharedList(rows);
+  setSharedDocs(rows);
+  renderSharedHome();
+}
+
+function sharedWhen(ts) {
+  const d = ts && ts.toDate ? ts.toDate() : null;
+  if (!d) return '';
+  const days = Math.round((new Date(getLocalToday()) - new Date(toISODate(d))) / 86400000);
+  const hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return days <= 0 ? `اليوم ${hm}` : days === 1 ? `أمس ${hm}` : fmtDate(toISODate(d));
+}
+
+function renderSharedHome() {
+  const box = $('shared-home');
+  if (!box) return;
+  box.classList.toggle('hidden', !sharedRows.length);
+  if (!sharedRows.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="card sh-card">
+    <div class="sh-head"><i class="fas fa-thumbtack"></i><div><b>مطلوب تعديلها</b><small>ثبّتها المدير لتضيف وتعدّل فيها؛ تُحفظ تعديلاتك تلقائياً</small></div><span class="count-pill">${sharedRows.length}</span></div>
+    <div class="sh-list">${sharedRows.map(r => `
+      <button type="button" class="sh-item" data-action="open-shared" data-id="${esc(r._id)}">
+        <i class="fas ${r.kind === 'report' ? 'fa-file-contract' : 'fa-file-lines'} sh-ic ${r.kind}"></i>
+        <span class="sh-text"><b>${esc(r.title || 'مستند')}</b>
+          <small>${r.subtitle ? `${esc(r.subtitle)} · ` : ''}ثبّته ${esc(r.createdByName || 'المدير')}${r.editors && r.editors.length ? ` · آخر تعديل: ${esc(r.updatedByName || '')} ${esc(sharedWhen(r.updatedAt))}` : ''}</small></span>
+        <span class="sh-go">فتح للتعديل <i class="fas fa-arrow-left"></i></span>
+      </button>`).join('')}</div>
+  </div>`;
+}
+
+function openShared(el) {
+  const r = sharedRows.find(x => x._id === el.dataset.id);
+  if (!r) return toast('انتهى التعديل على هذا المستند', 'warning');
+  if (r.kind === 'report') openSharedReport(r); else openSharedDoc(r._id);
 }
 
 function stopSubscriptions() {
@@ -1278,6 +1327,7 @@ const ACTIONS = {
   'go-leaves': () => switchView('leaves'),
   'switch-view': (el) => switchView(el.dataset.view),
   'sub-tab': (el) => switchSubTab(el.dataset.tab),
+  'open-shared': (el) => openShared(el),
   'admin-tab': (el) => switchAdminTab(el.dataset.tab),
   'open-modal': (el) => openModal(el.dataset.modal),
   'close-modal': (el) => closeModal(el.closest('.modal').id),
@@ -1403,6 +1453,7 @@ function init() {
     getPrograms: () => allProgramNames(),
     getStudents: () => raw.students || [],
     getActivities: () => raw.activities || [],
+    openSavedReport: (r) => openSavedReport(r),
     registerActions: (map) => Object.assign(ACTIONS, map)
   });
   initPerf({
@@ -1421,6 +1472,9 @@ function init() {
     getRaw: () => raw,
     getRange: () => ({ start: $('report-start-date').value, end: $('report-end-date').value }),
     me: () => currentUser,
+    isAdmin: () => isAdmin(),
+    canViewReport: () => canViewReport(),
+    openGeneral: () => switchView('general'),
     registerActions: (map) => Object.assign(ACTIONS, map)
   });
   applyThemeIcon();

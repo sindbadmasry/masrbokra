@@ -9,7 +9,9 @@ import { rankedText, sortChoices, isActivity, normText } from './perflogic.js';
 import { buildDocx, buildXlsx } from './ooxml.js';
 import { ORG, footerTextOf, letterheadHTML } from './doctemplates.js';
 import { financeSnapshot, officeSettings, moneyText, canSeeFinance } from './office.js';
+import { documentById } from './documents.js';
 import * as DB from './data.js';
+import { splitReport, joinReport, editorsText } from './sharedlogic.js';
 
 let ctx = null;
 const $ = (id) => document.getElementById(id);
@@ -41,7 +43,13 @@ const VIZ = {
 };
 
 const PREFS_KEY = 'mb_report_prefs';
-const state = { A: null, data: null, fin: null, generatedAt: null, dirty: false, prevNote: '', prevCache: new Map(), photoTarget: null };
+const state = {
+  A: null, data: null, fin: null, generatedAt: null, dirty: false, prevNote: '', prevCache: new Map(), photoTarget: null,
+  // تقرير محمّل من الملفات المحفوظة أو نسخة مشتركة للتعديل (بدل تقرير مُنشأ من البيانات)
+  loaded: null,          // { title, subtitle, docId }
+  shared: null,          // { id, docId, rev, base, by, at }
+  dirtyParts: new Set(), orderDirty: false, saving: false, saveTimer: null, finishing: false
+};
 
 /* ---------------- التفضيلات ---------------- */
 
@@ -71,9 +79,16 @@ export function initReport(context) {
     'toggle-edit': toggleEdit,
     'report-word': exportWord,
     'report-excel': exportExcel,
-    'remove-section': (el) => setSection(el.dataset.sec, false),
+    'report-share': () => (state.shared ? finishShare() : pinReport()),
+    'report-shared-save': () => saveShared(true),
+    'remove-section': (el) => {
+      if (!state.loaded) return setSection(el.dataset.sec, false);
+      if (!confirm('حذف هذا القسم من التقرير؟')) return;
+      const sec = $(`sec-${el.dataset.sec}`);
+      if (sec) { sec.remove(); state.orderDirty = true; afterLocalEdit(); applySections(); }
+    },
     'report-add-photos': (el) => { state.photoTarget = el.dataset.target; $('report-image-input').click(); },
-    'report-del-photo': (el) => { const f = el.closest('.rd-photo'); if (f) { f.remove(); state.dirty = true; } },
+    'report-del-photo': (el) => { const f = el.closest('.rd-photo'); if (f) { markPart(f); f.remove(); state.dirty = true; afterLocalEdit(); } },
     'rb-progs': (el) => {
       const all = el.dataset.mode === 'all';
       const names = [...document.querySelectorAll('.report-prog-checkbox')].map(cb => { cb.checked = all; return cb.value; });
@@ -95,7 +110,13 @@ export function initReport(context) {
     else if (t.id === 'report-image-input') onPhotosChosen(t);
   });
 
-  document.addEventListener('input', (e) => { if (e.target.closest && e.target.closest('#smart-report-container')) state.dirty = true; });
+  document.addEventListener('input', (e) => {
+    if (!e.target.closest || !e.target.closest('#smart-report-container')) return;
+    state.dirty = true;
+    markPart(e.target);
+    afterLocalEdit();
+  });
+  window.addEventListener('online', () => { if (state.shared && (state.dirtyParts.size || state.orderDirty)) saveShared(); });
 
   let resizeTimer = null;
   window.addEventListener('resize', () => {
@@ -105,7 +126,7 @@ export function initReport(context) {
   renderReportBuilder();
 }
 
-const isShown = () => !$('smart-report-container').classList.contains('hidden') && !!state.A;
+const isShown = () => !$('smart-report-container').classList.contains('hidden') && !!(state.A || state.loaded);
 
 /** لوحة إعداد التقرير (الأقسام والخيارات) */
 export function renderReportBuilder() {
@@ -151,7 +172,11 @@ async function prevAttendance(prev) {
 async function generate() {
   const data = ctx.getData();
   if (!data) return ctx.toast('الرجاء الانتظار حتى يتم تحميل البيانات.', 'warning');
-  if (isShown() && state.dirty && !confirm('إعادة إنشاء التقرير ستلغي التعديلات اليدوية والصور المضافة. متابعة؟')) return;
+  if (state.loaded) {
+    if (state.shared && (state.dirtyParts.size || state.orderDirty)) await saveShared();
+    if (state.shared && !confirm('سيُنشأ تقرير جديد من البيانات. النسخة المثبتة للمدرسين تبقى مفتوحة ويمكن فتحها من الشاشة الرئيسية أو الملفات المحفوظة. متابعة؟')) return;
+    leaveLoaded();
+  } else if (isShown() && state.dirty && !confirm('إعادة إنشاء التقرير ستلغي التعديلات اليدوية والصور المضافة. متابعة؟')) return;
   const { start, end } = ctx.getRange();
   const p = prefs();
   const raw = ctx.getRaw();
@@ -189,6 +214,7 @@ async function generate() {
   $('smart-report-container').classList.remove('hidden');
   $('report-controls').classList.remove('hidden', 'stale');
   applySections();
+  updateToolbar();
   const t = state.generatedAt;
   $('report-stamp').innerHTML = `<i class="fas fa-circle-check"></i> أُنشئ الساعة ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`;
   await drawCharts();
@@ -256,7 +282,7 @@ function setSection(key, on) {
 }
 
 function applySections() {
-  const off = prefs().off;
+  const off = state.loaded ? [] : prefs().off;
   document.querySelectorAll('#smart-report-content .rd-sec').forEach(s => s.classList.toggle('rd-off', off.includes(s.dataset.sec)));
   const toc = $('rd-toc');
   if (toc) {
@@ -707,13 +733,14 @@ async function onPhotosChosen(input) {
   if (!files.length || !box) return;
   for (const file of files.slice(0, 12)) {
     try {
-      const src = await compressImage(file);
+      const src = state.loaded ? await compressImage(file, 1000, 0.7) : await compressImage(file);
       const fig = document.createElement('figure');
       fig.className = 'rd-photo';
       fig.innerHTML = `<img src="${src}" alt=""><figcaption contenteditable="true" data-ph="تعليق على الصورة (اختياري)"></figcaption>
         <button class="rd-photo-del no-print" data-action="report-del-photo" aria-label="حذف الصورة"><i class="fas fa-xmark"></i></button>`;
       box.appendChild(fig);
       state.dirty = true;
+      markPart(box); afterLocalEdit();
     } catch (e) { ctx.toast('تعذر قراءة الصورة', 'error'); }
   }
 }
@@ -728,6 +755,7 @@ function stopEditing() {
 function toggleEdit() {
   const body = $('smart-report-content');
   if (!body || !isShown()) return ctx.toast('أنشئ التقرير أولاً', 'warning');
+  if (state.shared) return;
   const editing = body.getAttribute('contenteditable') === 'true';
   body.setAttribute('contenteditable', editing ? 'false' : 'true');
   $('smart-report-container').classList.toggle('editing', !editing);
@@ -748,8 +776,319 @@ function printReport() {
 
 export const reportBusy = () => {
   const body = $('smart-report-content');
+  if (state.shared) return state.dirtyParts.size > 0 || state.orderDirty || state.saving;
   return !!(body && body.getAttribute('contenteditable') === 'true') || (isShown() && state.dirty);
 };
+
+/* ---------------- النسخة المشتركة للتعديل (تثبيت للمدرسين) ---------------- */
+
+let sharedList = [];
+const toDate = (ts) => (ts && ts.toDate ? ts.toDate() : (ts instanceof Date ? ts : null));
+const hhmm = (d) => d ? `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : '';
+
+/** HTML جزء من التقرير للحفظ: بدون أدوات التمرير وخاصية التحرير، والرسم صورة */
+function cleanHTML(el) {
+  if (!el) return '';
+  const c = el.cloneNode(true);
+  c.querySelectorAll('.rd-cross, .rd-tip').forEach(x => x.remove());
+  [c, ...c.querySelectorAll('[contenteditable]')].forEach(x => x.removeAttribute('contenteditable'));
+  c.querySelectorAll('.rd-chart canvas').forEach(cv => {
+    const url = chartDataURL();
+    if (!url) { cv.remove(); return; }
+    const img = document.createElement('img');
+    img.src = url; img.alt = cv.getAttribute('aria-label') || '';
+    cv.replaceWith(img);
+  });
+  return c.outerHTML;
+}
+
+let chartCache = null;
+function chartDataURL() {
+  if (!state.A) return null;
+  if (chartCache && chartCache.A === state.A) return chartCache.url;
+  const off = document.createElement('canvas');
+  document.body.appendChild(off);
+  off.style.position = 'fixed'; off.style.left = '-9999px';
+  drawTrend(off, state.A.trend, 760);
+  const url = off.toDataURL('image/png');
+  off.remove();
+  chartCache = { A: state.A, url };
+  return url;
+}
+
+const partEl = (k) => k === 'head' ? document.querySelector('#smart-report-container .rd-title')
+  : k === 'signs' ? document.querySelector('#smart-report-container .rd-signs') : $(k);
+const currentOrder = () => [...document.querySelectorAll('#smart-report-content > .rd-sec')].filter(x => !x.classList.contains('rd-off')).map(x => x.id);
+
+/** محتوى التقرير المعروض كأجزاء قابلة للدمج */
+function captureContent() {
+  const box = $('smart-report-container');
+  const parts = {};
+  const top = [];
+  for (const ch of box.children) { if (ch.classList.contains('rd-title')) break; top.push(ch.outerHTML); }
+  parts.top = top.join('');
+  parts.head = cleanHTML(box.querySelector('.rd-title'));
+  const order = currentOrder();
+  order.forEach(id => { parts[id] = cleanHTML($(id)); });
+  parts.signs = cleanHTML(box.querySelector('.rd-signs'));
+  parts.foot = (box.querySelector('.rd-foot') || {}).outerHTML || '';
+  return { parts, order };
+}
+
+function renderContent(content) {
+  const p = (content && content.parts) || {};
+  $('smart-report-container').innerHTML = `${p.top || ''}${p.head || ''}<nav class="rd-toc" id="rd-toc" aria-label="محتويات التقرير"></nav>
+    <div id="smart-report-content" class="formatted-content rd-body">${((content && content.order) || []).map(k => p[k] || '').join('')}</div>${p.signs || ''}${p.foot || ''}`;
+  applySections();
+  setEditable(!!state.shared);
+}
+
+function setEditable(on) {
+  const box = $('smart-report-container');
+  [$('smart-report-content'), box.querySelector('.rd-title'), box.querySelector('.rd-signs')].forEach(el => {
+    if (el) { if (on) el.setAttribute('contenteditable', 'true'); else el.removeAttribute('contenteditable'); }
+  });
+  box.classList.toggle('editing', on);
+}
+
+function partKeyOf(el) {
+  if (!el || !el.closest) return null;
+  const sec = el.closest('.rd-sec');
+  if (sec && sec.id) return sec.id;
+  if (el.closest('.rd-title')) return 'head';
+  if (el.closest('.rd-signs')) return 'signs';
+  return null;
+}
+function markPart(el) {
+  if (!state.shared) return;
+  // حدث الكتابة يأتي من العنصر القابل للتحرير كله: الجزء المعدّل هو موضع المؤشر
+  const sel = window.getSelection && window.getSelection();
+  const at = sel && sel.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+  const k = partKeyOf(el) || (at && $('smart-report-container').contains(at) && partKeyOf(at));
+  if (k) state.dirtyParts.add(k);
+}
+function afterLocalEdit() {
+  if (!state.shared) return;
+  setStamp();
+  clearTimeout(state.saveTimer);
+  state.saveTimer = setTimeout(() => saveShared(), 2500);
+}
+
+/** يطبّق نسخة الخادم على الأجزاء التي لم يعدّلها المستخدم الآن */
+function applyRemote(content) {
+  const order = currentOrder();
+  if (!state.orderDirty && !state.dirtyParts.size && JSON.stringify(order) !== JSON.stringify(content.order || [])) {
+    const y = window.scrollY;
+    renderContent(content);
+    window.scrollTo({ top: y });
+    return;
+  }
+  Object.entries(content.parts || {}).forEach(([k, html]) => {
+    if (k === 'top' || k === 'foot' || state.dirtyParts.has(k)) return;
+    const el = partEl(k);
+    if (el && cleanHTML(el) !== html) el.outerHTML = html;
+  });
+  setEditable(!!state.shared);
+  applySections();
+}
+
+function setStamp() {
+  const st = $('report-stamp');
+  if (!st) return;
+  const sh = state.shared;
+  if (sh) {
+    const pending = state.dirtyParts.size || state.orderDirty;
+    st.innerHTML = state.saving ? '<i class="fas fa-circle-notch fa-spin"></i> جارٍ حفظ التعديلات ودمجها...'
+      : pending ? '<i class="fas fa-pen"></i> تعديلات لم تُحفظ بعد'
+        : `<i class="fas fa-users"></i> نسخة مشتركة للتعديل — يعدّلها المدرسون${sh.by ? ` · آخر حفظ: ${esc(sh.by)} ${hhmm(sh.at)}` : ''}`;
+    st.className = 'rt-status shared';
+  } else if (state.loaded) {
+    st.innerHTML = `<i class="fas fa-folder-open"></i> نسخة محفوظة: ${esc(state.loaded.title || '')}`;
+    st.className = 'rt-status';
+  } else st.className = 'rt-status';
+}
+
+function updateToolbar() {
+  const admin = !!(ctx.isAdmin && ctx.isAdmin());
+  const show = (id, on) => { const el = $(id); if (el) el.classList.toggle('hidden', !on); };
+  const share = $('rpt-share-btn');
+  if (share) {
+    share.innerHTML = state.shared ? '<i class="fas fa-flag-checkered"></i> إنهاء التعديل' : '<i class="fas fa-thumbtack"></i> تثبيت للمدرسين';
+    share.classList.toggle('btn-primary', !!state.shared);
+    share.classList.toggle('btn-outline', !state.shared);
+    share.title = state.shared ? 'حفظ النسخة بكل تعديلات المدرسين في الملفات المحفوظة وإنهاء التعديل' : 'تثبيت نسخة من هذا التقرير على الشاشة الرئيسية للمدرسين لتعديلها';
+  }
+  show('rpt-share-btn', admin && isShown());
+  // حذف الأقسام من النسخة المشتركة للمدير فقط
+  $('smart-report-container').classList.toggle('no-remove', !!state.loaded && !admin);
+  show('rpt-save-btn', !!state.shared);
+  show('edit-mode-btn', !state.shared);
+  const regen = $('rpt-regen-btn');
+  if (regen) regen.innerHTML = state.loaded ? '<i class="fas fa-wand-magic-sparkles"></i> تقرير جديد' : '<i class="fas fa-rotate"></i> تحديث';
+  const canBuild = !ctx.canViewReport || ctx.canViewReport();
+  show('rpt-regen-btn', canBuild);
+  const builder = document.querySelector('#sub-view-general .report-builder');
+  if (builder) builder.classList.toggle('hidden', !!state.loaded && !canBuild);
+  const excel = document.querySelector('#report-controls [data-action="report-excel"]');
+  if (excel) excel.classList.toggle('hidden', !state.A);
+}
+
+function showLoaded() {
+  ctx.openGeneral();
+  $('ai-loading').style.display = 'none';
+  $('smart-report-container').classList.remove('hidden');
+  $('report-controls').classList.remove('hidden', 'stale');
+}
+
+function leaveLoaded() {
+  clearTimeout(state.saveTimer);
+  state.loaded = null; state.shared = null;
+  state.dirtyParts.clear(); state.orderDirty = false;
+  $('smart-report-container').classList.remove('editing');
+  $('report-stamp').className = 'rt-status';
+}
+
+/** فتح نسخة مشتركة (من الشاشة الرئيسية أو الملفات المحفوظة) */
+export function openSharedReport(rec) {
+  if (state.shared && state.shared.id === rec._id) { showLoaded(); return; }
+  if (state.shared && (state.dirtyParts.size || state.orderDirty)) saveShared();
+  stopEditing();
+  state.A = null; state.dirty = false;
+  state.loaded = { title: rec.title, subtitle: rec.subtitle, docId: rec.docId };
+  state.shared = { id: rec._id, docId: rec.docId, rev: rec.rev || 0, base: rec.content, by: rec.updatedByName, at: toDate(rec.updatedAt) };
+  state.dirtyParts.clear(); state.orderDirty = false;
+  showLoaded();
+  renderContent(rec.content);
+  updateToolbar(); setStamp();
+  $('smart-report-container').scrollIntoView({ block: 'start' });
+}
+
+/** فتح تقرير من الملفات المحفوظة */
+export function openSavedReport(row) {
+  const live = row.sharing === 'open' && sharedList.find(r => r._id === row.sharedId);
+  if (live) return openSharedReport(live);
+  if (state.shared && (state.dirtyParts.size || state.orderDirty)) saveShared();
+  stopEditing();
+  state.A = null; state.dirty = false;
+  state.loaded = { title: row.title, subtitle: row.subtitle, docId: row._id, privateParts: {}, fullOrder: (row.content && row.content.order) || [] };
+  state.shared = null;
+  state.dirtyParts.clear(); state.orderDirty = false;
+  showLoaded();
+  renderContent(row.content);
+  updateToolbar(); setStamp();
+  window.scrollTo({ top: 0 });
+}
+
+/** قائمة النسخ المفتوحة (لحظياً): تطبيق تعديلات الآخرين، أو إغلاق النسخة إن أنهاها المدير */
+export function setSharedList(list) {
+  sharedList = list;
+  const sh = state.shared;
+  if (!sh) return;
+  const rec = list.find(r => r._id === sh.id);
+  if (!rec) { if (!state.finishing) onClosed(); return; }
+  if ((rec.rev || 0) > sh.rev && !state.saving) {
+    if (state.dirtyParts.size || state.orderDirty) { saveShared(); return; }
+    sh.base = rec.content; sh.rev = rec.rev; sh.by = rec.updatedByName; sh.at = toDate(rec.updatedAt);
+    applyRemote(rec.content);
+    setStamp();
+  }
+}
+
+function onClosed() {
+  if (!state.shared) return;
+  state.shared = null;
+  setEditable(false);
+  updateToolbar(); setStamp();
+  ctx.toast('أنهى المدير التعديل على هذا التقرير وحُفظت النسخة النهائية', 'warning');
+}
+
+async function saveShared(explicit = false) {
+  clearTimeout(state.saveTimer);
+  const sh = state.shared;
+  if (!sh) return;
+  if (state.saving) { state.saveTimer = setTimeout(() => saveShared(explicit), 700); return; }
+  if (!state.dirtyParts.size && !state.orderDirty) { if (explicit) ctx.toast('لا توجد تعديلات جديدة — النسخة محفوظة', 'success'); return; }
+  const keys = [...state.dirtyParts], orderDirty = state.orderDirty;
+  state.dirtyParts.clear(); state.orderDirty = false;
+  const local = JSON.parse(JSON.stringify(sh.base || {}));
+  local.parts = local.parts || {};
+  keys.forEach(k => { const el = partEl(k); if (el) local.parts[k] = cleanHTML(el); });
+  if (orderDirty) local.order = currentOrder();
+  state.saving = true; setStamp();
+  try {
+    const res = await DB.saveShared(ctx.me(), sh.id, sh.base, local);
+    if (state.shared !== sh) return;
+    sh.base = res.content; sh.rev = res.rev; sh.by = (ctx.me() || {}).name; sh.at = new Date();
+    applyRemote(res.content);
+    if (explicit) ctx.toast(res.conflicts.length ? 'تم الحفظ. عُدّل نفس الجزء من شخص آخر في الوقت نفسه فاعتُمد تعديلك' : 'تم حفظ تعديلاتك ودمجها مع تعديلات الآخرين', 'success');
+  } catch (e) {
+    if (state.shared !== sh) return;
+    keys.forEach(k => state.dirtyParts.add(k));
+    if (orderDirty) state.orderDirty = true;
+    const m = String((e && e.message) || e);
+    if (m === 'closed') { state.dirtyParts.clear(); state.orderDirty = false; onClosed(); return; }
+    if (m === 'offline') { if (explicit) ctx.toast('لا يوجد اتصال: تعديلاتك باقية على الشاشة وتُحفظ تلقائياً عند عودة الإنترنت', 'warning'); }
+    else ctx.toast('تعذر الحفظ: ' + (e.code ? DB.translateError(e) : m), 'error');
+  } finally {
+    state.saving = false; setStamp();
+  }
+}
+
+/** المدير: تثبيت نسخة من التقرير المعروض على الشاشة الرئيسية للمدرسين */
+async function pinReport() {
+  if (!isShown()) return ctx.toast('أنشئ التقرير أولاً', 'warning');
+  if (!ctx.isAdmin()) return;
+  stopEditing();
+  const content = captureContent();
+  const { shared, privateParts, fullOrder } = splitReport(content);
+  const title = clean((document.querySelector('#smart-report-container .rd-title h1') || {}).textContent) || 'التقرير الشامل';
+  const subtitle = clean(($('report-period-text') || {}).textContent);
+  const fin = Object.keys(privateParts).length ? '\nالقسم المالي لا يظهر للمدرسين ويُعاد إلى التقرير عند إنهاء التعديل.' : '';
+  if (!confirm(`تثبيت نسخة من هذا التقرير على الشاشة الرئيسية للمدرسين ليعدّلوها؟\nتُحفظ النسخة الآن في «الملفات المحفوظة».${fin}`)) return;
+  const btn = $('rpt-share-btn'); if (btn) btn.disabled = true;
+  try {
+    const existing = state.loaded && state.loaded.docId;
+    const docData = { type: 'smart-report', title, subtitle, tables: {}, content: shared, privateParts, fullOrder };
+    const res = await DB.pinShared(ctx.me(), { kind: 'report', title, subtitle, content: shared, docId: existing || null, docData, isNewDoc: !existing });
+    state.A = null; state.dirty = false;
+    state.loaded = { title, subtitle, docId: res.docId, privateParts, fullOrder };
+    state.shared = { id: res.id, docId: res.docId, rev: 1, base: shared, by: (ctx.me() || {}).name, at: new Date() };
+    state.dirtyParts.clear(); state.orderDirty = false;
+    renderContent(shared);
+    updateToolbar(); setStamp();
+    ctx.toast(res.result === 'local' ? 'ثُبّتت النسخة على الجهاز وتظهر للمدرسين عند الاتصال' : 'ثُبّتت النسخة على الشاشة الرئيسية للمدرسين وحُفظت في الملفات المحفوظة', 'success');
+  } catch (e) {
+    ctx.toast('تعذر التثبيت: ' + (e.message || e), 'error');
+  } finally { if (btn) btn.disabled = false; }
+}
+
+/** المدير: إنهاء التعديل وحفظ النسخة النهائية في الملفات المحفوظة */
+async function finishShare() {
+  const sh = state.shared;
+  if (!sh || !ctx.isAdmin()) return;
+  if (!confirm('إنهاء التعديل؟\nتُحفظ النسخة بكل تعديلات المدرسين في «الملفات المحفوظة» وتختفي من شاشاتهم.')) return;
+  await saveShared();
+  if (state.dirtyParts.size || state.orderDirty) return ctx.toast('تعذر حفظ آخر التعديلات. تحقق من الاتصال ثم أعد المحاولة.', 'warning');
+  const saved = documentById(sh.docId) || {};
+  const priv = Object.keys(saved.privateParts || {}).length ? saved.privateParts : ((state.loaded && state.loaded.privateParts) || {});
+  const fullOrder = (saved.fullOrder && saved.fullOrder.length ? saved.fullOrder : (state.loaded && state.loaded.fullOrder)) || [];
+  state.finishing = true;
+  try {
+    const res = await DB.finishShared(ctx.me(), sh.id, (content) => {
+      const j = joinReport(content, priv, fullOrder);
+      return { content: j, privateParts: {}, fullOrder: j.order };
+    });
+    const final = joinReport(res.content, priv, fullOrder);
+    state.shared = null;
+    state.loaded = Object.assign({}, state.loaded, { privateParts: {}, fullOrder: final.order });
+    renderContent(final);
+    updateToolbar(); setStamp();
+    ctx.toast(`انتهى التعديل وحُفظت النسخة النهائية في الملفات المحفوظة${res.editors.length ? ` — عدّلها: ${editorsText(res.editors)}` : ''}`, 'success');
+  } catch (e) {
+    const m = String((e && e.message) || e);
+    ctx.toast(m === 'offline' ? 'إنهاء التعديل يحتاج اتصالاً بالإنترنت' : m === 'closed' ? 'هذه النسخة أُغلقت بالفعل' : 'تعذر إنهاء التعديل: ' + (e.code ? DB.translateError(e) : m), 'error');
+  } finally { state.finishing = false; }
+}
 
 /* ---------------- التصدير ---------------- */
 
@@ -772,7 +1111,7 @@ function download(bytes, name, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-const fileBase = () => `التقرير الشامل ${state.A.period.start === state.A.period.end ? state.A.period.start : `${state.A.period.shownStart} إلى ${state.A.period.end}`}`;
+const fileBase = () => state.loaded ? String(state.loaded.title || 'التقرير الشامل').replace(/[\\/:*?"<>|]+/g, '-') : `التقرير الشامل ${state.A.period.start === state.A.period.end ? state.A.period.start : `${state.A.period.shownStart} إلى ${state.A.period.end}`}`;
 
 function dataURLBytes(url) {
   const [head, b64] = url.split(',');
@@ -848,6 +1187,8 @@ function tableBlock(table) {
 }
 
 async function chartImage(wrap) {
+  const img = wrap.querySelector('img');
+  if (img && img.src.startsWith('data:')) return Object.assign(dataURLBytes(img.src), { w: img.naturalWidth || 760, h: img.naturalHeight || 300 });
   const canvas = wrap.querySelector('canvas');
   if (!canvas || !state.A) return null;
   // نرسم نسخة بعرض ثابت حتى يكون شكلها واحداً في كل الأجهزة
@@ -872,13 +1213,14 @@ async function reportModel() {
     blocks.push({ kind: 'heading', text: `${i + 1}. ${clean(sec.querySelector('.sec-title').textContent)}` });
     await walk(sec, blocks);
   }
-  const me = ctx.me() || {}, st = officeSettings();
+  const me = state.loaded ? { name: clean(((document.querySelector('.rd-signs > div span:last-child')) || {}).textContent || '') } : (ctx.me() || {});
+  const st = officeSettings();
   return {
     orientation: 'portrait',
     header: ORG,
     docLine: { ref: '', date: R.arDate(ctx.getLocalToday()) },
     title: 'التقرير الفني والإداري الشامل',
-    subtitle: `عن الفترة ${A.period.label}`,
+    subtitle: A ? `عن الفترة ${A.period.label}` : clean(($('report-period-text') || {}).textContent || (state.loaded && state.loaded.subtitle) || ''),
     sheetName: 'التقرير الشامل',
     blocks,
     signatures: [
@@ -961,6 +1303,7 @@ async function exportWord() {
 /** ملف Excel بكل بيانات التقرير التفصيلية (للمتابعة والتحليل) */
 async function exportExcel() {
   if (!isShown()) return ctx.toast('أنشئ التقرير أولاً', 'warning');
+  if (!state.A) return ctx.toast('ملف Excel يُنشأ من البيانات مباشرة: اضغط «تقرير جديد» لإنشائه', 'warning');
   const A = state.A, W = A.kpis.workingDays;
   const T = (columns, rows) => ({ kind: 'table', columns, rows: rows.map((cells, i) => ({ type: 'data', stripe: i % 2 === 1, cells: cells.map(v => ({ v })) })) });
   const students = [...state.data.students].sort((a, b) => b.days - a.days || String(a.name).localeCompare(String(b.name), 'ar'));

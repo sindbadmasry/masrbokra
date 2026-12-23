@@ -11,8 +11,10 @@ import {
   updatePassword, reauthenticateWithCredential, EmailAuthProvider, connectAuthEmulator,
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
-  query, where, onSnapshot, writeBatch, serverTimestamp, connectFirestoreEmulator
+  query, where, onSnapshot, writeBatch, serverTimestamp, connectFirestoreEmulator,
+  runTransaction, arrayUnion
 } from './vendor/firebase.js';
+import { merge3, contentBytes, MAX_SHARED_BYTES } from './sharedlogic.js';
 import { firebaseConfig, USERNAME_DOMAIN } from './firebase-config.js';
 
 export const isConfigured = !!firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith('PUT-');
@@ -460,3 +462,76 @@ export async function importBackup(backup) {
   await batchedSet(entries);
   return entries.length;
 }
+
+/* ---------------- النسخ المشتركة للتعديل (shared) ---------------- */
+
+/** النسخ المفتوحة للتعديل (يراها كل الأعضاء على الشاشة الرئيسية) */
+export const watchShared = (fn, e) => watch(query(collection(db, 'shared'), where('status', '==', 'open')), fn, e);
+
+const tooBig = (content) => {
+  if (contentBytes(content) > MAX_SHARED_BYTES) throw new Error('حجم النسخة أكبر من المسموح (حوالي 1 ميجابايت). احذف بعض الصور ثم أعد المحاولة.');
+};
+
+/**
+ * المدير يثبّت نسخة للتعديل: ينشئ النسخة المشتركة ويحفظها في الملفات المحفوظة (documents) بنفس الوقت.
+ * docData: بيانات سجل الملفات المحفوظة (جديد إن لم يُعطَ docId موجود)
+ */
+export async function pinShared(me, { kind, title, subtitle = '', content, docId, docData, isNewDoc }) {
+  tooBig(content);
+  const sref = doc(collection(db, 'shared'));
+  const dref = docId ? doc(db, 'documents', docId) : doc(collection(db, 'documents'));
+  const stamp = { updatedAt: serverTimestamp(), updatedBy: me.uid, updatedByName: me.name };
+  const result = await write(() => {
+    const b = writeBatch(db);
+    b.set(sref, {
+      kind, title, subtitle, content, docId: dref.id, rev: 1, status: 'open', editors: [],
+      createdBy: me.uid, createdByName: me.name, createdAt: serverTimestamp(), ...stamp
+    });
+    const meta = { sharing: 'open', sharedId: sref.id, ...stamp };
+    if (isNewDoc || !docId) b.set(dref, Object.assign({}, docData, meta, { createdBy: me.uid, createdByName: me.name, createdAt: serverTimestamp() }));
+    else b.update(dref, Object.assign({}, docData || {}, meta));
+    return b.commit();
+  }, 'pinShared', 8000);
+  return { id: sref.id, docId: dref.id, result };
+}
+
+/**
+ * حفظ تعديل على نسخة مشتركة مع دمجه بما حفظه الآخرون منذ أن بدأ المستخدم (يحتاج اتصالاً).
+ * يعيد { content, rev, conflicts, by } بعد الدمج.
+ */
+export async function saveShared(me, id, base, local) {
+  if (navigator.onLine === false) throw new Error('offline');
+  const r = doc(db, 'shared', id);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(r);
+    if (!snap.exists() || snap.data().status !== 'open') throw new Error('closed');
+    const remote = snap.data();
+    const { value, conflicts } = merge3(base, local, remote.content);
+    tooBig(value);
+    const rev = (remote.rev || 0) + 1;
+    tx.update(r, { content: value, rev, updatedAt: serverTimestamp(), updatedBy: me.uid, updatedByName: me.name, editors: arrayUnion(me.name) });
+    return { content: value, rev, conflicts };
+  });
+}
+
+/**
+ * المدير ينهي التعديل: يقرأ آخر نسخة، ويحفظها نهائياً في الملفات المحفوظة، ويغلق النسخة المشتركة.
+ * finalData(content, shared) تعيد بيانات سجل الملفات المحفوظة النهائية.
+ */
+export async function finishShared(me, id, finalData) {
+  if (navigator.onLine === false) throw new Error('offline');
+  const r = doc(db, 'shared', id);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(r);
+    if (!snap.exists()) throw new Error('closed');
+    const sh = snap.data();
+    const dref = doc(db, 'documents', sh.docId);
+    const data = finalData(sh.content, sh);
+    tx.update(dref, Object.assign(data, {
+      sharing: 'closed', sharedEditors: sh.editors || [], updatedAt: serverTimestamp(), updatedBy: me.uid, updatedByName: me.name
+    }));
+    tx.update(r, { status: 'closed', closedAt: serverTimestamp(), closedBy: me.uid, closedByName: me.name });
+    return { docId: sh.docId, content: sh.content, editors: sh.editors || [] };
+  });
+}
+

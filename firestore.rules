@@ -156,6 +156,20 @@ service cloud.firestore {
       allow delete: if isFinance();
     }
 
+    // نسخ التقارير والمستندات المثبتة للتعديل المشترك: المدير يثبّت وينهي،
+    // والأعضاء يعدّلون المحتوى فقط ما دامت النسخة مفتوحة
+    match /shared/{id} {
+      allow read: if isMember();
+      allow create: if isAdmin() && request.resource.data.status == 'open'
+        && request.resource.data.kind in ['report', 'document'] && request.resource.data.content is map;
+      allow update: if isAdmin() || (isMember() && resource.data.status == 'open'
+        && request.resource.data.status == 'open' && request.resource.data.content is map
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['content', 'rev', 'updatedAt', 'updatedBy', 'updatedByName', 'editors']));
+      allow delete: if isAdmin();
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

@@ -9,7 +9,7 @@
 import * as DB from './data.js';
 import { buildDashboard } from './logic.js';
 import * as F from './finance.js';
-import { initDocuments, setDocuments, mountDocuments, refreshDocuments, leaveDocuments } from './documents.js';
+import { initDocuments, setDocuments, mountDocuments, refreshDocuments, leaveDocuments, mountShared } from './documents.js';
 
 let ctx = null;   // أدوات مشتركة من app.js
 let me = null;    // المستخدم الحالي
@@ -60,7 +60,10 @@ export function initOffice(context) {
   initDocuments({
     esc, toast: ctx.toast, today, me: () => me, settings: () => S.settings || {}, employees: () => S.employees,
     programs: ctx.getPrograms, students: ctx.getStudents, activities: ctx.getActivities || (() => []),
-    registerActions: ctx.registerActions, openForm
+    registerActions: ctx.registerActions, openForm,
+    isAdmin: () => !!me && me.role === 'Admin', isFinance: () => isFinance(),
+    goHome: () => { UI.panel = 'home'; lastPanel = null; renderOffice(); window.scrollTo({ top: 0 }); },
+    openSavedReport: (r) => ctx.openSavedReport(r)
   });
   document.addEventListener('change', (e) => {
     const el = e.target.closest('[data-of-change]');
@@ -70,6 +73,14 @@ export function initOffice(context) {
     const el = e.target.closest('[data-of-input]');
     if (el) { UI[el.dataset.ofInput] = el.value; renderPanel(); }
   });
+}
+
+/** فتح مستند مشترك للتعديل (من الشاشة الرئيسية) */
+export function openSharedDoc(id) {
+  if (UI.panel === 'documents' || UI.panel === 'shared-doc') leaveDocuments();
+  UI.panel = 'shared-doc'; UI.sharedId = id; lastPanel = null;
+  ctx.switchView('office');
+  window.scrollTo({ top: 0 });
 }
 
 export function startOffice(user) {
@@ -255,7 +266,7 @@ function renderPanel() {
   if (!root || UI.panel === 'home') return renderOffice();
   const def = PANELS[UI.panel];
   if (!def || (!def.staff && !isFinance())) { UI.panel = 'home'; return renderOffice(); }
-  const tile = TILES.find(t => t.id === UI.panel);
+  const tile = TILES.find(t => t.id === UI.panel) || (def.title ? { title: def.title } : null);
   // شريط الأدوات يُرسم مرة عند فتح القسم حتى لا يفقد المستخدم موضع الكتابة
   const fresh = lastPanel !== UI.panel || !$('office-panel-body');
   if (fresh) {
@@ -283,6 +294,8 @@ const statusFilter = (key, list) => `<select class="input-field" data-of-change=
 const PANELS = {
   /* ---------- النماذج والمستندات (documents.js) ---------- */
   documents: { mount: (el) => mountDocuments(el), refresh: () => refreshDocuments() },
+  /* ---------- مستند ثبّته المدير للتعديل المشترك (لكل الأعضاء) ---------- */
+  'shared-doc': { staff: true, title: 'مستند مشترك للتعديل', mount: (el) => mountShared(el, UI.sharedId) },
 
   /* ---------- طلباتي ---------- */
   'my-requests': {
@@ -771,7 +784,7 @@ function slipHTML(l, month) {
 /* ================= الإجراءات ================= */
 
 const ACTIONS = {
-  'of-home': () => { if (UI.panel === 'documents') leaveDocuments(); UI.panel = 'home'; lastPanel = null; renderOffice(); window.scrollTo({ top: 0 }); },
+  'of-home': () => { if (UI.panel === 'documents' || UI.panel === 'shared-doc') leaveDocuments(); UI.panel = 'home'; lastPanel = null; renderOffice(); window.scrollTo({ top: 0 }); },
   'of-open': (el) => { UI.panel = el.dataset.panel; lastPanel = null; renderPanel(); window.scrollTo({ top: 0 }); },
 
   /* ----- الموظف ----- */

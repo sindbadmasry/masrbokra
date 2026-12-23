@@ -182,6 +182,32 @@ await t('النماذج والمستندات: للمالية فقط وبصيغة
 });
 await t('المحاسب لا يغير صلاحيات المستخدمين', () => assertFails(updateDoc(doc(finance, 'users/t1'), { role: 'Admin' })));
 
+// ---- النسخ المثبتة للتعديل المشترك ----
+const shared = { kind: 'report', title: 'تقرير', status: 'open', rev: 1, editors: [], content: { parts: { a: '<p>x</p>' }, order: ['a'] }, createdBy: 'a1' };
+const edit = (uid, extra = {}) => ({ content: { parts: { a: '<p>y</p>' }, order: ['a'] }, rev: 2, updatedBy: uid, updatedByName: 'م', editors: ['م'], ...extra });
+await t('المدير فقط يثبّت نسخة للتعديل', async () => {
+  await assertSucceeds(setDoc(doc(admin, 'shared/s1'), shared));
+  await assertFails(setDoc(doc(teacher, 'shared/s2'), shared));
+  await assertFails(setDoc(doc(finance, 'shared/s3'), shared));
+  await assertFails(setDoc(doc(admin, 'shared/s4'), { ...shared, kind: 'other' }));
+  await assertFails(setDoc(doc(admin, 'shared/s5'), { ...shared, status: 'closed' }));
+});
+await t('المدرس يقرأ النسخة ويعدّل محتواها باسمه فقط', async () => {
+  await assertSucceeds(getDocs(query(collection(teacher, 'shared'), where('status', '==', 'open'))));
+  await assertSucceeds(updateDoc(doc(teacher, 'shared/s1'), edit('t1')));
+  await assertFails(updateDoc(doc(teacher, 'shared/s1'), edit('a1')));
+  await assertFails(updateDoc(doc(teacher, 'shared/s1'), edit('t1', { title: 'تغيير' })));
+  await assertFails(updateDoc(doc(teacher, 'shared/s1'), edit('t1', { status: 'closed' })));
+  await assertFails(updateDoc(doc(teacher, 'shared/s1'), edit('t1', { content: 'نص' })));
+  await assertFails(deleteDoc(doc(teacher, 'shared/s1')));
+  await assertFails(getDocs(collection(anon, 'shared')));
+});
+await t('بعد إنهاء التعديل لا يعدّل المدرس', async () => {
+  await assertSucceeds(updateDoc(doc(admin, 'shared/s1'), { status: 'closed' }));
+  await assertFails(updateDoc(doc(teacher, 'shared/s1'), edit('t1')));
+  await assertSucceeds(deleteDoc(doc(admin, 'shared/s1')));
+});
+
 // ---- إيقاف الحساب ----
 await t('الحساب الموقوف يفقد الوصول', async () => {
   await assertSucceeds(updateDoc(doc(admin, 'users/t1'), { active: false }));

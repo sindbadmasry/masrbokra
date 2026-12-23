@@ -369,6 +369,69 @@ await A.click('[data-action="dc-back"]'); await wait(300);
 await openTile(T, 'my-requests').catch(() => {});
 ok('الموظف لا يرى قسم النماذج', !(await T.isVisible('[data-panel="documents"]')));
 
+/* ---------- تثبيت نسخة للمدرسين وإنهاء التعديل ---------- */
+const waitToast = (p, re, ms = 12000) => p.waitForFunction((src) => new RegExp(src).test(document.getElementById('toast').textContent), re.source, { timeout: ms }).then(() => true, () => false);
+const typeAtEnd = async (p, sel, text) => {
+  await p.$eval(sel, (el) => {
+    el.focus();
+    const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await p.keyboard.type(text);
+};
+await A.click('[data-action="of-home"]').catch(() => {});
+await A.click('[data-view="reports"]');
+await A.click('#tab-btn-general');
+await A.click('.report-builder [data-action="generate-report"]');
+await A.waitForSelector('#smart-report-container:not(.hidden)', { timeout: 15000 });
+ok('زر «تثبيت للمدرسين» للمدير', await A.isVisible('#rpt-share-btn') && (await A.textContent('#rpt-share-btn')).includes('تثبيت للمدرسين'));
+const hadFinance = await A.$('#sec-finance').then(Boolean);
+await A.click('#rpt-share-btn');
+ok('تثبيت التقرير', await waitToast(A, /ثُبّتت النسخة/), await toastText(A));
+ok('الزر يتحول إلى «إنهاء التعديل»', (await A.textContent('#rpt-share-btn')).includes('إنهاء التعديل'));
+await T.click('.nav-item[data-view="home"]');
+ok('التقرير يظهر على الشاشة الرئيسية للمدرس', await T.waitForSelector('#shared-home .sh-item', { timeout: 10000 }).then(() => true, () => false));
+await T.click('#shared-home .sh-item');
+await T.waitForSelector('#smart-report-container:not(.hidden) #smart-report-content', { timeout: 10000 });
+ok('المدرس يفتح التقرير قابلاً للتعديل', (await T.getAttribute('#smart-report-content', 'contenteditable')) === 'true' && await T.isVisible('#rpt-save-btn') && !(await T.isVisible('#rpt-share-btn')));
+ok('القسم المالي لا يُشارك مع المدرسين', !(await T.$('#sec-finance')), String(hadFinance));
+await typeAtEnd(T, '#sec-summary p', ' ملاحظة المدرس');
+await T.click('#rpt-save-btn');
+ok('المدرس يحفظ تعديله', await waitToast(T, /تم حفظ تعديلاتك|تم الحفظ/), await toastText(T));
+ok('تعديل المدرس يصل للمدير لحظياً', await A.waitForFunction(() => document.getElementById('smart-report-content').textContent.includes('ملاحظة المدرس'), null, { timeout: 10000 }).then(() => true, () => false));
+// المدير يعدل قسماً آخر في الوقت نفسه: يُدمج ولا يمحو تعديل المدرس
+await typeAtEnd(A, '#sec-recs :is(li, p)', ' توصية المدير');
+ok('تعديل المدير يُدمج ويصل للمدرس', await T.waitForFunction(() => document.getElementById('smart-report-content').textContent.includes('توصية المدير'), null, { timeout: 15000 }).then(() => true, () => false));
+ok('تعديل المدرس باقٍ بعد الدمج', (await T.textContent('#smart-report-content')).includes('ملاحظة المدرس'));
+await A.click('#rpt-share-btn');
+ok('إنهاء التعديل يحفظ النسخة النهائية', await waitToast(A, /انتهى التعديل/), await toastText(A));
+ok('النسخة النهائية فيها التعديلات والقسم المالي', (await A.textContent('#smart-report-content')).includes('ملاحظة المدرس') && (!hadFinance || !!(await A.$('#sec-finance'))));
+ok('المدرس يُبلَّغ بانتهاء التعديل وتختفي البطاقة', await waitToast(T, /أنهى المدير التعديل/) && await T.waitForSelector('#shared-home', { state: 'hidden', timeout: 10000 }).then(() => true, () => false));
+await openTile(A, 'documents'); await wait(500);
+ok('التقرير محفوظ في الملفات المحفوظة', (await A.textContent('#office-panel-body')).includes('التقارير الشاملة المحفوظة'));
+await A.click('.dc-card [data-action="dc-open"][data-id] >> nth=-1').catch(() => {});
+const repCard = await A.$$eval('.dc-card', cs => cs.filter(c => c.textContent.includes('التقرير الشامل') && c.querySelector('.dc-card-type .fa-file-contract')).length);
+ok('بطاقة التقرير المحفوظ', repCard >= 1);
+
+// مستند من النماذج
+await openTile(A, 'documents'); await wait(300);
+await A.click('[data-action="dc-new"][data-type="budget"]');
+await A.fill('[data-bind="meta.project"]', 'مشروع مشترك');
+await A.click('[data-action="dc-share"]');
+ok('تثبيت مستند للمدرسين', await waitToast(A, /ثُبّت المستند/), await toastText(A));
+await T.click('.nav-item[data-view="home"]');
+await T.waitForSelector('#shared-home .sh-item', { timeout: 10000 }).catch(() => {});
+await T.click('#shared-home .sh-item');
+ok('المدرس يفتح المستند في المحرر', await T.waitForSelector('[data-bind="cell.main.0.0.item"]', { timeout: 10000 }).then(() => true, () => false));
+await T.fill('[data-bind="cell.main.0.0.item"]', 'أدوات المدرس');
+ok('حفظ تلقائي لتعديل المدرس', await T.waitForFunction(() => /نسخة مشتركة — محفوظة/.test(document.getElementById('dc-status').textContent), null, { timeout: 10000 }).then(() => true, () => false), await T.textContent('#dc-status').catch(() => ''));
+ok('تعديل المدرس يظهر عند المدير', await A.waitForFunction(() => (document.querySelector('[data-bind="cell.main.0.0.item"]') || {}).value === 'أدوات المدرس', null, { timeout: 10000 }).then(() => true, () => false));
+await A.click('[data-action="dc-share"]');
+ok('إنهاء التعديل على المستند', await waitToast(A, /انتهى التعديل/), await toastText(A));
+await A.click('[data-action="dc-back"]'); await wait(500);
+ok('المستند المحفوظ فيه تعديل المدرس واسمه', /عدّله:/.test(await A.textContent('#office-panel-body')));
+ok('المدرس يخرج من المستند بعد الإنهاء', await waitToast(T, /أنهى المدير التعديل/));
+
 /* ---------- إعادة الفتح بدون إنترنت ---------- */
 await T.ctx.setOffline(true);
 await T.reload();

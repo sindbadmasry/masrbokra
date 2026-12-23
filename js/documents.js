@@ -19,6 +19,7 @@ import {
 import { buildDocx, buildXlsx } from './ooxml.js';
 import { lessonSections, aggregatePerformance, issuesOverall, rankedText } from './perflogic.js';
 import { count } from './reportlogic.js';
+import { editorsText } from './sharedlogic.js';
 
 let api = null;          // أدوات من office.js
 let rows = [];           // المستندات المحفوظة والنماذج الخاصة (لحظياً)
@@ -30,8 +31,11 @@ const UI = {
   undo: [], redo: [], lastBind: null, lastAt: 0,
   open: {},              // حالة صناديق اللوحة الجانبية (مفتوح / مطوي)
   cols: {},              // لوحات تخصيص الأعمدة المفتوحة (لكل جدول)
-  focus: readFocus()     // وضع التركيز: إخفاء اللوحة الجانبية لتوسيع الورقة (الشاشات الكبيرة)
+  focus: readFocus(),    // وضع التركيز: إخفاء اللوحة الجانبية لتوسيع الورقة (الشاشات الكبيرة)
+  shared: null,          // نسخة مشتركة للتعديل مع المدرسين: { id, docId, rev, base, by, at }
+  finishing: false
 };
+let sharedList = [];     // النسخ المفتوحة للتعديل (لحظياً)
 let saveTimer = null;
 let previewTimer = null;
 let host = null;
@@ -67,6 +71,129 @@ export function initDocuments(a) {
   if (mq.addEventListener) mq.addEventListener('change', onMq); else mq.addListener(onMq);
 }
 
+/** سجل من الملفات المحفوظة (للتقرير الشامل: القسم المالي الخاص) */
+export const documentById = (id) => rows.find(r => r._id === id) || null;
+
+const toDate = (ts) => (ts && ts.toDate ? ts.toDate() : null);
+const sharedPayload = (d) => {
+  const out = payload(d);
+  delete out.sharing; delete out.sharedId; delete out.sharedEditors; delete out.updatedByName;
+  return out;
+};
+
+/** النسخ المشتركة المفتوحة: تطبيق تعديلات الآخرين على المستند المفتوح، أو إغلاقه إن أنهاه المدير */
+export function setSharedDocs(list) {
+  sharedList = list;
+  const sh = UI.shared;
+  if (sh) {
+    const rec = sharedList.find(r => r._id === sh.id);
+    if (!rec) { if (!UI.finishing) sharedClosed(); }
+    else if ((rec.rev || 0) > sh.rev && !UI.saving) {
+      if (UI.dirty) save();
+      else {
+        Object.assign(sh, { rev: rec.rev, base: rec.content, by: rec.updatedByName, at: toDate(rec.updatedAt) });
+        UI.doc = clone(rec.content);
+        if (mounted() && UI.mode === 'edit') renderEditorKeepScroll();
+      }
+    } else if (mounted() && UI.mode === 'edit') syncBar();
+  }
+  if (mounted() && UI.mode === 'list') renderList();
+}
+
+function sharedClosed() {
+  const sh = UI.shared;
+  if (!sh) return;
+  UI.shared = null;
+  UI.dirty = false;
+  api.toast('أنهى المدير التعديل على هذا المستند وحُفظت النسخة النهائية', 'warning');
+  if (api.isFinance()) { UI.id = sh.docId; if (mounted() && UI.mode === 'edit') renderEditorKeepScroll(); }
+  else { leaveDocuments(); api.goHome(); }
+}
+
+/** فتح نسخة مشتركة في المحرر (المدرسون من الشاشة الرئيسية، والمدير من الملفات المحفوظة) */
+function openShared(rec) {
+  flushSave();
+  const doc = clone(rec.content);
+  Object.assign(UI, { doc, id: rec.docId, mode: 'edit', view: 'edit', dirty: false, saving: false, local: false, undo: [], redo: [], lastBind: null, open: {}, cols: {} });
+  UI.shared = { id: rec._id, docId: rec.docId, rev: rec.rev || 0, base: rec.content, by: rec.updatedByName, at: toDate(rec.updatedAt) };
+  renderEditor();
+  window.scrollTo({ top: 0 });
+}
+
+/** يُستدعى من office.js: قسم «مستند مشترك للتعديل» */
+export function mountShared(el, id) {
+  host = el;
+  const rec = sharedList.find(r => r._id === id);
+  if (UI.shared && UI.shared.id === id && UI.doc) { renderEditor(); return; }
+  if (!rec) { host.innerHTML = '<div class="dc-empty"><i class="fas fa-circle-check"></i><b>انتهى التعديل على هذا المستند</b>أنهاه المدير وحُفظت النسخة النهائية.</div>'; return; }
+  openShared(rec);
+}
+
+/** المدير: تثبيت المستند على الشاشة الرئيسية للمدرسين */
+async function pinDocument() {
+  if (!api.isAdmin() || !UI.doc || UI.shared) return;
+  if (isTpl(UI.doc)) return api.toast('هذا نموذج من «نماذجي». أنشئ منه مستنداً ثم ثبّته للمدرسين.', 'warning');
+  if (!confirm('تثبيت هذا المستند على الشاشة الرئيسية للمدرسين ليعدّلوه؟\nيبقى في «الملفات المحفوظة»، وتُحفظ فيه كل تعديلاتهم عند «إنهاء التعديل».')) return;
+  UI.dirty = true;
+  await save();
+  if (UI.dirty || !UI.id) return api.toast('تعذر حفظ المستند قبل تثبيته', 'error');
+  const t = tplOf(UI.doc);
+  const content = sharedPayload(UI.doc);
+  try {
+    const res = await DB.pinShared(api.me(), { kind: 'document', title: titleOf(t, UI.doc), subtitle: t.name, content, docId: UI.id });
+    UI.shared = { id: res.id, docId: res.docId, rev: 1, base: content, by: api.me().name, at: new Date() };
+    renderEditorKeepScroll();
+    api.toast(res.result === 'local' ? 'ثُبّت المستند على الجهاز ويظهر للمدرسين عند الاتصال' : 'ثُبّت المستند على الشاشة الرئيسية للمدرسين', 'success');
+  } catch (e) { api.toast('تعذر التثبيت: ' + (e.message || e), 'error'); }
+}
+
+/** المدير: إنهاء التعديل وحفظ النسخة بكل التعديلات في الملفات المحفوظة */
+async function finishDocument() {
+  const sh = UI.shared;
+  if (!sh || !api.isAdmin()) return;
+  if (!confirm('إنهاء التعديل؟\nتُحفظ النسخة بكل تعديلات المدرسين في «الملفات المحفوظة» وتختفي من شاشاتهم.')) return;
+  if (UI.dirty) await save();
+  if (UI.dirty) return api.toast('تعذر حفظ آخر التعديلات. تحقق من الاتصال ثم أعد المحاولة.', 'warning');
+  UI.finishing = true;
+  try {
+    const res = await DB.finishShared(api.me(), sh.id, (content) => clone(content));
+    UI.shared = null;
+    UI.doc = Object.assign(clone(res.content), { sharing: 'closed', sharedEditors: res.editors });
+    UI.id = res.docId;
+    renderEditorKeepScroll();
+    api.toast(`انتهى التعديل وحُفظت النسخة النهائية${res.editors.length ? ` — عدّلها: ${editorsText(res.editors)}` : ''}`, 'success');
+  } catch (e) {
+    const m = String((e && e.message) || e);
+    api.toast(m === 'offline' ? 'إنهاء التعديل يحتاج اتصالاً بالإنترنت' : 'تعذر إنهاء التعديل: ' + (e.code ? DB.translateError(e) : m), 'error');
+  } finally { UI.finishing = false; }
+}
+
+/** حفظ تعديل على النسخة المشتركة مع دمجه بتعديلات الآخرين */
+async function saveSharedDoc() {
+  const sh = UI.shared;
+  const local = sharedPayload(UI.doc);
+  UI.dirty = false; UI.saving = true; syncBar();
+  try {
+    const res = await DB.saveShared(api.me(), sh.id, sh.base, local);
+    if (UI.shared !== sh) return;
+    Object.assign(sh, { rev: res.rev, base: res.content, by: api.me().name, at: new Date() });
+    UI.local = false;
+    // تعديلات الآخرين المدمجة تظهر فوراً (إن لم يبدأ المستخدم تعديلاً جديداً أثناء الحفظ)
+    if (!UI.dirty && JSON.stringify(res.content) !== JSON.stringify(local)) {
+      UI.doc = clone(res.content);
+      renderEditorKeepScroll();
+    }
+  } catch (e) {
+    if (UI.shared !== sh) return;
+    const m = String((e && e.message) || e);
+    if (m === 'closed') { sharedClosed(); return; }
+    UI.dirty = true;
+    if (m !== 'offline') api.toast('تعذر الحفظ: ' + (e.code ? DB.translateError(e) : m), 'error');
+  } finally {
+    UI.saving = false; syncBar();
+  }
+}
+
 export function setDocuments(list) {
   rows = list;
   if (!mounted()) return;
@@ -81,7 +208,7 @@ export function mountDocuments(el) {
 export function refreshDocuments() { if (UI.mode === 'list' && mounted()) renderList(); }
 
 /** مغادرة القسم: حفظ أي تعديل معلق */
-export function leaveDocuments() { flushSave(); UI.mode = 'list'; UI.doc = null; UI.id = null; UI.undo = []; UI.redo = []; }
+export function leaveDocuments() { flushSave(); UI.mode = 'list'; UI.doc = null; UI.id = null; UI.undo = []; UI.redo = []; UI.shared = null; }
 
 /* =========================================================
    المكتبة: النماذج، نماذجي، والمستندات المحفوظة
@@ -148,6 +275,7 @@ function renderList() {
   const myList = mine
     .filter(r => (UI.cat === 'mine' || inCat(tplCat(r))) && (!q || norm(tplSearchText(r)).includes(q)))
     .sort((a, b) => tplName(a).localeCompare(tplName(b), 'ar'));
+  const reports = UI.cat ? [] : rows.filter(r => r.type === 'smart-report' && (!q || norm(`${r.title} ${r.subtitle}`).includes(q))).sort(SORTS.recent);
   const tpls = UI.cat === 'mine' ? [] : TEMPLATES.filter(t => inCat(t.category) && (!q || norm(`${t.name} ${t.desc}`).includes(q)));
   const month = api.today().slice(0, 7);
   const monthCount = docs.filter(r => { const d = new Date(updatedMillis(r)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` === month; }).length;
@@ -201,6 +329,10 @@ function renderList() {
         </div>
         ${list.length ? `<div class="dc-cards">${list.map(docCard).join('')}</div>` : emptyHTML(docs.length)}
       </section>
+      ${reports.length ? `<section>
+        <h4 class="dc-sec-title"><i class="fas fa-file-contract"></i> التقارير الشاملة المحفوظة <em>${reports.length}</em><small>نسخ ثُبّتت للمدرسين — افتحها للطباعة أو التصدير إلى Word</small></h4>
+        <div class="dc-cards">${reports.map(reportCard).join('')}</div>
+      </section>` : ''}
     </div>`;
 }
 
@@ -253,6 +385,7 @@ function docCard(r) {
       <span class="dc-card-date" title="${esc(when.toLocaleString('ar-EG-u-nu-latn'))}">${esc(relTime(when))}</span>
     </div>
     <a href="#" class="dc-card-title" data-action="dc-open" data-id="${esc(r._id)}">${esc(titleOf(t, r))}</a>
+    ${sharedBadge(r)}
     ${sub ? `<div class="dc-card-sub">${esc(sub)}</div>` : ''}
     ${fig ? `<div class="dc-card-fig"><span>${esc(fig.label)}</span><b>${esc(fig.value)}</b></div>` : ''}
     <div class="dc-card-foot">
@@ -271,6 +404,33 @@ function docCard(r) {
             <button data-action="dc-delete" data-id="${esc(r._id)}" class="danger"><i class="fas fa-trash-can"></i> حذف</button>
           </div>
         </details>
+      </span>
+    </div>
+  </article>`;
+}
+
+function sharedBadge(r) {
+  if (r.sharing === 'open' && sharedList.some(x => x._id === r.sharedId)) return '<span class="dc-shared-badge"><i class="fas fa-users"></i> مثبّت للمدرسين — قيد التعديل</span>';
+  if (r.sharedEditors && r.sharedEditors.length) return `<span class="dc-shared-badge done"><i class="fas fa-user-pen"></i> عدّله: ${esc(editorsText(r.sharedEditors))}</span>`;
+  return '';
+}
+
+/** بطاقة تقرير شامل محفوظ */
+function reportCard(r) {
+  const when = new Date(updatedMillis(r));
+  return `<article class="dc-card" style="--c:#0f4a96">
+    <div class="dc-card-top">
+      <span class="dc-card-type"><i class="fas fa-file-contract"></i> التقرير الشامل</span>
+      <span class="dc-card-date">${esc(relTime(when))}</span>
+    </div>
+    <a href="#" class="dc-card-title" data-action="dc-open" data-id="${esc(r._id)}">${esc(r.title || 'التقرير الشامل')}</a>
+    ${r.subtitle ? `<div class="dc-card-sub">${esc(r.subtitle)}</div>` : ''}
+    ${sharedBadge(r)}
+    <div class="dc-card-foot">
+      <span class="dc-card-by" title="آخر تعديل"><i class="fas fa-user-pen"></i> ${esc(r.updatedByName || r.createdByName || '—')}</span>
+      <span class="dc-card-actions">
+        ${iconBtn('dc-open', 'fa-eye', 'فتح (طباعة و Word)', r._id)}
+        ${iconBtn('dc-delete', 'fa-trash-can', 'حذف', r._id, 'danger')}
       </span>
     </div>
   </article>`;
@@ -310,7 +470,9 @@ function openEditor(doc, id) {
 }
 
 function statusHTML() {
+  if (UI.shared && UI.dirty && !navigator.onLine) return '<i class="fas fa-wifi"></i> غير متصل — يُحفظ عند عودة الإنترنت';
   if (UI.saving) return '<i class="fas fa-circle-notch fa-spin"></i> جارٍ الحفظ...';
+  if (UI.shared && !UI.dirty) return `<i class="fas fa-users"></i> نسخة مشتركة — محفوظة${UI.shared.by ? ` · آخر حفظ: ${esc(UI.shared.by)}` : ''}`;
   if (UI.dirty) return '<i class="fas fa-pen"></i> تعديلات غير محفوظة';
   if (UI.id && UI.local) return '<i class="fas fa-cloud-arrow-up"></i> محفوظ على الجهاز (يُرفع عند الاتصال)';
   if (UI.id) return '<i class="fas fa-circle-check"></i> محفوظ';
@@ -326,6 +488,9 @@ function renderEditor() {
   host.innerHTML = `
     <div class="dc-editor">
       ${barHTML(t, d)}
+      ${UI.shared ? `<div class="dc-tplbar shared"><i class="fas fa-users"></i><div><b>نسخة مشتركة للتعديل</b><span>${api.isAdmin()
+    ? 'مثبتة على الشاشة الرئيسية للمدرسين. تُدمج تعديلات الجميع تلقائياً، واضغط «إنهاء التعديل» لحفظ النسخة النهائية.'
+    : 'ثبّتها المدير لتعدّلها. تُحفظ تعديلاتك تلقائياً وتُدمج مع تعديلات زملائك.'}</span></div></div>` : ''}
       ${isTpl(d) ? `<div class="dc-tplbar"><i class="fas fa-bookmark"></i><div><b>أنت تعدّل نموذجاً من «نماذجي»</b><span>ما تكتبه وتخصصه هنا يظهر في كل مستند جديد يُنشأ منه، ولا تتأثر المستندات السابقة.</span></div><button class="dc-btn primary" data-action="dc-tpl-use"><i class="fas fa-file-circle-plus"></i><span>إنشاء مستند منه</span></button></div>` : ''}
       <div class="dc-work${UI.view === 'preview' ? ' is-preview' : ''}${UI.focus ? ' is-focus' : ''}">
         <aside class="dc-side" aria-label="خصائص المستند">${sideHTML(t, d)}</aside>
@@ -350,10 +515,13 @@ function barHTML(t, d) {
       <button class="dc-ib" data-action="dc-undo" title="تراجع (Ctrl+Z)" aria-label="تراجع" ${UI.undo.length ? '' : 'disabled'}><i class="fas fa-rotate-right"></i></button>
       <button class="dc-ib" data-action="dc-redo" title="إعادة (Ctrl+Y)" aria-label="إعادة" ${UI.redo.length ? '' : 'disabled'}><i class="fas fa-rotate-left"></i></button>
       <button class="dc-btn primary" data-action="dc-save" title="حفظ (Ctrl+S)"><i class="fas fa-floppy-disk"></i><span>حفظ</span></button>
+      ${api.isAdmin() && !tpl ? (UI.shared
+    ? '<button class="dc-btn share on" data-action="dc-share" title="حفظ النسخة بكل تعديلات المدرسين في الملفات المحفوظة وإنهاء التعديل"><i class="fas fa-flag-checkered"></i><span>إنهاء التعديل</span></button>'
+    : '<button class="dc-btn share" data-action="dc-share" title="تثبيت المستند على الشاشة الرئيسية للمدرسين لتعديله"><i class="fas fa-thumbtack"></i><span>تثبيت للمدرسين</span></button>') : ''}
       <button class="dc-btn" data-action="dc-print" title="طباعة أو حفظ PDF (Ctrl+P)"><i class="fas fa-print"></i><span>طباعة</span></button>
       <button class="dc-btn word" data-action="dc-word" title="تصدير إلى Word"><i class="fas fa-file-word"></i><span>Word</span></button>
       <button class="dc-btn excel" data-action="dc-excel" title="تصدير إلى Excel"><i class="fas fa-file-excel"></i><span>Excel</span></button>
-      <details class="dc-more">
+      <details class="dc-more" ${UI.shared ? 'hidden' : ''}>
         <summary class="dc-ib" title="المزيد" aria-label="المزيد"><i class="fas fa-ellipsis-vertical"></i></summary>
         <div class="dc-menu">
           ${d.type === 'payroll-sheet' && !tpl ? '<button data-action="dc-next-month"><i class="fas fa-calendar-plus"></i> كشف الشهر التالي</button>' : ''}
@@ -1253,6 +1421,7 @@ function payload(d) {
 async function save() {
   clearTimeout(saveTimer);
   if (!UI.doc || !UI.dirty) return;
+  if (UI.shared) return saveSharedDoc();
   const data = payload(UI.doc);
   const isNew = !UI.id;
   const id = UI.id || DB.newId('documents');
@@ -1665,7 +1834,10 @@ const ACTIONS = {
   'dc-open': (el, e) => {
     if (e) e.preventDefault();
     const r = rows.find(x => x._id === el.dataset.id);
-    if (r) openEditor(clone(r), r._id);
+    if (r && r.type === 'smart-report') { api.openSavedReport(r); return; }
+    const live = r && r.sharing === 'open' && sharedList.find(x => x._id === r.sharedId);
+    if (live) openShared(live);
+    else if (r) openEditor(clone(r), r._id);
   },
   'dc-from-tpl': (el) => {
     const r = rows.find(x => x._id === el.dataset.id);
@@ -1680,7 +1852,15 @@ const ACTIONS = {
     api.toast(`مستند جديد من نموذج «${tplName(src)}»`, 'success');
   },
   'dc-save-tpl': (el) => { const src = docFor(el); if (src) saveAsTemplate(src); },
-  'dc-back': () => { flushSave(); UI.mode = 'list'; UI.doc = null; UI.id = null; UI.undo = []; UI.redo = []; renderList(); window.scrollTo({ top: 0 }); },
+  'dc-share': () => (UI.shared ? finishDocument() : pinDocument()),
+  'dc-back': () => {
+    if (UI.shared || !api.isFinance()) {
+      leaveDocuments();
+      if (!api.isFinance()) return api.goHome();
+      renderList(); window.scrollTo({ top: 0 }); return;
+    }
+    flushSave(); UI.mode = 'list'; UI.doc = null; UI.id = null; UI.undo = []; UI.redo = []; renderList(); window.scrollTo({ top: 0 });
+  },
   'dc-cat': (el) => { UI.cat = el.dataset.cat || ''; renderList(); },
   'dc-clear': () => { UI.q = ''; UI.cat = ''; renderList(); },
   'dc-focus': () => {
@@ -1729,7 +1909,8 @@ const ACTIONS = {
     const id = (el.dataset && el.dataset.id) || UI.id;
     const r = rows.find(x => x._id === id) || UI.doc;
     if (!id || !r) return;
-    const msg = isTpl(r) ? `حذف النموذج "${tplName(r)}" من «نماذجي»؟\nالمستندات التي أُنشئت منه لن تتأثر.` : `حذف المستند "${titleOf(tplOf(r), r)}" نهائياً؟`;
+    if (r.sharing === 'open' && sharedList.some(x => x._id === r.sharedId)) return api.toast('هذا المستند مثبّت للمدرسين. اضغط «إنهاء التعديل» أولاً ثم احذفه.', 'warning');
+    const msg = r.type === 'smart-report' ? `حذف "${r.title || 'التقرير الشامل'}" من الملفات المحفوظة نهائياً؟` : isTpl(r) ? `حذف النموذج "${tplName(r)}" من «نماذجي»؟\nالمستندات التي أُنشئت منه لن تتأثر.` : `حذف المستند "${titleOf(tplOf(r), r)}" نهائياً؟`;
     if (!confirm(msg)) return;
     clearTimeout(saveTimer);
     await DB.officeBatch(api.me(), [{ op: 'delete', col: 'documents', id }], 'deleteDocument');

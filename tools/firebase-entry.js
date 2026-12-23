@@ -9,5 +9,6 @@ export {
 export {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
-  query, where, onSnapshot, writeBatch, serverTimestamp, connectFirestoreEmulator
+  query, where, onSnapshot, writeBatch, serverTimestamp, connectFirestoreEmulator,
+  runTransaction, arrayUnion
 } from 'firebase/firestore';

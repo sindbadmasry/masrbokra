@@ -99,6 +99,8 @@
         </div>
       </div>
 
+      <div id="shared-home" class="hidden"></div>
+
       <div class="card">
         <div class="form-grid">
         <div class="form-section sec-date">
@@ -305,8 +307,10 @@
         <div id="report-controls" class="report-toolbar no-print hidden">
           <span class="rt-status" id="report-stamp"></span>
           <div class="rt-actions">
-            <button class="btn btn-outline btn-sm" data-action="generate-report" title="إعادة إنشاء التقرير بآخر البيانات"><i class="fas fa-rotate"></i> تحديث</button>
+            <button class="btn btn-outline btn-sm" data-action="generate-report" id="rpt-regen-btn" title="إعادة إنشاء التقرير بآخر البيانات"><i class="fas fa-rotate"></i> تحديث</button>
             <button class="btn btn-outline btn-sm" data-action="toggle-edit" id="edit-mode-btn"><i class="fas fa-pen"></i> تعديل يدوي</button>
+            <button class="btn btn-primary btn-sm hidden" data-action="report-shared-save" id="rpt-save-btn" title="حفظ تعديلاتك ودمجها مع تعديلات الآخرين"><i class="fas fa-floppy-disk"></i> حفظ</button>
+            <button class="btn btn-outline btn-sm hidden" data-action="report-share" id="rpt-share-btn"><i class="fas fa-thumbtack"></i> تثبيت للمدرسين</button>
             <button class="btn btn-outline btn-sm" data-action="report-excel" title="بيانات التقرير التفصيلية"><i class="fas fa-file-excel"></i> Excel</button>
             <button class="btn btn-outline btn-sm" data-action="report-word"><i class="fas fa-file-word"></i> Word</button>
             <button class="btn btn-primary btn-sm" data-action="print-report" title="طباعة أو حفظ PDF"><i class="fas fa-print"></i> طباعة / PDF</button>
