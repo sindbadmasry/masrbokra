@@ -221,7 +221,7 @@ async function generate() {
 }
 
 function renderPaper() {
-  const A = state.A, me = ctx.me() || {}, st = officeSettings();
+  const A = state.A, st = officeSettings();
   $('smart-report-container').innerHTML = `
     ${letterheadHTML({ header: ORG })}
     <div class="rd-title">
@@ -229,7 +229,6 @@ function renderPaper() {
       <p class="rd-period" id="report-period-text">عن الفترة ${esc(A.period.label)}</p>
       <div class="rd-meta">
         <span><i class="far fa-calendar"></i> تاريخ الإصدار: ${esc(R.arDate(ctx.getLocalToday()))}</span>
-        ${me.name ? `<span><i class="far fa-user"></i> أعده: ${esc(me.name)}</span>` : ''}
       </div>
     </div>
     <nav class="rd-toc" id="rd-toc" aria-label="محتويات التقرير"></nav>
@@ -237,7 +236,7 @@ function renderPaper() {
       ${SECTIONS.filter(s => !s.finance || (state.fin && state.fin.used)).map(s => sectionHTML(s.key)).join('')}
     </div>
     <div class="rd-signs">
-      <div><b>أعده</b><span class="line"></span><span>${esc(me.name || '')}</span></div>
+      <div><b>أعده</b><span class="line"></span><span></span></div>
       <div><b>مدير الجمعية</b><span class="line"></span><span></span></div>
       <div><b>يعتمد، رئيس مجلس الإدارة</b><span class="line"></span><span>${esc(st.chairman || '')}</span></div>
     </div>
@@ -1207,7 +1206,6 @@ async function reportModel() {
     blocks.push({ kind: 'heading', text: `${i + 1}. ${clean(sec.querySelector('.sec-title').textContent)}` });
     await walk(sec, blocks);
   }
-  const me = state.loaded ? { name: clean(((document.querySelector('.rd-signs > div span:last-child')) || {}).textContent || '') } : (ctx.me() || {});
   const st = officeSettings();
   return {
     orientation: 'portrait',
@@ -1218,7 +1216,7 @@ async function reportModel() {
     sheetName: 'التقرير الشامل',
     blocks,
     signatures: [
-      { label: 'أعده', name: me.name || '' },
+      { label: 'أعده', name: '' },
       { label: 'مدير الجمعية', name: '' },
       { label: 'يعتمد، رئيس مجلس الإدارة', name: st.chairman || '' }
     ],
