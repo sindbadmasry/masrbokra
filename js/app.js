@@ -325,7 +325,9 @@ function recompute() {
     }
   }
   $('report-period-text').textContent = `تقرير عن الفترة: ${start} إلى: ${end}`;
-  $('report-period-chip').textContent = `الفترة: من ${fmtDate(start)} إلى ${fmtDate(end)} — ${data.workingDays} يوم نشاط`;
+  $('report-period-chip').textContent = start === end ? `تقرير يوم ${shortDate(start)}` : `الفترة من ${shortDate(start)} إلى ${shortDate(end)}`;
+  renderKpis(data);
+  markPreset();
   updateOfflineBanner();
   showLoader(false);
 }
@@ -1178,17 +1180,52 @@ function filterTable(inputId, tableId) {
   });
 }
 
+function shortDate(iso) {
+  const [y, m, d] = String(iso || '').split('-');
+  return y && m && d ? `${+d}/${+m}/${y}` : '-';
+}
+
+function renderKpis(d) {
+  const st = d.students || [];
+  const total = st.reduce((a, s) => a + (s.days || 0), 0);
+  const progs = (d.programs || []).filter(p => p.days > 0).length;
+  const items = [
+    ['fa-calendar-check', d.workingDays || 0, 'يوم نشاط', 'blue'],
+    ['fa-user-check', st.length, 'طالب حضر', 'green'],
+    ['fa-list-check', total, 'إجمالي الحضور', 'violet'],
+    ['fa-layer-group', progs, 'برنامج نُفّذ', 'orange']
+  ];
+  $('report-kpis').innerHTML = items.map(([i, v, l, c]) => `<div class="kpi ${c}"><i class="fas ${i}"></i><div><b>${esc(v.toLocaleString('en-US'))}</b><span>${l}</span></div></div>`).join('');
+}
+
+function presetRanges() {
+  const now = new Date(), t = getLocalToday();
+  return {
+    today: [t, t],
+    month: [toISODate(new Date(now.getFullYear(), now.getMonth(), 1)), toISODate(new Date(now.getFullYear(), now.getMonth() + 1, 0))],
+    last: [toISODate(new Date(now.getFullYear(), now.getMonth() - 1, 1)), toISODate(new Date(now.getFullYear(), now.getMonth(), 0))],
+    all: [ALL_TIME_START, t]
+  };
+}
+
+function markPreset() {
+  const s = $('report-start-date').value, e = $('report-end-date').value, r = presetRanges();
+  document.querySelectorAll('.period-seg [data-preset]').forEach(b => {
+    const [a, z] = r[b.dataset.preset];
+    const on = a === s && z === e;
+    b.classList.toggle('active', on); b.setAttribute('aria-pressed', on);
+  });
+}
+
 function setRange(start, end) {
   $('report-start-date').value = start;
   $('report-end-date').value = end;
 }
-function setFilterToToday() { const t = getLocalToday(); setRange(t, t); fetchDashboard(); }
-function setFilterToMonth() {
-  const now = new Date();
-  setRange(toISODate(new Date(now.getFullYear(), now.getMonth(), 1)), toISODate(new Date(now.getFullYear(), now.getMonth() + 1, 0)));
-  fetchDashboard();
-}
-function setFilterAllTime() { setRange(ALL_TIME_START, getLocalToday()); fetchDashboard(); }
+function applyPreset(name) { setRange(...presetRanges()[name]); markPreset(); fetchDashboard(); }
+function setFilterToToday() { applyPreset('today'); }
+function setFilterToMonth() { applyPreset('month'); }
+function setFilterLastMonth() { applyPreset('last'); }
+function setFilterAllTime() { applyPreset('all'); }
 function applyDateFilter() {
   const s = $('report-start-date').value, e = $('report-end-date').value;
   if (s && e && s > e) return toast('تاريخ البداية بعد تاريخ النهاية', 'warning');
@@ -1550,6 +1587,7 @@ const ACTIONS = {
   'filter-today': setFilterToToday,
   'filter-month': setFilterToMonth,
   'filter-all-time': setFilterAllTime,
+  'filter-last-month': setFilterLastMonth,
   'apply-date-filter': applyDateFilter,
   'export-students': exportStudents,
   'export-absence': exportAbsence,
@@ -1584,6 +1622,12 @@ const ACTIONS = {
 };
 
 function bindEvents() {
+  // تغيير التاريخ يطبّق الفترة مباشرة (بدون زر "تطبيق")
+  let rangeTimer = null;
+  ['report-start-date', 'report-end-date'].forEach(id => $(id).addEventListener('change', () => {
+    clearTimeout(rangeTimer);
+    rangeTimer = setTimeout(() => { markPreset(); applyDateFilter(); }, 250);
+  }));
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-action]');
     if (el && ACTIONS[el.dataset.action]) {

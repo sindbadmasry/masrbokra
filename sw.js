@@ -1,5 +1,5 @@
 // غيّر رقم الإصدار عند أي تحديث للملفات ليتم مسح الكاش القديم
-const CACHE_NAME = 'masrbokra-v8.3';
+const CACHE_NAME = 'masrbokra-v8.4';
 const RUNTIME_CACHE = 'masrbokra-runtime-v1';
 
 // ملفات التطبيق الأساسية ليعمل بدون إنترنت
