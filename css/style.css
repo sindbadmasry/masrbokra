@@ -1335,7 +1335,7 @@ select.dc-fi { cursor: pointer; }
 .rd-add-photo { margin-top: 10px; background: none; border: 1px dashed #94a3b8; color: var(--text-muted); border-radius: 10px; padding: 6px 12px; font-family: inherit; font-weight: 700; font-size: 12.5px; cursor: pointer; }
 .rd-add-photo:hover { color: var(--primary); border-color: var(--primary); }
 
-.rd-signs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 42px; text-align: center; break-inside: avoid; }
+.rd-signs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; margin-top: 42px; text-align: center; break-inside: avoid; }
 .rd-signs b { display: block; font-size: 13.5px; color: var(--doc-navy); margin-bottom: 44px; }
 .rd-signs .line { display: block; border-top: 1px dotted #64748b; width: 75%; margin: 0 auto 6px; }
 .rd-signs span:last-child { font-size: 13px; font-weight: 700; }

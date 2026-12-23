@@ -236,7 +236,6 @@ function renderPaper() {
       ${SECTIONS.filter(s => !s.finance || (state.fin && state.fin.used)).map(s => sectionHTML(s.key)).join('')}
     </div>
     <div class="rd-signs">
-      <div><b>أعده</b><span class="line"></span><span></span></div>
       <div><b>مدير الجمعية</b><span class="line"></span><span></span></div>
       <div><b>يعتمد، رئيس مجلس الإدارة</b><span class="line"></span><span>${esc(st.chairman || '')}</span></div>
     </div>
@@ -1216,7 +1215,6 @@ async function reportModel() {
     sheetName: 'التقرير الشامل',
     blocks,
     signatures: [
-      { label: 'أعده', name: '' },
       { label: 'مدير الجمعية', name: '' },
       { label: 'يعتمد، رئيس مجلس الإدارة', name: st.chairman || '' }
     ],
