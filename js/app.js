@@ -365,7 +365,7 @@ function populateTeacherLists() {
   teachersCache = list;
 
   $('teacher-list-upward').innerHTML = list.map((t, i) =>
-    `<div class="teacher-option ${selected.has(t.uid) || selected.has(t.name) ? 'selected' : ''}" data-action="select-teacher" data-idx="${i}" role="option"><i class="fas fa-user-circle"></i> ${esc(t.name)}</div>`
+    `<button type="button" class="teacher-option ${selected.has(t.uid) || selected.has(t.name) ? 'selected' : ''}" data-action="select-teacher" data-idx="${i}" role="option"><span class="t-av">${esc(String(t.name || '?').trim().charAt(0))}</span><span class="t-name">${esc(t.name)}</span></button>`
   ).join('');
   updateTeacherLabel();
 
@@ -381,7 +381,8 @@ function getSelectedTeachers() {
 
 function updateTeacherLabel() {
   const sel = getSelectedTeachers();
-  $('teacher-dropdown-label').textContent = sel.length ? sel.map(t => t.name).join('، ') : 'اختر المدرسين...';
+  $('teacher-dropdown-label').textContent = sel.length ? `${sel.length} مختار` : 'اختر مدرساً واحداً على الأقل';
+  document.querySelectorAll('#teacher-list-upward .teacher-option').forEach(el => el.setAttribute('aria-selected', el.classList.contains('selected')));
 }
 
 /* ================= عرض البيانات ================= */
@@ -621,7 +622,7 @@ function appendStudentId(id) {
 
 function updateIdsCount() {
   const n = new Set(getIds()).size;
-  $('ids-count').textContent = n ? `(${n} طالب)` : '';
+  $('ids-count').textContent = n ? `${n} طالب` : '';
 }
 
 /* ---------- مسح QR ---------- */
@@ -698,7 +699,6 @@ async function submitAttendance() {
     afterSubmit(result, `تم إرسال كشف الحضور بنجاح (${ids.length} طالب)`);
     $('att-student-ids').value = '';
     updateIdsCount();
-    $('teacher-list-upward').classList.remove('show');
   } catch (e) {
     toast(e.message || 'حدث خطأ أثناء حفظ البيانات.', 'error');
   }
@@ -1521,8 +1521,9 @@ const ACTIONS = {
   'open-modal': (el) => openModal(el.dataset.modal),
   'close-modal': (el) => closeModal(el.closest('.modal').id),
   'my-info': openMyInfo,
-  'toggle-chip': (el) => el.classList.toggle('selected'),
-  'toggle-teacher-dropdown': () => $('teacher-list-upward').classList.toggle('show'),
+  'toggle-chip': (el) => { el.classList.toggle('selected'); updateProgCount(); },
+  'teachers-all': () => { document.querySelectorAll('#teacher-list-upward .teacher-option').forEach(el => el.classList.add('selected')); updateTeacherLabel(); },
+  'teachers-none': () => { document.querySelectorAll('#teacher-list-upward .teacher-option').forEach(el => el.classList.remove('selected')); updateTeacherLabel(); },
   'select-teacher': (el) => { el.classList.toggle('selected'); updateTeacherLabel(); },
   'pick-student': (el) => {
     const s = searchMatches[+el.dataset.idx];
@@ -1589,7 +1590,6 @@ function bindEvents() {
       e.preventDefault();
       ACTIONS[el.dataset.action](el, e);
     }
-    if (!e.target.closest('#teacher-dropdown-container')) $('teacher-list-upward').classList.remove('show');
     if (!e.target.closest('#search-student-name, #search-student-dropdown')) $('search-student-dropdown').classList.remove('show');
     if (e.target.classList && e.target.classList.contains('modal')) closeModal(e.target.id);
   });
@@ -1629,11 +1629,17 @@ function bindEvents() {
   window.addEventListener('offline', updateOfflineBanner);
 }
 
+function updateProgCount() {
+  const n = document.querySelectorAll('#prog-chips .chip.selected').length;
+  $('prog-count').textContent = n ? `${n} مختار` : '';
+}
+
 function renderProgramChips() {
   const remembered = new Set(JSON.parse(localStorage.getItem(STORAGE.lastProgs) || '[]'));
   $('prog-chips').innerHTML = PROGRAMS_LIST.map(p =>
     `<button type="button" class="chip ${remembered.has(p.name) ? 'selected' : ''}" data-action="toggle-chip" data-val="${esc(p.name)}"><i class="fas ${p.icon}" style="color: ${p.color};"></i> ${esc(p.name)}</button>`
   ).join('');
+  updateProgCount();
 }
 
 function init() {

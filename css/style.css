@@ -49,6 +49,32 @@ body { background: var(--bg); margin: 0; color: var(--text-dark); line-height: 1
 .form-section { background: var(--surface-soft); padding: 18px; border-radius: 16px; border: 1px solid var(--border); margin-bottom: 18px; transition: 0.3s; }
 .form-section:hover { border-color: color-mix(in srgb, var(--primary) 25%, var(--border)); box-shadow: 0 4px 12px rgba(0,0,0,0.03); }
 .form-section h4 { margin-top: 0; margin-bottom: 15px; color: var(--primary); font-size: 16px; font-weight: 800; display: flex; align-items: center; gap: 8px; border-bottom: 2px dashed var(--border); padding-bottom: 10px; }
+/* صفحة الحضور: خطوات مرقمة وعناصر بحجم مناسب */
+#view-home .form-section { padding: 14px 16px; border-radius: 14px; }
+#view-home .form-section h4 { font-size: 15px; color: var(--text-dark); border-bottom: 0; padding-bottom: 0; margin-bottom: 12px; gap: 9px; flex-wrap: wrap; }
+.step-no { width: 24px; height: 24px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 12.5px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.step-meta { font-size: 12px; font-weight: 800; color: var(--primary); background: var(--primary-soft); border-radius: 999px; padding: 1px 10px; }
+.step-meta:empty { display: none; }
+.step-tools { margin-right: auto; display: inline-flex; gap: 4px; }
+.link-btn { border: 0; background: transparent; color: var(--primary); font: inherit; font-size: 12.5px; font-weight: 800; padding: 4px 8px; border-radius: 8px; cursor: pointer; }
+.link-btn:hover { background: var(--primary-soft); }
+#view-home .input-group label { font-size: 13px; color: var(--text-muted); margin-bottom: 6px; }
+#view-home .input-field { padding: 11px 14px; font-size: 14.5px; border-radius: 12px; }
+#view-home .input-group:last-child { margin-bottom: 0; }
+.qr-btn { width: 46px !important; padding: 0 !important; flex: 0 0 46px; font-size: 18px; border-radius: 12px !important; }
+#view-home .multi-select { gap: 8px; margin-top: 0; }
+#view-home .chip { padding: 7px 13px; font-size: 13.5px; gap: 6px; border-radius: 999px; }
+#view-home .chip i { font-size: 13px; }
+.teacher-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.teacher-grid .teacher-option { border: 1px solid var(--border); background: var(--card-bg); color: var(--text-dark); font-family: inherit; text-align: right; padding: 7px 9px; gap: 8px; font-size: 13.5px; min-width: 0; }
+.teacher-grid .teacher-option:hover { background: var(--surface-2); }
+.teacher-grid .teacher-option.selected { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); }
+.t-av { width: 26px; height: 26px; border-radius: 50%; background: var(--surface-2); color: var(--text-muted); font-size: 12px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.teacher-option.selected .t-av { background: var(--primary); color: #fff; font-size: 0; }
+.teacher-option.selected .t-av::before { content: '\f00c'; font-family: 'Font Awesome 6 Free'; font-weight: 900; font-size: 11px; }
+.t-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#view-home .submit-wide { margin-top: 16px; }
+@media (max-width: 520px) { .teacher-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 @media print {
     header, footer, .nav-bar, .bottom-nav { display: none !important; }
@@ -352,7 +378,8 @@ button.chip { font-family: inherit; }
 .filter-tools label { margin-top: 2px; }
 
 @media (min-width: 760px) {
-  .form-grid { grid-template-columns: 1fr 1fr; }
+  .form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "date programs" "students teachers"; }
+  .sec-date { grid-area: date; } .sec-students { grid-area: students; } .sec-teachers { grid-area: teachers; } .sec-programs { grid-area: programs; }
   .office-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 }
 
@@ -436,9 +463,9 @@ button.chip { font-family: inherit; }
   .filter-tools .btn-row > .btn { padding: 10px 14px; }
   .date-range { flex: 0 1 560px; }
   /* الحضور: التاريخ والمدرسون عمود، والطلاب عمود، والبرامج بعرض كامل */
-  .form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); grid-template-areas: "date students" "teachers students" "programs programs"; }
+  .form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "date programs" "students teachers"; }
   .sec-date { grid-area: date; } .sec-students { grid-area: students; } .sec-teachers { grid-area: teachers; } .sec-programs { grid-area: programs; }
-  .sec-date .input-group, .sec-teachers .custom-dropdown { margin-bottom: 0; }
+  .sec-date .input-group { margin-bottom: 0; }
 }
 @media (max-width: 520px) {
   .date-range { gap: 6px; }
