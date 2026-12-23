@@ -6,6 +6,7 @@
 import * as DB from './data.js';
 import { buildDashboard, isCadre, parseIds, studentsFromCSV, linkLegacyImport, tempPassword } from './logic.js';
 import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge } from './office.js';
+import { initReport, renderReportBuilder, renderProgramFilters, setReportPeriod, reportBusy } from './report.js';
 
 const LIBS = {
   chart: 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js',
@@ -37,7 +38,6 @@ let visibleStudents = [];
 let teachersCache = [];      // [{ uid, name }]
 let absenceList = [];
 let currentStudent = null;
-let currentReportImageBox = null;
 let charts = {};
 let qrScanner = null;
 let appStarted = false;
@@ -274,6 +274,7 @@ function startApp() {
   unsubs.push(DB.watchLeaves(currentUser, rows => { raw.leaves = rows; checkLeaveNotifications(rows); scheduleRecompute(); }, onErr));
   fetchDashboard();
   startOffice(currentUser);
+  renderReportBuilder();
 }
 
 function stopSubscriptions() {
@@ -324,7 +325,7 @@ function recompute() {
       $('tp-leaves').textContent = t.leaveDays || 0;
     }
   }
-  $('report-period-text').textContent = `تقرير عن الفترة: ${start} إلى: ${end}`;
+  setReportPeriod(start, end);
   $('report-period-chip').textContent = start === end ? `تقرير يوم ${shortDate(start)}` : `الفترة من ${shortDate(start)} إلى ${shortDate(end)}`;
   renderKpis(data);
   markPreset();
@@ -344,13 +345,7 @@ function populatePrograms() {
   $('perf-program').innerHTML = '<option value="">اختر البرنامج...</option>' +
     programs.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
   if (programs.includes(currentPerf)) $('perf-program').value = currentPerf;
-
-  const previouslyUnchecked = new Set(Array.from(document.querySelectorAll('.report-prog-checkbox:not(:checked)')).map(cb => cb.value));
-  $('report-program-filters').innerHTML = programs.map(p => `
-    <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; background: var(--surface-soft); padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border);">
-      <input type="checkbox" value="${esc(p)}" class="report-prog-checkbox" ${previouslyUnchecked.has(p) ? '' : 'checked'} style="width: 18px; height: 18px;">
-      <span style="font-weight: 700;">${esc(p)}</span>
-    </label>`).join('');
+  renderProgramFilters();
 }
 
 function populateTeacherLists() {
@@ -1283,244 +1278,6 @@ function toggleTheme() {
   if (!$('sub-view-charts').classList.contains('hidden')) renderCharts();
 }
 
-/* ================= التقرير الشامل ================= */
-
-function imageSection(sectionId) {
-  return `<div id="img-container-${sectionId}" style="display: flex; flex-wrap: wrap; gap: 15px; margin: 15px 0;"></div>
-    <button class="btn btn-outline btn-sm no-print" style="margin-bottom:20px;" data-action="add-image-slot" data-target="img-container-${sectionId}"><i class="fas fa-plus"></i> إضافة صورة لهذا القسم</button>`;
-}
-
-function removableHeading(icon, title, sectionId) {
-  return `<h2 class="section-head"><i class="fas ${icon}"></i> ${title}
-    <button class="btn-remove no-print" data-action="remove-section" data-target="${sectionId}">حذف القسم <i class="fas fa-trash-alt"></i></button></h2>`;
-}
-
-async function generateAnalyticalReport() {
-  if (!dashboardData || !dashboardData.data) return toast('الرجاء الانتظار حتى يتم تحميل البيانات.', 'warning');
-  const d = dashboardData.data;
-  $('smart-report-container').classList.add('hidden');
-  $('ai-loading').style.display = 'block';
-  await new Promise(r => setTimeout(r, 300));
-
-  const hidden = (id) => $(id) && $(id).checked;
-  const hideKpi = hidden('hide-kpi'), hideCharts = hidden('hide-charts'), hideCadres = hidden('hide-cadres'),
-        hideStudents = hidden('hide-students'), hideTeachers = hidden('hide-teachers'),
-        hidePrograms = hidden('hide-programs'), hideNotes = hidden('hide-notes');
-  const selectedProgs = Array.from(document.querySelectorAll('.report-prog-checkbox:checked')).map(cb => cb.value);
-
-  const startDate = $('report-start-date').value || 'بداية الفترة';
-  const endDate = $('report-end-date').value || 'نهاية الفترة';
-  const students = d.students || [], teachers = d.teachersReport || [], settings = d.settings || [];
-  const totalAttendance = students.reduce((sum, s) => sum + (s.days || 0), 0);
-
-  let html = `<h2><i class="fas fa-file-alt"></i> مقدمة عامة</h2>
-    <p>يستعرض هذا التقرير الفني والإداري الشامل الأداء العام لـ <strong>جمعية مصر بكرة للتنمية</strong> خلال الفترة من <strong>${esc(startDate)}</strong> حتى <strong>${esc(endDate)}</strong>.</p>`;
-
-  if (!hideKpi) {
-    html += `<div id="sec-kpi">${removableHeading('fa-tachometer-alt', 'لوحة مؤشرات الأداء الرئيسية', 'sec-kpi')}
-      <div class="report-stats-grid">
-        <div class="report-stat-card"><span class="rp-value">${students.length}</span><span class="rp-label">إجمالي المستفيدين</span></div>
-        <div class="report-stat-card"><span class="rp-value">${totalAttendance}</span><span class="rp-label">مرات حضور الطلاب</span></div>
-        <div class="report-stat-card"><span class="rp-value">${students.length ? (totalAttendance / students.length).toFixed(1) : 0}</span><span class="rp-label">متوسط أيام الحضور</span></div>
-        ${!hideTeachers ? `<div class="report-stat-card"><span class="rp-value">${teachers.length}</span><span class="rp-label">عدد المدرسين</span></div>` : ''}
-      </div>${imageSection('kpi')}</div>`;
-  }
-
-  if (!hideCharts) {
-    html += `<div id="sec-charts">${removableHeading('fa-chart-bar', 'المؤشرات البيانية', 'sec-charts')}
-      <div class="chart-grid"><div class="chart-box"><canvas id="report-chart-programs"></canvas></div><div class="chart-box"><canvas id="report-chart-shifts"></canvas></div></div></div>`;
-  }
-
-  const upgraded = students.filter(s => s.currentLevel && s.newLevel && s.currentLevel !== s.newLevel);
-  if (upgraded.length) {
-    html += `<div id="honor-board-section">${removableHeading('fa-award', 'لوحة الشرف (ترقيات المستويات)', 'honor-board-section')}
-      <p>نهنئ الطلاب الذين أظهروا تقدماً متميزاً وانتقلوا إلى مستويات جديدة خلال هذه الفترة:</p>
-      <div class="table-container"><table class="report-table"><thead><tr><th style="width:15%">الكود</th><th style="width:40%">اسم الطالب</th><th style="width:20%">المستوى السابق</th><th style="width:25%">المستوى الجديد</th></tr></thead><tbody>
-      ${upgraded.map(s => `<tr><td>#${esc(s.id)}</td><td style="color:var(--primary); font-weight:900;">${esc(s.name)}</td><td>${esc(s.currentLevel)}</td><td><span class="badge bg-approved" style="font-size:13px;">${esc(s.newLevel)}</span> <i class="fas fa-arrow-up" style="color:var(--success);"></i></td></tr>`).join('')}
-      </tbody></table></div>${imageSection('honor-board')}</div>`;
-  }
-
-  if (!hideCadres) {
-    const cadres = students.filter(isCadre).sort((a, b) => (b.days || 0) - (a.days || 0));
-    html += `<div id="sec-cadres">${removableHeading('fa-star', 'تقرير الكوادر (قادة المستقبل)', 'sec-cadres')}`;
-    if (cadres.length) {
-      html += `<p>إجمالي عدد الكوادر المشاركة: <strong>${cadres.length}</strong> كادر.</p>
-        <div class="table-container"><table class="report-table"><thead><tr><th style="width:15%">ترتيب</th><th>اسم الكادر</th><th style="width:20%">حضور</th><th style="width:30%">البرامج</th></tr></thead><tbody>
-        ${cadres.map((c, i) => `<tr class="${i < 3 ? 'honor-row' : ''}"><td>${i < 3 ? '<i class="fas fa-medal" style="color: gold;"></i>' : i + 1}</td><td style="color:var(--primary);">${esc(c.name)}</td><td>${esc(c.days || 0)}</td><td>${esc((c.programs && c.programs.length) ? [...new Set(c.programs)].join('، ') : 'غير مسجل')}</td></tr>`).join('')}
-        </tbody></table></div>`;
-    } else {
-      html += `<p class="muted-note">لا توجد بيانات كوادر مسجلة في هذه الفترة.</p>`;
-    }
-    html += imageSection('cadres') + '</div>';
-  }
-
-  if (!hideStudents) {
-    const top = [...students].sort((a, b) => (b.days || 0) - (a.days || 0)).slice(0, 3);
-    html += `<div id="sec-students">${removableHeading('fa-user-graduate', 'تحليل الأداء الطلابي العام', 'sec-students')}`;
-    if (top.length) html += `<h3>قائمة الشرف للأكثر التزاماً</h3><ul>${top.map(s => `<li><strong>${esc(s.name)}</strong> (${esc(s.days || 0)} يوم حضور).</li>`).join('')}</ul>`;
-    html += imageSection('students') + '</div>';
-  }
-
-  if (!hideTeachers) {
-    html += `<div id="sec-teachers">${removableHeading('fa-chalkboard-teacher', 'الأداء الإداري والتدريس', 'sec-teachers')}`;
-    if (teachers.length) {
-      html += `<div class="table-container"><table class="report-table"><thead><tr><th>المدرس</th><th>حضور فعلي</th><th>غياب</th><th>إجازات</th></tr></thead><tbody>
-        ${teachers.map(t => `<tr><td>${esc(t.name)}</td><td style="color:var(--success);">${esc(t.presentDays || 0)}</td><td style="color:var(--danger);">${esc(t.absentDays || 0)}</td><td style="color:var(--warning);">${esc(t.leaveDays || 0)}</td></tr>`).join('')}
-        </tbody></table></div>`;
-    }
-    html += imageSection('teachers') + '</div>';
-  }
-
-  if (!hidePrograms) html += buildProgramsSection(settings, teachers, students, selectedProgs, hideTeachers);
-
-  if (!hideNotes) {
-    const notes = (d.notes || []).filter(n => n && String(n).trim());
-    html += `<div id="sec-notes">${removableHeading('fa-lightbulb', 'التوصيات والملاحظات الإدارية والفنية', 'sec-notes')}`;
-    html += notes.length ? `<ul>${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : `<p class="muted-note">لم يتم تدوين أي توصيات في سجلات الحضور لهذه الفترة.</p>`;
-    html += '</div>';
-  }
-
-  $('ai-loading').style.display = 'none';
-  $('smart-report-content').innerHTML = html;
-  $('smart-report-container').classList.remove('hidden');
-  $('report-controls').classList.remove('hidden');
-
-  if (!hideCharts) renderReportCharts(d);
-}
-
-function buildProgramsSection(settings, teachers, students, selectedProgs, hideTeachers) {
-  let html = `<div id="sec-programs">${removableHeading('fa-chart-line', 'التقرير الفني (البرامج)', 'sec-programs')}`;
-  const active = settings.filter(s => s.count > 0 && selectedProgs.includes(s.program));
-  const narrative = $('narrative-toggle').checked;
-
-  if (!active.length) {
-    html += selectedProgs.length
-      ? `<p class="muted-note" style="font-style:italic;">لم يتم تسجيل إحصائيات لهذه البرامج في هذه الفترة.</p>`
-      : `<p style="color:var(--warning); font-weight:bold;">يرجى اختيار برنامج واحد على الأقل من نافذة (تخصيص التقرير) لعرض الإحصائيات الفنية.</p>`;
-    return html + imageSection('programs') + '</div>';
-  }
-
-  const progTeachers = {}, progStudents = {};
-  teachers.forEach(t => Object.keys(t.programs || {}).forEach(p => { (progTeachers[p] = progTeachers[p] || new Set()).add(t.name); }));
-  students.forEach(s => (s.programs || []).forEach(p => { (progStudents[p] = progStudents[p] || new Set()).add(s.id); }));
-
-  const map = {};
-  active.forEach(s => {
-    const lvl = s.level || 'عام';
-    ((map[s.program] = map[s.program] || {})[lvl] = map[s.program][lvl] || []).push(s);
-  });
-
-  if (!narrative) {
-    html += `<div class="table-container"><table class="report-table"><thead><tr>
-      <th style="width:12%">البرنامج</th><th style="width:10%">المستوى</th><th style="width:50%">النشاط المنفذ</th>
-      ${!hideTeachers ? '<th style="width:15%">المدرسين</th>' : ''}<th style="width:13%">المستفيدين</th></tr></thead><tbody>`;
-    Object.keys(map).forEach(prog => {
-      const levels = map[prog];
-      const total = Object.values(levels).reduce((n, a) => n + a.length, 0);
-      let first = true;
-      Object.keys(levels).forEach(lvl => {
-        levels[lvl].forEach((act, i) => {
-          html += '<tr>';
-          if (first) html += `<td rowspan="${total}" style="font-weight:900; background:var(--surface-soft);">${esc(prog)}</td>`;
-          if (i === 0) html += `<td rowspan="${levels[lvl].length}" style="font-weight:bold; color:var(--info);">${esc(lvl)}</td>`;
-          html += `<td style="text-align:right; padding:8px; line-height:1.4;"><span class="editable-text">${esc(act.keyword)}</span> <span style="color:var(--text-muted); font-size:11px;">(${esc(act.count)})</span></td>`;
-          if (first) {
-            if (!hideTeachers) html += `<td rowspan="${total}" style="font-size:12px;"><span class="editable-text">${esc(progTeachers[prog] ? [...progTeachers[prog]].join('، ') : 'غير محدد')}</span></td>`;
-            html += `<td rowspan="${total}" style="font-weight:bold; color:var(--primary);">${progStudents[prog] ? progStudents[prog].size : 0}</td>`;
-          }
-          html += '</tr>';
-          first = false;
-        });
-      });
-    });
-    html += '</tbody></table></div>';
-  } else {
-    Object.keys(map).forEach(prog => {
-      const levels = map[prog];
-      const teachersTxt = progTeachers[prog] ? [...progTeachers[prog]].join(' و ') : 'نخبة من المدربين';
-      const count = progStudents[prog] ? progStudents[prog].size : 0;
-      const levelTexts = Object.keys(levels).map(lvl => `في <strong>${esc(lvl)}</strong> تم تقديم (${levels[lvl].map(a => esc(a.keyword)).join('، و')})`);
-      html += `<h3 style="color: var(--secondary); margin-top: 20px;"><i class="fas fa-caret-left"></i> برنامج ${esc(prog)}</h3>
-        <p class="editable-text narrative-para">تم تنفيذ أنشطة <strong>برنامج ${esc(prog)}</strong> بنجاح
-        ${!hideTeachers ? `تحت إشراف المدربين: (<span style="color:var(--primary); font-weight:bold;">${esc(teachersTxt)}</span>)، ` : ''}
-        وقد استفاد من البرنامج <strong>${count}</strong> مستفيداً. وتضمنت الفعاليات المستويات والأنشطة التالية: ${levelTexts.join('؛ بالإضافة إلى أنه ')}.</p>`;
-    });
-  }
-  return html + imageSection('programs') + '</div>';
-}
-
-async function renderReportCharts(d) {
-  try { await loadScript(LIBS.chart); } catch (e) { /* */ }
-  if (typeof Chart === 'undefined') return;
-  Chart.defaults.font.family = 'Tajawal, sans-serif';
-  const progs = d.programs || [];
-  ['report-chart-programs', 'report-chart-shifts'].forEach(id => { if (charts[id]) charts[id].destroy(); });
-  if (!$('report-chart-programs')) return;
-  charts['report-chart-programs'] = new Chart($('report-chart-programs'), {
-    type: 'bar',
-    data: { labels: progs.map(p => p.name), datasets: [{ label: 'أيام النشاط', data: progs.map(p => p.days || 0), backgroundColor: progs.map(p => (PROGRAMS_LIST.find(x => x.name === p.name) || {}).color || '#2563eb'), borderRadius: 6 }] },
-    options: { responsive: true, maintainAspectRatio: false, animation: false, plugins: { legend: { display: false }, title: { display: true, text: 'أيام النشاط لكل برنامج' } } }
-  });
-  const shifts = {};
-  (d.students || []).forEach(s => { const k = isCadre(s) ? 'كوادر' : (s.shift || 'غير محدد'); shifts[k] = (shifts[k] || 0) + 1; });
-  charts['report-chart-shifts'] = new Chart($('report-chart-shifts'), {
-    type: 'pie',
-    data: { labels: Object.keys(shifts), datasets: [{ data: Object.values(shifts), backgroundColor: ['#f59e0b', '#6366f1', '#0d9488', '#94a3b8', '#ec4899'] }] },
-    options: { responsive: true, maintainAspectRatio: false, animation: false, plugins: { legend: { position: 'bottom' }, title: { display: true, text: 'توزيع المستفيدين' } } }
-  });
-}
-
-function addDynamicImageSlot(containerId) {
-  const container = $(containerId);
-  if (!container) return;
-  const div = document.createElement('div');
-  div.className = 'report-image-placeholder';
-  div.dataset.action = 'pick-report-image';
-  div.innerHTML = `<i class="fas fa-image"></i><span>إضافة صورة</span>`;
-  container.appendChild(div);
-}
-
-/** ضغط الصورة قبل وضعها في التقرير لتخفيف حجم الصفحة والطباعة */
-function compressImage(file, maxSide = 1200, quality = 0.82) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale);
-      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      URL.revokeObjectURL(url);
-      resolve(canvas.toDataURL('image/jpeg', quality));
-    };
-    img.onerror = reject;
-    img.src = url;
-  });
-}
-
-async function onReportImageChosen() {
-  const file = this.files[0];
-  const box = currentReportImageBox;
-  this.value = '';
-  if (!file || !box) return;
-  try {
-    const dataUrl = await compressImage(file);
-    let img = box.querySelector('.uploaded-report-img');
-    if (!img) { img = document.createElement('img'); img.className = 'uploaded-report-img'; img.alt = ''; box.appendChild(img); }
-    img.src = dataUrl;
-    box.querySelectorAll('i, span').forEach(el => { el.style.display = 'none'; });
-  } catch (e) { toast('تعذر قراءة الصورة', 'error'); }
-}
-
-function toggleEditMode() {
-  const report = $('smart-report-container');
-  const editing = report.getAttribute('contenteditable') === 'true';
-  report.setAttribute('contenteditable', editing ? 'false' : 'true');
-  report.style.border = editing ? '' : '2px dashed var(--warning)';
-  $('edit-mode-btn').innerHTML = editing ? 'تعديل يدوي <i class="fas fa-pen"></i>' : 'إنهاء التعديل <i class="fas fa-check"></i>';
-  toast(editing ? 'تم إغلاق وضع التعديل اليدوي.' : 'وضع التعديل مفعل. التقرير بالكامل قابل للتعديل الآن.', editing ? '' : 'warning');
-}
-
 /* ================= الإشعارات (لحظية) ================= */
 
 async function enableNotifications() {
@@ -1607,16 +1364,6 @@ const ACTIONS = {
   'export-teachers': exportTeachers,
   'export-leaves': exportLeaves,
   'enable-notifications': enableNotifications,
-  'generate-report': generateAnalyticalReport,
-  'apply-report-filters': () => { closeModal('report-filter-modal'); generateAnalyticalReport(); },
-  'print-report': () => {
-    if ($('smart-report-container').classList.contains('hidden')) return toast('أنشئ التقرير أولاً', 'warning');
-    window.print();
-  },
-  'toggle-edit': toggleEditMode,
-  'add-image-slot': (el) => addDynamicImageSlot(el.dataset.target),
-  'remove-section': (el) => { const s = $(el.dataset.target); if (s && confirm('حذف هذا القسم من التقرير؟')) s.remove(); },
-  'pick-report-image': (el) => { currentReportImageBox = el; $('report-image-input').click(); },
   // الإدارة
   'new-student': () => openStudentEditor(null),
   'edit-student': (el) => openStudentEditor(adminStudentRows[+el.dataset.idx]),
@@ -1676,8 +1423,6 @@ function bindEvents() {
   $('admin-student-search').addEventListener('input', renderAdmin);
   $('absence-threshold').addEventListener('input', renderAbsenceTable);
   $('perf-program').addEventListener('change', renderKeywords);
-  $('narrative-toggle').addEventListener('change', generateAnalyticalReport);
-  $('report-image-input').addEventListener('change', onReportImageChosen);
   $('students-csv-input').addEventListener('change', importStudentsFile);
   $('backup-input').addEventListener('change', importBackupFile);
 
@@ -1705,6 +1450,14 @@ function init() {
     getUsers: () => raw.users || [],
     getPrograms: () => allProgramNames(),
     getStudents: () => raw.students || [],
+    registerActions: (map) => Object.assign(ACTIONS, map)
+  });
+  initReport({
+    esc, toast, getLocalToday,
+    getData: () => (dashboardData && dashboardData.data) || null,
+    getRaw: () => raw,
+    getRange: () => ({ start: $('report-start-date').value, end: $('report-end-date').value }),
+    me: () => currentUser,
     registerActions: (map) => Object.assign(ACTIONS, map)
   });
   applyThemeIcon();
@@ -1740,7 +1493,7 @@ if ('serviceWorker' in navigator) {
   let refreshing = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (refreshing) return;
-    const busy = $('smart-report-container').getAttribute('contenteditable') === 'true' || getIds().length > 0;
+    const busy = reportBusy() || getIds().length > 0;
     if (busy) { toast('يتوفر تحديث جديد، سيُطبق عند إعادة فتح التطبيق'); return; }
     refreshing = true;
     window.location.reload();

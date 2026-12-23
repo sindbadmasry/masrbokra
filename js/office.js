@@ -166,6 +166,23 @@ const TILES = [
 
 /** أعداد تأتي من خارج هذا القسم (مثل الإجازات المعلقة) */
 const externalBadges = {};
+/** ملخص الخزينة لفترة (للتقرير الشامل). null لمن ليست له صلاحية المالية */
+export function financeSnapshot(start, end) {
+  if (!isFinance()) return null;
+  const st = F.treasuryStatement({ transactions: S.transactions, openingBalance: S.settings.openingBalance, start, end });
+  return {
+    opening: st.opening, income: st.income, expense: st.expense, net: st.net, closing: st.closing,
+    count: st.rows.length, categories: F.summarizeByCategory(st.rows),
+    used: S.transactions.length > 0 || !!+S.settings.openingBalance
+  };
+}
+
+/** هل للمستخدم الحالي صلاحية المالية؟ */
+export const canSeeFinance = () => isFinance();
+
+/** إعدادات الجمعية (العنوان والتليفون وأسماء المعتمدين) إن كانت محملة */
+export function officeSettings() { return S.settings || {}; }
+
 export function setOfficeBadge(id, n) {
   if (externalBadges[id] === n) return;
   externalBadges[id] = n;

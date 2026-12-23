@@ -204,6 +204,33 @@ function rangeQuery(name, start, end) {
 export const watchAttendance = (start, end, fn, e) => watch(rangeQuery('attendance', start, end), fn, e);
 export const watchPerformance = (start, end, fn, e) => watch(rangeQuery('performance', start, end), fn, e);
 
+/**
+ * قراءة سجلات الحضور لفترة مرة واحدة (للمقارنة بالفترة السابقة في التقرير الشامل).
+ * ننتظر نسخة الخادم حتى لا نقارن ببيانات ناقصة من الذاكرة المحلية،
+ * وبدون إنترنت (أو إذا تأخر الخادم) نكتفي بآخر نسخة محلية.
+ */
+export function fetchAttendance(start, end, { timeout = 6000 } = {}) {
+  return new Promise((resolve) => {
+    let last = null, lastFromCache = true, done = false, unsub = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (unsub) { unsub(); unsub = null; }
+      resolve({ rows: last || [], fromCache: lastFromCache });
+    };
+    const timer = setTimeout(finish, navigator.onLine === false ? 800 : timeout);
+    try {
+      unsub = onSnapshot(rangeQuery('attendance', start, end), { includeMetadataChanges: true }, (snap) => {
+        last = snap.docs.map(d => Object.assign({ _id: d.id }, d.data()));
+        lastFromCache = snap.metadata.fromCache;
+        if (!lastFromCache) finish();
+      }, finish);
+      if (done && unsub) { unsub(); unsub = null; }
+    } catch (e) { finish(); }
+  });
+}
+
 /* ---------------- الأوامر (كانت في السيرفر) ---------------- */
 
 export function submitAttendance(me, { date, studentIds, programs, teachers }) {

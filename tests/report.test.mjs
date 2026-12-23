@@ -1,0 +1,258 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildDashboard, isCadre } from '../js/logic.js';
+import {
+  arDate, addDays, dayCount, weekdayOf, previousPeriod, pct, compare, countAr, N, count,
+  perDayCounts, trendSeries, weekdayProfile, regularWeekdays, withinTrend, segmentStudents, followUpList,
+  executedActivities, programStats, teamStats, buildReportAnalytics, executiveSummary, reportInsights, reportRecommendations
+} from '../js/reportlogic.js';
+
+test('التواريخ العربية والفترات', () => {
+  assert.equal(arDate('2026-11-01'), '1 نوفمبر 2026');
+  assert.equal(arDate('2026-02-28'), '28 فبراير 2026');
+  assert.equal(addDays('2026-03-01', -1), '2026-02-28');
+  assert.equal(addDays('2024-12-31', 1), '2025-01-01');
+  assert.equal(dayCount('2026-11-01', '2026-11-30'), 30);
+  assert.equal(dayCount('2026-11-05', '2026-11-05'), 1);
+  assert.equal(dayCount('', '2026-11-05'), 0);
+  assert.equal(weekdayOf('2026-11-01'), 0); // الأحد
+  assert.equal(weekdayOf('2026-11-07'), 6); // السبت
+  assert.deepEqual(previousPeriod('2026-11-01', '2026-11-30'), { start: '2026-10-02', end: '2026-10-31' });
+  assert.deepEqual(previousPeriod('2026-12-01', '2026-12-01'), { start: '2026-11-30', end: '2026-11-30' });
+  assert.equal(previousPeriod('', ''), null);
+});
+
+test('العدد والمعدود بقواعد العربية', () => {
+  assert.equal(count(1, 'student'), 'طالب واحد');
+  assert.equal(count(2, 'student'), 'طالبان');
+  assert.equal(count(7, 'student'), '7 طلاب');
+  assert.equal(count(11, 'student'), '11 طالباً');
+  assert.equal(count(100, 'student'), '100 طالب');
+  assert.equal(count(103, 'student'), '103 طلاب');
+  assert.equal(count(155, 'student'), '155 طالباً');
+  assert.equal(count(28, 'workday'), '28 يوم عمل');
+  assert.equal(count(5, 'workday'), '5 أيام عمل');
+  assert.equal(countAr(3, N.program), '3 برامج');
+  assert.equal(count(653, 'time'), '653 مرة');
+  assert.equal(count(2, 'member', 'gen'), 'عضوين');
+  assert.equal(count(2, 'program', 'acc'), 'برنامجين');
+  assert.equal(count(1, 'program', 'acc'), 'برنامجاً واحداً');
+  assert.equal(count(1, 'program', 'gen'), 'برنامج واحد');
+});
+
+test('النسب والمقارنة', () => {
+  assert.equal(pct(1, 3), 33);
+  assert.equal(pct(5, 0), 0);
+  assert.deepEqual(compare(120, 100), { cur: 120, prev: 100, diff: 20, pct: 20, dir: 'up' });
+  assert.equal(compare(80, 100).dir, 'down');
+  assert.equal(compare(80, 100).pct, -20);
+  assert.equal(compare(5, 5).dir, 'flat');
+  assert.equal(compare(5, 0).pct, null);
+  assert.equal(compare(5, null), null);
+});
+
+/* بيانات تجريبية: نوفمبر 2026، العمل أيام السبت والأحد والاثنين والثلاثاء */
+const WORK = [];
+for (let d = 1; d <= 30; d++) {
+  const iso = `2026-11-${String(d).padStart(2, '0')}`;
+  if ([6, 0, 1, 2].includes(weekdayOf(iso))) WORK.push(iso);
+}
+const students = [
+  { id: '1', name: 'منتظم أول', shift: 'صباحي' },
+  { id: '2', name: 'منتظم ثان', shift: 'مسائي', currentLevel: 'مبتدئ', newLevel: 'متوسط' },
+  { id: '3', name: 'متوسط', shift: 'مسائي' },
+  { id: '4', name: 'منقطع', shift: 'صباحي' },
+  { id: '5', name: 'كادر', type: 'كادر' },
+  { id: '6', name: 'لم يحضر', shift: 'صباحي' }
+];
+function attendanceFor(dates, ids, programs = ['تعليم'], teacher = 'أحمد') {
+  return dates.map(date => ({ date, studentIds: ids, programs, teacherNames: [teacher] }));
+}
+const nov = [
+  ...attendanceFor(WORK, ['1', '2']),                       // الكل: منتظمان
+  ...attendanceFor(WORK.filter((_, i) => i % 3 === 0), ['3'], ['كمبيوتر'], 'سارة'), // ثلث الأيام
+  ...attendanceFor(WORK.slice(0, 4), ['4']),                // 4 أيام في البداية ثم انقطع
+  ...attendanceFor(WORK.slice(0, 2), ['5'], ['نشاط']),
+  { date: WORK[3], studentIds: ['99'], programs: ['تعليم'], teacherNames: ['أحمد'] } // كود غير مسجل
+];
+const oct = [
+  ...attendanceFor(['2026-10-10', '2026-10-11'], ['1', '4', '6'])
+];
+const users = [{ uid: 'u1', name: 'أحمد', role: 'Teacher' }, { uid: 'u2', name: 'سارة', role: 'Teacher' }, { uid: 'u3', name: 'منى', role: 'Teacher' }];
+const activities = [
+  { program: 'تعليم', level: 'أول', keyword: 'الحروف' },
+  { program: 'تعليم', level: 'أول', keyword: 'الأرقام' },
+  { program: 'كمبيوتر', level: 'أساسيات', keyword: 'الكتابة' },
+  { program: 'كمبيوتر', level: 'أساسيات', keyword: 'الرسم' }
+];
+const performance = [
+  { date: '2026-11-03', program: 'تعليم', items: [{ keyword: 'الحروف', level: 'أول' }, { keyword: 'نشاط حر', level: '' }], notes: 'تحسن ملحوظ', teacher: 'أحمد', teacherUid: 'u1' }
+];
+const dash = (start, end, attendance, perf = []) => buildDashboard({
+  students, users, activities, leaves: [], attendance, performance: perf, start, end, me: { uid: 'u1', role: 'Admin' }, today: '2026-12-01'
+});
+
+test('الحضور عبر الزمن وأيام الأسبوع', () => {
+  const d = dash('2026-11-01', '2026-11-30', nov);
+  const perDay = perDayCounts(d.students);
+  assert.equal(perDay.length, WORK.length);
+  assert.equal(perDay[0].date, WORK[0]);
+  assert.equal(perDay[0].count, 5); // 1،2،3،4،5
+  const t = trendSeries(perDay);
+  assert.equal(t.unit, 'day');
+  assert.equal(t.points.length, WORK.length);
+  assert.equal(t.points[0].label, '1/11');
+  const wd = weekdayProfile(perDay);
+  assert.deepEqual(wd.map(w => w.name), ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء']);
+  assert.equal(wd.reduce((s, w) => s + w.days, 0), WORK.length);
+  assert.deepEqual(regularWeekdays([{ days: 10 }, { days: 1 }, { days: 9 }]), [{ days: 10 }, { days: 9 }]);
+
+  // أسبوعي وشهري
+  const weekly = trendSeries([{ date: '2026-09-05', count: 10 }, { date: '2026-09-06', count: 20 }, { date: '2026-10-31', count: 8 }]);
+  assert.equal(weekly.unit, 'week');
+  assert.equal(weekly.points[0].key, '2026-09-05'); // السبت بداية الأسبوع
+  const midWeek = trendSeries([{ date: '2026-11-01', count: 4 }, { date: '2026-12-20', count: 2 }]);
+  assert.equal(midWeek.points[0].key, '2026-10-31');
+  assert.equal(midWeek.points[0].label, '1/11'); // بأول يوم عمل لا بالسبت السابق
+  assert.equal(weekly.points[0].value, 15);
+  const monthly = trendSeries([{ date: '2026-03-01', count: 10 }, { date: '2026-03-02', count: 30 }, { date: '2026-12-01', count: 5 }]);
+  assert.equal(monthly.unit, 'month');
+  assert.deepEqual(monthly.points.map(p => p.label), ['مارس', 'ديسمبر']);
+  assert.equal(monthly.points[0].value, 20);
+  assert.deepEqual(trendSeries([]), { unit: 'day', points: [] });
+
+  assert.equal(withinTrend(perDay.slice(0, 4)), null);
+  assert.equal(withinTrend([10, 10, 10, 5, 5, 5].map((c, i) => ({ date: `2026-11-0${i + 1}`, count: c }))).dir, 'down');
+});
+
+test('شرائح الانتظام والمنقطعون', () => {
+  const d = dash('2026-11-01', '2026-11-30', nov);
+  const seg = segmentStudents(d.students, WORK.length);
+  assert.deepEqual(seg.regular.map(s => s.id).sort(), ['1', '2']);
+  assert.deepEqual(seg.moderate.map(s => s.id), ['3']);
+  assert.ok(seg.irregular.some(s => s.id === '4'));
+  const fu = followUpList(d.students, WORK);
+  assert.deepEqual(fu.map(s => s.id), ['4']);
+  assert.equal(fu[0].missed, WORK.length - 4);
+  assert.deepEqual(followUpList(d.students, WORK, { missed: 100 }), []);
+});
+
+test('البرامج والمناهج وفريق العمل', () => {
+  const d = dash('2026-11-01', '2026-11-30', nov, performance);
+  const ex = executedActivities(d.settings, activities);
+  assert.deepEqual(ex.map(a => a.keyword), ['الحروف']); // "نشاط حر" غير معرّف لا يُحسب
+  const ps = programStats({ programs: d.programs, students: d.students, teachersReport: d.teachersReport, settings: d.settings, activities });
+  const ta = ps.find(p => p.name === 'تعليم');
+  assert.equal(ta.days, WORK.length);
+  assert.equal(ta.beneficiaries, 4); // 1،2،4،99
+  assert.equal(ta.done, 1); assert.equal(ta.defined, 2); assert.equal(ta.coverage, 50);
+  assert.deepEqual(ta.teachers, ['أحمد']);
+  assert.equal(ps.find(p => p.name === 'نشاط').coverage, null);
+  const team = teamStats(d.teachersReport, WORK.length);
+  assert.equal(team[0].name, 'أحمد');
+  assert.equal(team[0].participation, 100);
+  assert.equal(team[team.length - 1].presentDays, 0);
+});
+
+test('تجميع التقرير والمقارنة بالفترة السابقة', () => {
+  const prev = previousPeriod('2026-11-01', '2026-11-30');
+  const A = buildReportAnalytics({
+    data: dash('2026-11-01', '2026-11-30', nov, performance),
+    prevData: dash(prev.start, prev.end, oct), prev,
+    start: '2026-11-01', end: '2026-11-30', activities, isCadre
+  });
+  assert.equal(A.kpis.beneficiaries, 6);   // 5 مسجلين + كود غير مسجل
+  assert.equal(A.kpis.registered, 6);
+  assert.equal(A.kpis.reach, 83);          // 5 من 6
+  assert.equal(A.kpis.workingDays, WORK.length);
+  assert.equal(A.unregistered, 1);
+  assert.deepEqual(A.absentRegistered.map(s => s.id), ['6']);
+  assert.equal(A.comparison.beneficiaries.prev, 3);
+  assert.equal(A.comparison.retained, 2);   // 1 و4
+  assert.equal(A.comparison.retention, 67);
+  assert.equal(A.comparison.newcomers, 4);
+  assert.equal(A.comparison.lost, 1);       // 6
+  assert.deepEqual(A.shifts.map(s => s.name), ['صباحي', 'مسائي', 'كوادر', 'غير محدد']);
+  assert.equal(A.upgrades.length, 1);
+  assert.equal(A.cadres.length, 1);
+  assert.equal(A.top[0].days, WORK.length);
+  assert.ok(!A.top.some(s => s.unregistered));
+  assert.equal(A.curriculum.done, 1);
+  assert.equal(A.curriculum.defined, 4);
+  assert.equal(A.notes.length, 1);
+  assert.equal(A.period.label, 'من 1 نوفمبر 2026 إلى 30 نوفمبر 2026');
+
+  const summary = executiveSummary(A, 'الجمعية');
+  assert.ok(summary.includes(`على مدار ${count(WORK.length, 'workday', 'gen')}`));
+  assert.match(summary, /بمشاركة عضوين من فريق العمل/);
+  assert.match(summary, /6 طلاب/);
+  assert.match(summary, /ارتفع عدد المستفيدين بنسبة 100%/);
+  const ins = reportInsights(A);
+  assert.ok(ins.some(s => s.includes('انقطعوا') || s.includes('انقطع')));
+  assert.ok(ins.some(s => s.includes('واصل طالبان (67%)')));
+  const recs = reportRecommendations(A);
+  assert.ok(recs.length >= 2 && recs.length <= 8);
+  assert.ok(recs.some(s => s.includes('المنقطعين')));
+});
+
+test('فترة بلا بيانات وفترة "منذ البداية"', () => {
+  const empty = buildReportAnalytics({ data: dash('2026-01-01', '2026-01-31', []), start: '2026-01-01', end: '2026-01-31', activities, isCadre });
+  assert.equal(empty.kpis.workingDays, 0);
+  assert.equal(empty.comparison, null);
+  assert.match(executiveSummary(empty), /لم تُسجل أي أيام عمل/);
+  assert.deepEqual(reportInsights(empty), []);
+  assert.equal(reportRecommendations(empty).length, 1);
+
+  const all = buildReportAnalytics({ data: dash('2013-01-01', '2026-11-30', nov), start: '2013-01-01', end: '2026-11-30', activities, isCadre });
+  assert.equal(all.period.shownStart, WORK[0]);
+  assert.match(executiveSummary(all), /من 1 نوفمبر 2026/);
+});
+
+test('Word: كتل التقرير (عناوين فرعية، نقاط، مؤشرات، صور، دمج رأسي)', async () => {
+  const { buildDocx, crc32 } = await import('../js/ooxml.js');
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 4, 5]);
+  const bytes = buildDocx({
+    orientation: 'portrait', header: { org: 'جمعية', reg: 'رقم', ministry: 'وزارة', en: 'Org' }, title: 'تقرير',
+    blocks: [
+      { kind: 'subheading', text: 'أبرز النتائج' },
+      { kind: 'bullets', items: ['أولاً <b>', 'ثانياً'], ordered: true },
+      { kind: 'kpis', items: [{ label: 'المستفيدون', value: '77', note: 'انخفاض 11%' }, { label: 'الوصول', value: '48%' }] },
+      { kind: 'images', items: [{ bytes: png, type: 'png', w: 760, h: 270 }] },
+      { kind: 'images', items: [{ bytes: jpg, type: 'jpeg', w: 800, h: 600, caption: 'نشاط' }, { bytes: jpg, type: 'jpeg', w: 600, h: 800 }], captions: true },
+      { kind: 'table', columns: [{ label: 'المستوى' }, { label: 'النشاط' }], rows: [
+        { type: 'data', cells: [{ v: 'عام', vMerge: 'restart' }, { v: 'أ' }] },
+        { type: 'data', cells: [{ v: '', vMerge: 'continue' }, { v: 'ب' }] }
+      ] }
+    ],
+    signatures: [{ label: 'أعده', name: 'س' }], footer: 'تذييل'
+  });
+  // قراءة الملف المضغوط (بدون ضغط)
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const files = {};
+  let p = 0;
+  while (dv.getUint32(p, true) === 0x04034b50) {
+    const size = dv.getUint32(p + 18, true), nlen = dv.getUint16(p + 26, true), xlen = dv.getUint16(p + 28, true);
+    const name = new TextDecoder().decode(bytes.slice(p + 30, p + 30 + nlen));
+    files[name] = bytes.slice(p + 30 + nlen + xlen, p + 30 + nlen + xlen + size);
+    assert.equal(crc32(files[name]), dv.getUint32(p + 14, true));
+    p += 30 + nlen + xlen + size;
+  }
+  const doc = new TextDecoder().decode(files['word/document.xml']);
+  const rels = new TextDecoder().decode(files['word/_rels/document.xml.rels']);
+  const types = new TextDecoder().decode(files['[Content_Types].xml']);
+  assert.deepEqual(files['word/media/img1.png'], png);
+  assert.deepEqual(files['word/media/img2.jpg'], jpg);
+  assert.ok(files['word/media/img3.jpg']);
+  assert.match(rels, /Id="rIdImg1"[^>]+Target="media\/img1\.png"/);
+  assert.match(types, /Extension="jpg" ContentType="image\/jpeg"/);
+  assert.match(doc, /<w:vMerge w:val="restart"\/>/);
+  assert.match(doc, /<w:vMerge\/>/);
+  assert.match(doc, /1\. أولاً &lt;b&gt;/);
+  assert.match(doc, /انخفاض 11%/);
+  assert.match(doc, /wp:docPr id="101" name="img1"/);
+  assert.ok(!/docPr id="1" name="img/.test(doc));
+  // الصورة الطولية لا تتجاوز ارتفاعها الأقصى
+  const ext = [...doc.matchAll(/<wp:extent cx="(\d+)" cy="(\d+)"\/>/g)].map(m => [+m[1], +m[2]]);
+  assert.ok(ext.every(([, cy]) => cy <= 9 * 360000));
+});

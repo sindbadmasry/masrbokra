@@ -1,0 +1,946 @@
+/* =========================================================
+   التقرير الشامل: الإعداد، العرض، الرسوم، الصور، الطباعة،
+   والتصدير إلى Word و Excel (يعمل بالكامل بدون إنترنت).
+   التحليلات نفسها في reportlogic.js (دوال نقية مختبرة).
+   ========================================================= */
+import { buildDashboard, isCadre } from './logic.js';
+import * as R from './reportlogic.js';
+import { buildDocx, buildXlsx } from './ooxml.js';
+import { ORG, footerTextOf, letterheadHTML } from './doctemplates.js';
+import { financeSnapshot, officeSettings, moneyText, canSeeFinance } from './office.js';
+import * as DB from './data.js';
+
+let ctx = null;
+const $ = (id) => document.getElementById(id);
+const esc = (v) => ctx.esc(v);
+const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+const fmt = (n) => nf.format(n);
+
+const SECTIONS = [
+  { key: 'summary', title: 'الملخص التنفيذي', icon: 'fa-clipboard-list' },
+  { key: 'trends', title: 'اتجاهات الحضور', icon: 'fa-chart-line' },
+  { key: 'programs', title: 'البرامج والأنشطة', icon: 'fa-layer-group' },
+  { key: 'students', title: 'الطلاب والمستفيدون', icon: 'fa-user-graduate' },
+  { key: 'followup', title: 'طلاب يحتاجون متابعة', icon: 'fa-user-clock' },
+  { key: 'cadres', title: 'الكوادر (قادة المستقبل)', icon: 'fa-star' },
+  { key: 'team', title: 'فريق العمل', icon: 'fa-chalkboard-user' },
+  { key: 'finance', title: 'الملخص المالي', icon: 'fa-coins', finance: true },
+  { key: 'recs', title: 'التوصيات والملاحظات', icon: 'fa-lightbulb' }
+];
+
+/* ألوان الرسوم (لوحة معتمدة ومفحوصة لعمى الألوان؛ الورقة بيضاء دائماً) */
+const VIZ = {
+  series: '#257de0', grid: '#e2e8f0', axis: '#64748b', text: '#0f172a', surface: '#ffffff',
+  commitment: [
+    { key: 'regular', name: 'منتظم', hint: 'نصف أيام العمل فأكثر', bg: '#0f4a96', fg: '#ffffff' },
+    { key: 'moderate', name: 'متوسط', hint: 'من الربع إلى أقل من النصف', bg: '#257de0', fg: '#ffffff' },
+    { key: 'irregular', name: 'متقطع', hint: 'أقل من ربع أيام العمل', bg: '#84b9f3', fg: '#0f172a' }
+  ],
+  shifts: { 'صباحي': ['#257de0', '#ffffff'], 'مسائي': ['#f47230', '#191919'], 'كوادر': ['#00b894', '#191919'], 'غير محدد': ['#cbd5e1', '#191919'] }
+};
+
+const PREFS_KEY = 'mb_report_prefs';
+const state = { A: null, data: null, fin: null, generatedAt: null, dirty: false, prevNote: '', prevCache: new Map(), photoTarget: null };
+
+/* ---------------- التفضيلات ---------------- */
+
+function prefs() {
+  let p = {};
+  try { p = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {}; } catch (e) { p = {}; }
+  return {
+    off: Array.isArray(p.off) ? p.off : [],
+    progOff: Array.isArray(p.progOff) ? p.progOff : [],
+    compare: p.compare !== false,
+    narrative: !!p.narrative
+  };
+}
+function savePrefs(patch) {
+  const p = Object.assign(prefs(), patch);
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch (e) { /* وضع التصفح الخاص */ }
+  return p;
+}
+
+/* ---------------- التهيئة ---------------- */
+
+export function initReport(context) {
+  ctx = context;
+  ctx.registerActions({
+    'generate-report': () => generate(),
+    'print-report': printReport,
+    'toggle-edit': toggleEdit,
+    'report-word': exportWord,
+    'report-excel': exportExcel,
+    'remove-section': (el) => setSection(el.dataset.sec, false),
+    'report-add-photos': (el) => { state.photoTarget = el.dataset.target; $('report-image-input').click(); },
+    'report-del-photo': (el) => { const f = el.closest('.rd-photo'); if (f) { f.remove(); state.dirty = true; } },
+    'rb-progs': (el) => {
+      const all = el.dataset.mode === 'all';
+      const names = [...document.querySelectorAll('.report-prog-checkbox')].map(cb => { cb.checked = all; return cb.value; });
+      savePrefs({ progOff: all ? [] : names });
+      refreshSection('programs');
+    }
+  });
+
+  document.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.matches('[data-rb-sec]')) setSection(t.dataset.rbSec, t.checked);
+    else if (t.matches('.report-prog-checkbox')) {
+      const off = new Set(prefs().progOff);
+      if (t.checked) off.delete(t.value); else off.add(t.value);
+      savePrefs({ progOff: [...off] });
+      refreshSection('programs');
+    } else if (t.id === 'narrative-toggle') { savePrefs({ narrative: t.checked }); refreshSection('programs'); }
+    else if (t.id === 'rb-compare') { savePrefs({ compare: t.checked }); if (isShown()) generate(); }
+    else if (t.id === 'report-image-input') onPhotosChosen(t);
+  });
+
+  document.addEventListener('input', (e) => { if (e.target.closest && e.target.closest('#smart-report-container')) state.dirty = true; });
+
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { if (isShown()) drawCharts(); }, 200);
+  });
+  renderReportBuilder();
+}
+
+const isShown = () => !$('smart-report-container').classList.contains('hidden') && !!state.A;
+
+/** لوحة إعداد التقرير (الأقسام والخيارات) */
+export function renderReportBuilder() {
+  const p = prefs();
+  const fin = canSeeFinance();
+  $('rb-sections').innerHTML = SECTIONS.filter(s => !s.finance || fin).map(s => `
+    <label class="rb-chip"><input type="checkbox" data-rb-sec="${s.key}" ${p.off.includes(s.key) ? '' : 'checked'}>
+      <span><i class="fas ${s.icon}"></i>${s.title}</span></label>`).join('');
+  $('rb-compare').checked = p.compare;
+  $('narrative-toggle').checked = p.narrative;
+}
+
+/** أزرار البرامج: البرامج التي نُفذت في الفترة الحالية */
+export function renderProgramFilters() {
+  const data = ctx && ctx.getData();
+  const names = ((data && data.programs) || []).map(p => p.name);
+  const p = prefs();
+  $('report-program-filters').innerHTML = names.length
+    ? names.map(n => `<label class="rb-chip sm"><input type="checkbox" class="report-prog-checkbox" value="${esc(n)}" ${p.progOff.includes(n) ? '' : 'checked'}><span>${esc(n)}</span></label>`).join('')
+    : '<span class="muted-note">لا توجد برامج مسجلة في هذه الفترة.</span>';
+}
+
+export function setReportPeriod(start, end) {
+  const el = $('rb-period');
+  if (el) el.textContent = start === end ? R.arDate(start) : `${R.arDate(start)} — ${R.arDate(end)}`;
+  if (isShown() && state.A && (state.A.period.start !== start || state.A.period.end !== end)) {
+    $('report-stamp').innerHTML = '<i class="fas fa-triangle-exclamation"></i> تغيّرت الفترة — اضغط «تحديث» لإعادة إنشاء التقرير';
+    $('report-controls').classList.add('stale');
+  }
+}
+
+/* ---------------- الإنشاء ---------------- */
+
+async function prevAttendance(prev) {
+  const key = `${prev.start}|${prev.end}`;
+  const hit = state.prevCache.get(key);
+  if (hit && Date.now() - hit.at < 3 * 60 * 1000) return hit.res;
+  const res = await DB.fetchAttendance(prev.start, prev.end);
+  if (!res.fromCache) state.prevCache.set(key, { at: Date.now(), res });
+  return res;
+}
+
+async function generate() {
+  const data = ctx.getData();
+  if (!data) return ctx.toast('الرجاء الانتظار حتى يتم تحميل البيانات.', 'warning');
+  if (isShown() && state.dirty && !confirm('إعادة إنشاء التقرير ستلغي التعديلات اليدوية والصور المضافة. متابعة؟')) return;
+  const { start, end } = ctx.getRange();
+  const p = prefs();
+  const raw = ctx.getRaw();
+  stopEditing();
+  $('smart-report-container').classList.add('hidden');
+  $('report-controls').classList.add('hidden');
+  $('ai-loading').style.display = 'block';
+
+  let prev = null, prevData = null;
+  state.prevNote = '';
+  if (p.compare) {
+    prev = R.previousPeriod(start, end);
+    if (prev && prev.end >= '2013-01-01') {
+      try {
+        const res = await prevAttendance(prev);
+        if (res.rows.length) {
+          prevData = buildDashboard({
+            students: raw.students, users: raw.users, activities: raw.activities, leaves: [],
+            attendance: res.rows, performance: [], start: prev.start, end: prev.end, me: ctx.me(), today: ctx.getLocalToday()
+          });
+        }
+        if (res.fromCache) state.prevNote = 'cache';
+      } catch (e) { console.warn('previous period', e); }
+    }
+  }
+
+  state.A = R.buildReportAnalytics({ data, prevData, prev, start, end, activities: raw.activities || [], isCadre });
+  state.data = data;
+  state.fin = financeSnapshot(start, end);
+  state.generatedAt = new Date();
+  renderPaper();
+  state.dirty = false;
+
+  $('ai-loading').style.display = 'none';
+  $('smart-report-container').classList.remove('hidden');
+  $('report-controls').classList.remove('hidden', 'stale');
+  applySections();
+  const t = state.generatedAt;
+  $('report-stamp').innerHTML = `<i class="fas fa-circle-check"></i> أُنشئ الساعة ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`;
+  await drawCharts();
+}
+
+function renderPaper() {
+  const A = state.A, me = ctx.me() || {}, st = officeSettings();
+  $('smart-report-container').innerHTML = `
+    ${letterheadHTML({ header: ORG })}
+    <div class="rd-title">
+      <h1>التقرير الفني والإداري الشامل</h1>
+      <p class="rd-period" id="report-period-text">عن الفترة ${esc(A.period.label)}</p>
+      <div class="rd-meta">
+        <span><i class="far fa-calendar"></i> تاريخ الإصدار: ${esc(R.arDate(ctx.getLocalToday()))}</span>
+        ${me.name ? `<span><i class="far fa-user"></i> أعده: ${esc(me.name)}</span>` : ''}
+      </div>
+    </div>
+    <nav class="rd-toc" id="rd-toc" aria-label="محتويات التقرير"></nav>
+    <div id="smart-report-content" class="formatted-content rd-body">
+      ${SECTIONS.filter(s => !s.finance || (state.fin && state.fin.used)).map(s => sectionHTML(s.key)).join('')}
+    </div>
+    <div class="rd-signs">
+      <div><b>أعده</b><span class="line"></span><span>${esc(me.name || '')}</span></div>
+      <div><b>مدير الجمعية</b><span class="line"></span><span></span></div>
+      <div><b>يعتمد، رئيس مجلس الإدارة</b><span class="line"></span><span>${esc(st.chairman || '')}</span></div>
+    </div>
+    <div class="rd-foot">${esc(footerTextOf(st))}</div>`;
+}
+
+const BODIES = {
+  summary: bodySummary, trends: bodyTrends, programs: bodyPrograms, students: bodyStudents,
+  followup: bodyFollowup, cadres: bodyCadres, team: bodyTeam, finance: bodyFinance, recs: bodyRecs
+};
+
+function sectionHTML(key, photos = '') {
+  const s = SECTIONS.find(x => x.key === key);
+  return `<section class="rd-sec" id="sec-${key}" data-sec="${key}">
+    <h2 class="section-head"><span class="sec-no"></span><i class="fas ${s.icon}"></i><span class="sec-title">${s.title}</span>
+      <button class="btn-remove no-print" data-action="remove-section" data-sec="${key}" title="إخفاء القسم من التقرير" aria-label="إخفاء القسم"><i class="fas fa-eye-slash"></i></button></h2>
+    ${BODIES[key](state.A)}
+    <div class="rd-photos" id="photos-${key}">${photos}</div>
+    <button class="rd-add-photo no-print" data-action="report-add-photos" data-target="photos-${key}"><i class="fas fa-camera"></i> إضافة صور</button>
+  </section>`;
+}
+
+/** إعادة بناء قسم واحد (مع الإبقاء على صوره) */
+function refreshSection(key) {
+  if (!isShown()) return;
+  const el = $(`sec-${key}`);
+  if (!el) return;
+  const photos = (el.querySelector('.rd-photos') || {}).innerHTML || '';
+  el.outerHTML = sectionHTML(key, photos);
+  applySections();
+  if (key === 'trends') drawCharts();
+}
+
+function setSection(key, on) {
+  const off = new Set(prefs().off);
+  if (on) off.delete(key); else off.add(key);
+  savePrefs({ off: [...off] });
+  const cb = document.querySelector(`[data-rb-sec="${key}"]`);
+  if (cb) cb.checked = on;
+  applySections();
+  if (on && key === 'trends') drawCharts();
+}
+
+function applySections() {
+  const off = prefs().off;
+  document.querySelectorAll('#smart-report-content .rd-sec').forEach(s => s.classList.toggle('rd-off', off.includes(s.dataset.sec)));
+  const toc = $('rd-toc');
+  if (toc) {
+    const secs = [...document.querySelectorAll('#smart-report-content .rd-sec:not(.rd-off)')];
+    toc.innerHTML = secs.length ? `<b>محتويات التقرير</b>${secs.map((s, i) => `<span>${i + 1}. ${esc(s.querySelector('.sec-title').textContent)}</span>`).join('')}` : '';
+  }
+}
+
+/* ---------------- مكونات العرض ---------------- */
+
+const muted = (t) => `<p class="rd-empty">${t}</p>`;
+
+function deltaHTML(c) {
+  if (!c) return '';
+  const icon = c.dir === 'up' ? 'fa-arrow-up' : c.dir === 'down' ? 'fa-arrow-down' : 'fa-equals';
+  const word = c.dir === 'up' ? 'ارتفاع' : c.dir === 'down' ? 'انخفاض' : 'دون تغيير';
+  const val = c.dir === 'flat' ? '' : c.pct != null ? `${Math.abs(c.pct)}%` : `${c.diff > 0 ? '+' : ''}${fmt(c.diff)}`;
+  return `<span class="k-delta ${c.dir}" title="الفترة السابقة: ${fmt(c.prev)}"><i class="fas ${icon}"></i> ${word} ${val}</span>`;
+}
+
+function kpiTile(label, value, delta, note) {
+  return `<div class="rd-kpi"><span class="k-label">${label}</span><b class="k-value">${value}</b>${delta ? deltaHTML(delta) : note ? `<span class="k-note">${note}</span>` : ''}</div>`;
+}
+
+/** جدول أعمدة أفقية (يُقرأ كجدول ويُطبع بوضوح) */
+function barTable(rows, head) {
+  const max = Math.max(1, ...rows.map(r => r.value));
+  return `<table class="rd-bars"><thead><tr><th>${head[0]}</th><th class="bar-cell" data-docx="skip"></th><th>${head[1]}</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><th scope="row">${esc(r.label)}</th><td class="bar-cell" data-docx="skip"><span style="width:${Math.max(2, Math.round(r.value / max * 100))}%"></span></td><td class="num">${fmt(r.value)}${r.extra ? ` <small>${esc(r.extra)}</small>` : ''}</td></tr>`).join('')}
+  </tbody></table>`;
+}
+
+/** شريط مقسّم (جزء من كل) مع مفتاح بالأسماء والأعداد */
+function segBar(parts, label) {
+  const total = parts.reduce((s, p) => s + p.count, 0) || 1;
+  return `<div class="rd-seg" role="img" aria-label="${esc(label + ': ' + parts.map(p => `${p.name} ${p.count}`).join('، '))}">
+    <div class="rd-seg-bar" data-docx="skip">${parts.filter(p => p.count).map(p => {
+      const share = Math.round(p.count / total * 100);
+      return `<span style="flex:${p.count};background:${p.bg};color:${p.fg}" title="${esc(p.name)}: ${p.count} (${share}%)">${share >= 9 ? share + '%' : ''}</span>`;
+    }).join('')}</div>
+    <table class="rd-legend"><tbody>${parts.map(p => `<tr><td><i style="background:${p.bg}"></i>${esc(p.name)}${p.hint ? ` <small>(${esc(p.hint)})</small>` : ''}</td><td class="num">${p.count}</td><td class="num muted">${Math.round(p.count / total * 100)}%</td></tr>`).join('')}</tbody></table>
+  </div>`;
+}
+
+function rankCell(i) {
+  return i < 3 ? `<i class="fas fa-medal medal-${i + 1}" aria-hidden="true"></i><span class="sr">${i + 1}</span>` : i + 1;
+}
+
+const shortAr = (iso) => { const s = R.arDate(iso); return s.slice(0, s.lastIndexOf(' ')); };
+const dayAr = (iso) => R.AR_WEEKDAYS[R.weekdayOf(iso)];
+
+/* ---------------- الأقسام ---------------- */
+
+function bodySummary(A) {
+  const k = A.kpis, c = A.comparison;
+  const insights = R.reportInsights(A);
+  const p = prefs();
+  let note = '';
+  if (c) note = `<p class="rd-note">المقارنة بالفترة السابقة من ${esc(R.arDate(c.period.start))} إلى ${esc(R.arDate(c.period.end))}${state.prevNote ? ' (من البيانات المحفوظة على هذا الجهاز)' : ''}.</p>`;
+  else if (p.compare && k.workingDays) note = '<p class="rd-note">لا توجد بيانات حضور للفترة السابقة للمقارنة بها.</p>';
+  return `<p class="rd-lead">${esc(R.executiveSummary(A, ORG.org))}</p>
+    <div class="rd-kpis">
+      ${kpiTile('المستفيدون الفعليون', fmt(k.beneficiaries), c && c.beneficiaries)}
+      ${kpiTile('نسبة الوصول', `${k.reach}%`, null, `${fmt(k.registered - A.absentRegistered.length)} من ${fmt(k.registered)} مسجلاً`)}
+      ${kpiTile('إجمالي مرات الحضور', fmt(k.attendances), c && c.attendances)}
+      ${kpiTile('متوسط الحضور اليومي', fmt(k.avgDaily), c && c.avgDaily)}
+      ${kpiTile('أيام العمل', fmt(k.workingDays), c && c.workingDays)}
+      ${kpiTile('البرامج المنفذة', fmt(k.programs), c && c.programs)}
+    </div>
+    ${note}
+    ${insights.length ? `<h3>أبرز النتائج</h3><ul class="rd-list">${insights.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
+}
+
+function trendTitle(p, unit) {
+  if (unit === 'day') return `${dayAr(p.key)} ${R.arDate(p.key)}`;
+  if (unit === 'week') return `أسبوع ${R.arDate(p.first || p.key)}`;
+  return `${p.label}${p.key.length === 7 && !/\d/.test(p.label) ? ' ' + p.key.slice(0, 4) : ''}`;
+}
+
+function bodyTrends(A) {
+  if (!A.trend.points.length) return muted('لا توجد أيام عمل مسجلة في هذه الفترة.');
+  const unit = A.trend.unit;
+  const caption = { day: 'عدد الطلاب الحاضرين في كل يوم عمل', week: 'متوسط الحضور اليومي في كل أسبوع', month: 'متوسط الحضور اليومي في كل شهر' }[unit];
+  const peak = A.perDay.reduce((m, d) => d.count > m.count ? d : m, A.perDay[0]);
+  const low = A.perDay.reduce((m, d) => d.count < m.count ? d : m, A.perDay[0]);
+  const w = A.within;
+  return `<figure class="rd-figure">
+      <figcaption>${caption}</figcaption>
+      <div class="rd-chart" data-chart="trend"><canvas role="img" aria-label="${esc(caption)}"></canvas><span class="rd-cross" hidden></span><span class="rd-tip" hidden></span></div>
+      <details class="rd-data no-print"><summary>عرض بيانات الرسم</summary>
+        <table class="report-table rd-table"><thead><tr><th>${unit === 'day' ? 'اليوم' : unit === 'week' ? 'الأسبوع' : 'الشهر'}</th><th>${unit === 'day' ? 'عدد الطلاب' : 'متوسط الحضور اليومي'}</th>${unit === 'day' ? '' : '<th>أيام العمل</th>'}</tr></thead>
+        <tbody>${A.trend.points.map(p => `<tr><td>${esc(trendTitle(p, unit))}</td><td>${fmt(p.value)}</td>${unit === 'day' ? '' : `<td>${p.days}</td>`}</tr>`).join('')}</tbody></table>
+      </details>
+    </figure>
+    <div class="rd-two">
+      <div>
+        <h3>الحضور حسب أيام الأسبوع</h3>
+        ${barTable(A.weekdays.map(d => ({ label: d.name, value: d.avg, extra: `(${R.count(d.days, 'workday')})` })), ['اليوم', 'متوسط الحضور'])}
+      </div>
+      <div>
+        <h3>مؤشرات الحضور</h3>
+        <ul class="rd-list compact">
+          <li>أعلى حضور في يوم واحد: <b>${R.count(peak.count, 'student')}</b> (${esc(dayAr(peak.date))} ${esc(R.arDate(peak.date))}).</li>
+          <li>أقل حضور في يوم واحد: <b>${R.count(low.count, 'student')}</b> (${esc(dayAr(low.date))} ${esc(R.arDate(low.date))}).</li>
+          <li>متوسط أيام الحضور للطالب: <b>${fmt(A.kpis.avgDays)}</b> من ${R.count(A.kpis.workingDays, 'workday', 'gen')}.</li>
+          ${w ? `<li>متوسط الحضور في النصف الأول من الفترة <b>${fmt(w.first)}</b> مقابل <b>${fmt(w.second)}</b> في النصف الثاني (${w.change > 0 ? '+' : ''}${w.change}%).</li>` : ''}
+        </ul>
+      </div>
+    </div>`;
+}
+
+function bodyPrograms(A) {
+  if (!A.programs.length) return muted('لم تُسجل برامج في هذه الفترة.');
+  const p = prefs();
+  const progs = A.programs.filter(x => !p.progOff.includes(x.name)).sort((a, b) => b.days - a.days || b.beneficiaries - a.beneficiaries);
+  if (!progs.length) return muted('لم يتم اختيار أي برنامج. اختر البرامج من «إعداد التقرير».');
+  const maxDays = Math.max(1, ...progs.map(x => x.days));
+  return `<div class="table-container"><table class="report-table rd-table">
+      <thead><tr><th style="width:20%">البرنامج</th><th style="width:19%">أيام التنفيذ</th><th style="width:12%">المستفيدون</th><th style="width:25%">فريق العمل</th><th style="width:12%">أنشطة المنهج</th><th style="width:12%">التغطية</th></tr></thead>
+      <tbody>${progs.map(x => `<tr>
+        <td class="strong">${esc(x.name)}</td>
+        <td><span class="cell-bar" data-docx="skip"><span style="width:${Math.round(x.days / maxDays * 100)}%"></span></span><b>${x.days}</b></td>
+        <td>${x.beneficiaries}</td>
+        <td class="small">${esc(x.teachers.join('، ') || '—')}</td>
+        <td>${x.defined ? `${x.done} من ${x.defined}` : '—'}</td>
+        <td>${x.coverage == null ? '—' : x.coverage + '%'}</td></tr>`).join('')}</tbody>
+    </table></div>
+    ${programDetails(progs, p.narrative)}`;
+}
+
+function programDetails(progs, narrative) {
+  const names = progs.map(x => x.name);
+  const active = ((state.data && state.data.settings) || []).filter(s => s.count > 0 && names.includes(s.program));
+  if (!active.length) return '<p class="rd-note">لم تُسجل أنشطة تفصيلية في «سجل المتابعة» للبرامج المختارة خلال الفترة.</p>';
+  const map = new Map();
+  active.forEach(s => {
+    if (!map.has(s.program)) map.set(s.program, new Map());
+    const lv = map.get(s.program), level = s.level || 'عام';
+    if (!lv.has(level)) lv.set(level, []);
+    lv.get(level).push(s);
+  });
+  let html = '<h3>تفاصيل الأنشطة المنفذة</h3>';
+  for (const prog of names.filter(n => map.has(n))) {
+    const levels = map.get(prog);
+    const info = progs.find(x => x.name === prog);
+    const total = [...levels.values()].reduce((n, a) => n + a.length, 0);
+    if (narrative) {
+      const parts = [...levels.entries()].map(([lvl, acts]) => `في ${lvl}: ${acts.map(a => a.keyword).join('، ')}`);
+      html += `<p class="narrative-para"><b>برنامج ${esc(prog)}:</b> نُفّذ البرنامج على مدار ${esc(R.count(info.days, 'day', 'gen'))}${info.teachers.length ? ` بإشراف ${esc(info.teachers.join(' و'))}` : ''}، واستفاد منه ${esc(R.count(info.beneficiaries, 'beneficiary'))}. وتضمنت الأنشطة ${esc(R.count(total, 'activity', 'acc'))}: ${esc(parts.join('؛ '))}.</p>`;
+    } else {
+      let rows = '';
+      for (const [lvl, acts] of levels) {
+        acts.forEach((a, i) => {
+          rows += `<tr>${i === 0 ? `<td rowspan="${acts.length}" class="strong">${esc(lvl)}</td>` : ''}<td class="txt">${esc(a.keyword)}</td><td>${a.count}</td></tr>`;
+        });
+      }
+      html += `<div class="rd-prog"><h4>${esc(prog)} <small>${esc(R.count(total, 'activity'))}</small></h4>
+        <div class="table-container"><table class="report-table rd-table"><thead><tr><th style="width:26%">المستوى</th><th>النشاط المنفذ</th><th style="width:16%">مرات التنفيذ</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+    }
+  }
+  return html;
+}
+
+function bodyStudents(A) {
+  const n = A.kpis.beneficiaries;
+  if (!n) return muted('لم يحضر أي طالب خلال هذه الفترة.');
+  const W = A.kpis.workingDays;
+  const seg = VIZ.commitment.map(c => Object.assign({}, c, { count: A.segments[c.key].length }));
+  const shifts = A.shifts.map(s => ({ name: s.name, count: s.count, bg: (VIZ.shifts[s.name] || VIZ.shifts['غير محدد'])[0], fg: (VIZ.shifts[s.name] || VIZ.shifts['غير محدد'])[1] }));
+  let html = `<div class="rd-two">
+      <div><h3>مستوى الانتظام <small>نسبة أيام الحضور من أيام العمل</small></h3>${segBar(seg, 'مستوى الانتظام')}</div>
+      <div><h3>التوزيع حسب الفترة</h3>${segBar(shifts, 'التوزيع حسب الفترة')}</div>
+    </div>
+    <h3>لوحة الشرف: الأكثر التزاماً</h3>
+    <div class="table-container"><table class="report-table rd-table">
+      <thead><tr><th style="width:9%">الترتيب</th><th>اسم الطالب</th><th style="width:14%">الفترة</th><th style="width:15%">أيام الحضور</th><th style="width:15%">نسبة الحضور</th></tr></thead>
+      <tbody>${A.top.map((s, i) => `<tr class="${i < 3 ? 'honor-row' : ''}"><td>${rankCell(i)}</td><td class="strong">${esc(s.name)}</td><td>${esc(isCadre(s) ? 'كادر' : (s.shift || '—'))}</td><td>${s.days}</td><td>${R.pct(s.days, W)}%</td></tr>`).join('')}</tbody>
+    </table></div>`;
+  if (A.upgrades.length) {
+    html += `<h3>ترقيات المستويات</h3>
+      <div class="table-container"><table class="report-table rd-table"><thead><tr><th style="width:14%">الكود</th><th>اسم الطالب</th><th style="width:22%">المستوى السابق</th><th style="width:22%">المستوى الجديد</th></tr></thead>
+      <tbody>${A.upgrades.map(s => `<tr><td>${esc(s.id)}</td><td class="strong">${esc(s.name)}</td><td>${esc(s.currentLevel)}</td><td class="good"><i class="fas fa-arrow-up" aria-hidden="true"></i> ${esc(s.newLevel)}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  if (A.unregistered) html += `<p class="rd-note">سُجّل حضور ${esc(R.count(A.unregistered, 'student'))} بأكواد غير موجودة في كشف الطلاب؛ يُنصح بإضافتهم إلى الكشف.</p>`;
+  return html;
+}
+
+function bodyFollowup(A) {
+  const list = A.followUp;
+  let html = `<p>الطلاب الذين حضروا ${R.FOLLOW_UP.minDays} أيام أو أكثر ثم غابوا ${R.FOLLOW_UP.missed} أيام عمل متتالية أو أكثر حتى آخر يوم عمل في الفترة. يُقترح التواصل مع أسرهم لمعرفة أسباب الانقطاع.</p>`;
+  if (list.length) {
+    const shown = list.slice(0, 30);
+    html += `<div class="table-container"><table class="report-table rd-table">
+      <thead><tr><th style="width:7%">م</th><th>اسم الطالب</th><th style="width:11%">الكود</th><th style="width:12%">الفترة</th><th style="width:13%">أيام الحضور</th><th style="width:16%">آخر حضور</th><th style="width:15%">أيام عمل فائتة</th></tr></thead>
+      <tbody>${shown.map((s, i) => `<tr><td>${i + 1}</td><td class="strong">${esc(s.name)}</td><td>${esc(s.id)}</td><td>${esc(isCadre(s) ? 'كادر' : (s.shift || '—'))}</td><td>${s.days}</td><td>${esc(shortAr(s.lastDate))}</td><td class="bad">${s.missed}</td></tr>`).join('')}</tbody>
+    </table></div>`;
+    if (list.length > shown.length) html += `<p class="rd-note">و${esc(R.count(list.length - shown.length, 'student'))} آخرون (القائمة الكاملة في ملف Excel).</p>`;
+  } else {
+    html += muted('لا يوجد طلاب منقطعون وفق هذا المعيار خلال الفترة.');
+  }
+  if (A.absentRegistered.length) html += `<p class="rd-note">كما لم يحضر ${fmt(A.absentRegistered.length)} من الطلاب المسجلين في الكشف أي يوم خلال الفترة.</p>`;
+  return html;
+}
+
+function bodyCadres(A) {
+  if (!A.cadres.length) return muted('لم يشارك كوادر في الأنشطة خلال هذه الفترة.');
+  return `<p>شارك ${esc(R.count(A.cadres.length, 'cadre'))} في أنشطة الفترة، مرتبين حسب أيام الحضور:</p>
+    <div class="table-container"><table class="report-table rd-table">
+      <thead><tr><th style="width:10%">الترتيب</th><th>اسم الكادر</th><th style="width:16%">أيام الحضور</th><th style="width:36%">البرامج</th></tr></thead>
+      <tbody>${A.cadres.map((c, i) => `<tr class="${i < 3 ? 'honor-row' : ''}"><td>${rankCell(i)}</td><td class="strong">${esc(c.name)}</td><td>${c.days || 0}</td><td class="small">${esc([...new Set(c.programs || [])].join('، ') || '—')}</td></tr>`).join('')}</tbody>
+    </table></div>`;
+}
+
+function bodyTeam(A) {
+  const team = A.team.filter(t => t.presentDays || t.leaveDays);
+  const idle = A.team.filter(t => !t.presentDays && !t.leaveDays && t.role !== 'Admin');
+  if (!team.length) return muted('لم يُسجَّل حضور لفريق العمل في هذه الفترة.');
+  const W = A.kpis.workingDays;
+  return `<div class="table-container"><table class="report-table rd-table">
+      <thead><tr><th style="width:20%">الاسم</th><th style="width:12%">أيام الحضور</th><th style="width:11%">الإجازات</th><th style="width:22%">المشاركة في أيام العمل</th><th>البرامج</th></tr></thead>
+      <tbody>${team.map(t => `<tr>
+        <td class="strong">${esc(t.name)}</td><td>${t.presentDays}</td><td>${t.leaveDays}</td>
+        <td><span class="cell-bar" data-docx="skip"><span style="width:${t.participation}%"></span></span><b>${t.participation}%</b></td>
+        <td class="small">${esc(t.programs.join('، ') || '—')}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <p class="rd-note">المشاركة = أيام حضور العضو ÷ أيام عمل الجمعية في الفترة (${esc(R.count(W, 'workday'))}).${idle.length ? ` لم يُسجَّل حضور خلال الفترة لـ: ${esc(idle.map(t => t.name).join('، '))}.` : ''}</p>`;
+}
+
+function bodyFinance() {
+  const f = state.fin;
+  if (!f) return '';
+  const tiles = `<div class="rd-kpis five">
+      ${kpiTile('رصيد أول الفترة', moneyText(f.opening))}
+      ${kpiTile('الإيرادات', moneyText(f.income))}
+      ${kpiTile('المصروفات', moneyText(f.expense))}
+      ${kpiTile('صافي الفترة', moneyText(f.net))}
+      ${kpiTile('رصيد آخر الفترة', moneyText(f.closing))}
+    </div>`;
+  if (!f.count) return tiles + '<p class="rd-note">لم تُسجل حركات خزينة خلال هذه الفترة.</p>';
+  return tiles + `<h3>الإيرادات والمصروفات حسب البند</h3>
+    <div class="table-container"><table class="report-table rd-table">
+      <thead><tr><th style="width:16%">النوع</th><th>البند</th><th style="width:16%">عدد الحركات</th><th style="width:24%">الإجمالي</th></tr></thead>
+      <tbody>${f.categories.map(c => `<tr><td class="${c.type === 'income' ? 'good' : 'bad'}">${c.type === 'income' ? 'إيراد' : 'مصروف'}</td><td class="strong">${esc(c.category)}</td><td>${c.count}</td><td>${esc(moneyText(c.total))}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <p class="rd-note">من سجل الخزينة في النظام (${esc(R.count(f.count, 'time'))} حركة خلال الفترة).</p>`;
+}
+
+function bodyRecs(A) {
+  const recs = R.reportRecommendations(A);
+  return `<h3>التوصيات المقترحة</h3>
+    <ol class="rd-recs">${recs.map(r => `<li>${esc(r)}</li>`).join('')}</ol>
+    <p class="rd-note no-print">التوصيات مقترحة تلقائياً من البيانات؛ يمكن تعديلها أو حذفها من «تعديل يدوي» قبل الطباعة.</p>
+    <h3>ملاحظات فريق العمل</h3>
+    ${A.notes.length ? `<ul class="rd-list">${A.notes.slice(0, 20).map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : muted('لم تُدوّن ملاحظات في سجل المتابعة خلال الفترة.')}`;
+}
+
+/* ---------------- الرسم البياني للاتجاه (Canvas بدون مكتبات) ---------------- */
+
+function niceStep(max, ticks = 4) {
+  const raw = max / ticks;
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const n = raw / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+}
+
+/** يرسم خط الاتجاه. الزمن من اليمين لليسار (اتجاه القراءة العربية) */
+export function drawTrend(canvas, trend, width) {
+  const pts = trend.points;
+  const W = Math.max(280, Math.round(width || canvas.parentElement.clientWidth || 640));
+  const H = Math.round(Math.max(200, Math.min(290, W * 0.36)));
+  const dpr = Math.max(2, Math.ceil(window.devicePixelRatio || 1));
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  canvas.style.aspectRatio = `${W} / ${H}`;
+  const g = canvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = VIZ.surface; g.fillRect(0, 0, W, H);
+  const font = (w, s) => `${w} ${s}px Tajawal, "Segoe UI", Tahoma, Arial, sans-serif`;
+  const pad = { top: 26, right: 42, bottom: 32, left: 18 };
+  const pw = W - pad.left - pad.right, ph = H - pad.top - pad.bottom;
+  const n = pts.length;
+  const maxV = Math.max(1, ...pts.map(p => p.value));
+  const step = niceStep(maxV);
+  const top = Math.max(step, Math.ceil((maxV * 1.08) / step) * step);
+  const y = (v) => pad.top + ph - (v / top) * ph;
+  const x = (i) => n === 1 ? pad.left + pw / 2 : pad.left + pw - (i / (n - 1)) * pw;
+
+  // الشبكة وقيم المحور (يمين الرسم)
+  g.lineWidth = 1; g.strokeStyle = VIZ.grid; g.fillStyle = VIZ.axis;
+  g.font = font(500, 11); g.textBaseline = 'middle'; g.textAlign = 'left';
+  for (let v = 0; v <= top + 1e-9; v += step) {
+    const yy = Math.round(y(v)) + 0.5;
+    g.beginPath(); g.moveTo(pad.left, yy); g.lineTo(pad.left + pw, yy); g.stroke();
+    g.fillText(fmt(v), pad.left + pw + 8, yy);
+  }
+  // عناوين المحور الأفقي (مخففة حتى لا تتزاحم)
+  g.textAlign = 'center'; g.textBaseline = 'top'; g.fillStyle = VIZ.axis;
+  const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(pw / 62))));
+  pts.forEach((p, i) => {
+    if (i % every !== 0 && i !== n - 1) return;
+    if (i === n - 1 && i % every !== 0 && (n - 1) % every < every * 0.6) return;
+    const cx = Math.min(W - 16, Math.max(16, x(i)));
+    g.fillText(p.label, cx, pad.top + ph + 9);
+  });
+  if (!n) return;
+  // المساحة تحت الخط
+  const grad = g.createLinearGradient(0, pad.top, 0, pad.top + ph);
+  grad.addColorStop(0, 'rgba(37,125,224,0.16)'); grad.addColorStop(1, 'rgba(37,125,224,0.02)');
+  g.beginPath();
+  pts.forEach((p, i) => (i ? g.lineTo(x(i), y(p.value)) : g.moveTo(x(i), y(p.value))));
+  g.lineTo(x(n - 1), y(0)); g.lineTo(x(0), y(0)); g.closePath();
+  g.fillStyle = grad; g.fill();
+  // الخط
+  g.beginPath();
+  pts.forEach((p, i) => (i ? g.lineTo(x(i), y(p.value)) : g.moveTo(x(i), y(p.value))));
+  g.strokeStyle = VIZ.series; g.lineWidth = 2; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke();
+  // النقاط (بحلقة بلون الخلفية)
+  if (n <= 45) {
+    pts.forEach((p, i) => {
+      g.beginPath(); g.arc(x(i), y(p.value), 4, 0, Math.PI * 2);
+      g.fillStyle = VIZ.series; g.fill(); g.lineWidth = 2; g.strokeStyle = VIZ.surface; g.stroke();
+    });
+  }
+  // تسميات مباشرة: الأعلى والأخير فقط
+  const iMax = pts.reduce((m, p, i) => p.value > pts[m].value ? i : m, 0);
+  g.font = font(800, 12); g.fillStyle = VIZ.text; g.textBaseline = 'bottom'; g.textAlign = 'center';
+  [...new Set([iMax, n - 1])].forEach(i => {
+    const cx = Math.min(W - 18, Math.max(18, x(i)));
+    g.fillText(fmt(pts[i].value), cx, y(pts[i].value) - 9);
+  });
+  canvas._geom = pts.map((p, i) => ({ x: x(i), y: y(p.value), title: trendTitle(p, trend.unit), value: p.value }));
+  canvas._W = W;
+}
+
+function bindHover(wrap) {
+  if (wrap._hover) return;
+  wrap._hover = true;
+  const canvas = wrap.querySelector('canvas'), tip = wrap.querySelector('.rd-tip'), cross = wrap.querySelector('.rd-cross');
+  const hide = () => { tip.hidden = true; cross.hidden = true; };
+  wrap.addEventListener('pointermove', (e) => {
+    const r = canvas.getBoundingClientRect();
+    if (!canvas._geom || !r.width) return hide();
+    const k = r.width / canvas._W, mx = (e.clientX - r.left) / k;
+    const best = canvas._geom.reduce((b, p) => (!b || Math.abs(p.x - mx) < Math.abs(b.x - mx) ? p : b), null);
+    if (!best || Math.abs(best.x - mx) > 40) return hide();
+    tip.hidden = false; cross.hidden = false;
+    tip.innerHTML = `${esc(best.title)}<b>${fmt(best.value)} طالب</b>`;
+    cross.style.left = `${best.x * k}px`;
+    const tw = tip.offsetWidth;
+    tip.style.left = `${Math.min(r.width - tw - 4, Math.max(4, best.x * k - tw / 2))}px`;
+    tip.style.top = `${Math.max(0, best.y * k - tip.offsetHeight - 14)}px`;
+  });
+  wrap.addEventListener('pointerleave', hide);
+}
+
+async function drawCharts() {
+  try { await Promise.all([document.fonts.load('500 11px Tajawal'), document.fonts.load('800 12px Tajawal')]); } catch (e) { /* خط بديل */ }
+  document.querySelectorAll('#smart-report-content .rd-chart[data-chart="trend"]').forEach(wrap => {
+    if (!state.A || wrap.closest('.rd-off')) return;
+    drawTrend(wrap.querySelector('canvas'), state.A.trend, wrap.clientWidth);
+    bindHover(wrap);
+  });
+}
+
+/* ---------------- الصور ---------------- */
+
+/** ضغط الصورة قبل وضعها في التقرير لتخفيف حجم الصفحة والطباعة والملف */
+function compressImage(file, maxSide = 1400, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale);
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
+    img.src = url;
+  });
+}
+
+async function onPhotosChosen(input) {
+  const files = [...input.files];
+  const box = $(state.photoTarget);
+  input.value = '';
+  if (!files.length || !box) return;
+  for (const file of files.slice(0, 12)) {
+    try {
+      const src = await compressImage(file);
+      const fig = document.createElement('figure');
+      fig.className = 'rd-photo';
+      fig.innerHTML = `<img src="${src}" alt=""><figcaption contenteditable="true" data-ph="تعليق على الصورة (اختياري)"></figcaption>
+        <button class="rd-photo-del no-print" data-action="report-del-photo" aria-label="حذف الصورة"><i class="fas fa-xmark"></i></button>`;
+      box.appendChild(fig);
+      state.dirty = true;
+    } catch (e) { ctx.toast('تعذر قراءة الصورة', 'error'); }
+  }
+}
+
+/* ---------------- التعديل والطباعة ---------------- */
+
+function stopEditing() {
+  const body = $('smart-report-content');
+  if (body && body.getAttribute('contenteditable') === 'true') toggleEdit();
+}
+
+function toggleEdit() {
+  const body = $('smart-report-content');
+  if (!body || !isShown()) return ctx.toast('أنشئ التقرير أولاً', 'warning');
+  const editing = body.getAttribute('contenteditable') === 'true';
+  body.setAttribute('contenteditable', editing ? 'false' : 'true');
+  $('smart-report-container').classList.toggle('editing', !editing);
+  $('edit-mode-btn').classList.toggle('on', !editing);
+  $('edit-mode-btn').innerHTML = editing ? '<i class="fas fa-pen"></i> تعديل يدوي' : '<i class="fas fa-check"></i> إنهاء التعديل';
+  ctx.toast(editing ? 'تم حفظ التعديلات في التقرير الحالي.' : 'وضع التعديل مفعل: اضغط على أي نص لتعديله.', editing ? 'success' : 'warning');
+}
+
+function printReport() {
+  if (!isShown()) return ctx.toast('أنشئ التقرير أولاً', 'warning');
+  stopEditing();
+  document.body.classList.add('printing-report');
+  const done = () => { document.body.classList.remove('printing-report'); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  window.print();
+  setTimeout(done, 1500);
+}
+
+export const reportBusy = () => {
+  const body = $('smart-report-content');
+  return !!(body && body.getAttribute('contenteditable') === 'true') || (isShown() && state.dirty);
+};
+
+/* ---------------- التصدير ---------------- */
+
+let logoBytes = null;
+async function getLogo() {
+  if (logoBytes) return logoBytes;
+  try {
+    const res = await fetch('images/doc-logo.png');
+    if (res.ok) logoBytes = new Uint8Array(await res.arrayBuffer());
+  } catch (e) { /* بدون شعار */ }
+  return logoBytes;
+}
+
+function download(bytes, name, mime) {
+  const blob = new Blob([bytes], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+const fileBase = () => `التقرير الشامل ${state.A.period.start === state.A.period.end ? state.A.period.start : `${state.A.period.shownStart} إلى ${state.A.period.end}`}`;
+
+function dataURLBytes(url) {
+  const [head, b64] = url.split(',');
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return { bytes: out, type: /png/.test(head) ? 'png' : 'jpeg' };
+}
+
+const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+const visible = (el) => !el.closest('.rd-off') && !el.closest('.no-print') && !el.hidden && el.dataset.docx !== 'skip';
+
+/** نص الخلية بدون العناصر المخفية في الطباعة */
+function cellText(td) {
+  const c = td.cloneNode(true);
+  c.querySelectorAll('.no-print, [data-docx="skip"], .sr').forEach(x => x.remove());
+  const sr = td.querySelector('.sr');
+  return clean(c.textContent) || (sr ? sr.textContent : '');
+}
+
+/** جدول HTML (مع rowspan و colspan) ← جدول Word */
+function tableBlock(table) {
+  const headRow = table.tHead && table.tHead.rows[0];
+  const keep = [];
+  const columns = [];
+  if (headRow) {
+    [...headRow.cells].forEach((th, i) => {
+      if (th.dataset.docx === 'skip') return;
+      keep.push(i);
+      const w = parseFloat(th.style.width) || 0;
+      columns.push({ label: cellText(th), width: w || null, center: true });
+    });
+  }
+  const rest = 100 - columns.reduce((s, c) => s + (c.width || 0), 0);
+  const auto = columns.filter(c => !c.width).length;
+  columns.forEach(c => { if (!c.width) c.width = Math.max(8, rest / Math.max(1, auto)); });
+  // شبكة كاملة لفك الدمج الرأسي
+  const grid = [];
+  let rowCount = 0;
+  [...table.tBodies].forEach(tb => [...tb.rows].forEach(tr => {
+    const r = rowCount++;
+    grid[r] = grid[r] || [];
+    let c = 0;
+    [...tr.cells].forEach(td => {
+      while (grid[r][c]) c++;
+      const rs = td.rowSpan || 1, cs = td.colSpan || 1;
+      for (let k = 0; k < rs; k++) {
+        grid[r + k] = grid[r + k] || [];
+        for (let j = 0; j < cs; j++) grid[r + k][c + j] = k === 0 ? (j === 0 ? { td, cs } : { skip: true }) : { merge: true, first: k === 0 };
+      }
+      c += cs;
+    });
+  }));
+  const rows = grid.slice(0, rowCount).map((cells, ri) => ({
+    type: 'data',
+    stripe: ri % 2 === 1,
+    cells: keep.map(ci => {
+      const cell = cells[ci];
+      if (!cell) return { v: '' };
+      if (cell.merge) return { v: '', vMerge: 'continue' };
+      if (cell.skip) return null;
+      const text = cellText(cell.td);
+      const isRow = cell.td.rowSpan > 1;
+      return { v: text, span: cell.cs > 1 ? cell.cs : undefined, vMerge: isRow ? 'restart' : undefined, bold: cell.td.classList.contains('strong') || cell.td.tagName === 'TH' };
+    }).filter(Boolean)
+  }));
+  // الأعمدة القصيرة (أرقام وتواريخ) في المنتصف، والنصوص الطويلة من اليمين
+  columns.forEach((col, i) => {
+    const longest = Math.max(0, ...rows.map(r => String((r.cells[i] || {}).v || '').length));
+    col.center = longest <= 16;
+  });
+  return { kind: 'table', columns, rows };
+}
+
+async function chartImage(wrap) {
+  const canvas = wrap.querySelector('canvas');
+  if (!canvas || !state.A) return null;
+  // نرسم نسخة بعرض ثابت حتى يكون شكلها واحداً في كل الأجهزة
+  const off = document.createElement('canvas');
+  document.body.appendChild(off);
+  off.style.position = 'fixed'; off.style.left = '-9999px';
+  drawTrend(off, state.A.trend, 760);
+  const url = off.toDataURL('image/png');
+  const w = off.width, h = off.height;
+  off.remove();
+  return Object.assign(dataURLBytes(url), { w, h });
+}
+
+/** يحوّل التقرير المعروض (بتعديلاته وأقسامه الظاهرة) إلى نموذج مستند */
+async function reportModel() {
+  const A = state.A;
+  const blocks = [];
+  const secs = [...document.querySelectorAll('#smart-report-content .rd-sec')].filter(s => !s.classList.contains('rd-off'));
+  const tocItems = secs.map((s, i) => `${i + 1}. ${clean(s.querySelector('.sec-title').textContent)}`);
+  if (tocItems.length) blocks.push({ kind: 'para', text: 'محتويات التقرير: ' + tocItems.join('   '), align: 'center', size: 'sm' });
+  for (const [i, sec] of secs.entries()) {
+    blocks.push({ kind: 'heading', text: `${i + 1}. ${clean(sec.querySelector('.sec-title').textContent)}` });
+    await walk(sec, blocks);
+  }
+  const me = ctx.me() || {}, st = officeSettings();
+  return {
+    orientation: 'portrait',
+    header: ORG,
+    docLine: { ref: '', date: R.arDate(ctx.getLocalToday()) },
+    title: 'التقرير الفني والإداري الشامل',
+    subtitle: `عن الفترة ${A.period.label}`,
+    sheetName: 'التقرير الشامل',
+    blocks,
+    signatures: [
+      { label: 'أعده', name: me.name || '' },
+      { label: 'مدير الجمعية', name: '' },
+      { label: 'يعتمد، رئيس مجلس الإدارة', name: st.chairman || '' }
+    ],
+    footer: footerTextOf(st)
+  };
+}
+
+async function walk(root, blocks) {
+  for (const el of root.children) {
+    if (!visible(el)) continue;
+    const tag = el.tagName;
+    if (tag === 'H2') continue;
+    if (tag === 'H3') blocks.push({ kind: 'subheading', text: clean(el.textContent) });
+    else if (tag === 'H4') blocks.push({ kind: 'subheading', text: clean(el.textContent), minor: true });
+    else if (tag === 'P') {
+      const t = clean(el.textContent);
+      if (t) blocks.push({ kind: 'para', text: t, align: 'justify', box: el.classList.contains('rd-lead') || el.classList.contains('narrative-para'), size: el.classList.contains('rd-note') ? 'sm' : undefined });
+    } else if (tag === 'UL' || tag === 'OL') {
+      const items = [...el.children].filter(li => li.tagName === 'LI' && visible(li)).map(li => clean(li.textContent)).filter(Boolean);
+      if (items.length) blocks.push({ kind: 'bullets', items, ordered: tag === 'OL' });
+    } else if (tag === 'TABLE') {
+      if (el.classList.contains('rd-legend')) {
+        blocks.push(tableBlock(legendAsTable(el)));
+      } else blocks.push(tableBlock(el));
+    } else if (el.classList.contains('rd-kpis')) {
+      blocks.push({
+        kind: 'kpis',
+        items: [...el.querySelectorAll('.rd-kpi')].map(k => ({
+          label: clean(k.querySelector('.k-label').textContent),
+          value: clean(k.querySelector('.k-value').textContent),
+          note: clean((k.querySelector('.k-delta, .k-note') || {}).textContent || '')
+        }))
+      });
+    } else if (el.classList.contains('rd-chart')) {
+      const img = await chartImage(el);
+      if (img) blocks.push({ kind: 'images', items: [img] });
+    } else if (el.classList.contains('rd-photos')) {
+      const items = [];
+      for (const fig of el.querySelectorAll('.rd-photo')) {
+        const im = fig.querySelector('img');
+        if (!im || !im.src.startsWith('data:')) continue;
+        items.push(Object.assign(dataURLBytes(im.src), { w: im.naturalWidth || 800, h: im.naturalHeight || 600, caption: clean(fig.querySelector('figcaption') && fig.querySelector('figcaption').textContent) }));
+      }
+      for (let k = 0; k < items.length; k += 2) blocks.push({ kind: 'images', items: items.slice(k, k + 2), captions: true });
+    } else if (tag === 'FIGURE' || tag === 'DIV' || tag === 'SECTION') {
+      if (tag === 'FIGURE' && el.querySelector('figcaption') && !el.classList.contains('rd-photo')) {
+        const cap = el.querySelector(':scope > figcaption');
+        if (cap) blocks.push({ kind: 'subheading', text: clean(cap.textContent), minor: true });
+      }
+      await walk(el, blocks);
+    }
+  }
+}
+
+/** مفتاح الشريط المقسّم: الاسم | العدد | النسبة */
+function legendAsTable(legend) {
+  const t = document.createElement('table');
+  t.innerHTML = `<thead><tr><th style="width:56%">الفئة</th><th style="width:22%">العدد</th><th style="width:22%">النسبة</th></tr></thead><tbody>${legend.tBodies[0].innerHTML}</tbody>`;
+  return t;
+}
+
+async function exportWord() {
+  if (!isShown()) return ctx.toast('أنشئ التقرير أولاً', 'warning');
+  try {
+    stopEditing();
+    const model = await reportModel();
+    const bytes = buildDocx(model, { logo: await getLogo() });
+    download(bytes, fileBase() + '.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    ctx.toast('تم تنزيل التقرير بصيغة Word', 'success');
+  } catch (e) {
+    console.error(e);
+    ctx.toast('تعذر إنشاء ملف Word', 'error');
+  }
+}
+
+/** ملف Excel بكل بيانات التقرير التفصيلية (للمتابعة والتحليل) */
+async function exportExcel() {
+  if (!isShown()) return ctx.toast('أنشئ التقرير أولاً', 'warning');
+  const A = state.A, W = A.kpis.workingDays;
+  const T = (columns, rows) => ({ kind: 'table', columns, rows: rows.map((cells, i) => ({ type: 'data', stripe: i % 2 === 1, cells: cells.map(v => ({ v })) })) });
+  const students = [...state.data.students].sort((a, b) => b.days - a.days || String(a.name).localeCompare(String(b.name), 'ar'));
+  const blocks = [
+    { kind: 'meta', items: [['الفترة', A.period.label], ['أيام العمل', W], ['المستفيدون', A.kpis.beneficiaries], ['متوسط الحضور اليومي', A.kpis.avgDaily]] },
+    { kind: 'heading', text: 'سجل حضور الطلاب' },
+    T([{ label: 'م', width: 0.5, num: true }, { label: 'الكود', width: 0.8, center: true }, { label: 'الاسم', width: 2.6 }, { label: 'الفترة', width: 1, center: true },
+      { label: 'أيام الحضور', width: 1, num: true }, { label: 'نسبة الحضور %', width: 1.1, num: true }, { label: 'مستوى الانتظام', width: 1.1, center: true },
+      { label: 'آخر حضور', width: 1.2, center: true }, { label: 'البرامج', width: 2.2 }],
+    students.map((s, i) => {
+      const r = W ? s.days / W : 0;
+      return [i + 1, String(s.id), s.name, isCadre(s) ? 'كادر' : (s.shift || ''), s.days, R.pct(s.days, W), r >= R.COMMITMENT.regular ? 'منتظم' : r >= R.COMMITMENT.moderate ? 'متوسط' : 'متقطع', s.lastDate || '', [...new Set(s.programs || [])].join('، ')];
+    })),
+    { kind: 'heading', text: 'طلاب يحتاجون متابعة (انقطعوا بعد انتظام)' },
+    T([{ label: 'م', width: 0.5, num: true }, { label: 'الكود', width: 0.8, center: true }, { label: 'الاسم', width: 2.6 }, { label: 'أيام الحضور', width: 1, num: true }, { label: 'آخر حضور', width: 1.2, center: true }, { label: 'أيام عمل فائتة', width: 1.1, num: true }],
+      A.followUp.map((s, i) => [i + 1, String(s.id), s.name, s.days, s.lastDate, s.missed])),
+    { kind: 'heading', text: 'طلاب مسجلون لم يحضروا خلال الفترة' },
+    T([{ label: 'م', width: 0.5, num: true }, { label: 'الكود', width: 0.8, center: true }, { label: 'الاسم', width: 2.6 }, { label: 'الفترة', width: 1, center: true }],
+      A.absentRegistered.map((s, i) => [i + 1, String(s.id), s.name, isCadre(s) ? 'كادر' : (s.shift || '')])),
+    { kind: 'heading', text: 'البرامج' },
+    T([{ label: 'البرنامج', width: 1.6 }, { label: 'أيام التنفيذ', width: 1, num: true }, { label: 'المستفيدون', width: 1, num: true }, { label: 'فريق العمل', width: 2.6 }, { label: 'أنشطة المنهج المنفذة', width: 1.2, num: true }, { label: 'أنشطة المنهج المعرّفة', width: 1.2, num: true }],
+      A.programs.map(p => [p.name, p.days, p.beneficiaries, p.teachers.join('، '), p.done, p.defined])),
+    { kind: 'heading', text: 'فريق العمل' },
+    T([{ label: 'الاسم', width: 1.6 }, { label: 'أيام الحضور', width: 1, num: true }, { label: 'الإجازات', width: 1, num: true }, { label: 'المشاركة %', width: 1, num: true }, { label: 'البرامج', width: 2.6 }],
+      A.team.map(t => [t.name, t.presentDays, t.leaveDays, t.participation, t.programs.join('، ')])),
+    { kind: 'heading', text: 'الحضور اليومي' },
+    T([{ label: 'التاريخ', width: 1.2, center: true }, { label: 'اليوم', width: 1, center: true }, { label: 'عدد الطلاب', width: 1, num: true }],
+      A.perDay.map(d => [d.date, dayAr(d.date), d.count]))
+  ];
+  try {
+    const model = {
+      orientation: 'portrait', header: ORG, docLine: { ref: '', date: R.arDate(ctx.getLocalToday()) },
+      title: 'بيانات التقرير الشامل', subtitle: `عن الفترة ${A.period.label}`, sheetName: 'بيانات التقرير',
+      blocks, signatures: [], footer: footerTextOf(officeSettings())
+    };
+    download(buildXlsx(model, { logo: await getLogo() }), fileBase() + ' - بيانات.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    ctx.toast('تم تنزيل بيانات التقرير بصيغة Excel', 'success');
+  } catch (e) {
+    console.error(e);
+    ctx.toast('تعذر إنشاء ملف Excel', 'error');
+  }
+}

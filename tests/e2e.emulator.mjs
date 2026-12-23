@@ -57,7 +57,8 @@ await A.click('[data-view="admin"]');
 await A.click('[data-action="new-student"]', { timeout: 5000 });
 await A.fill('#se-id', '1'); await A.fill('#se-name', 'أحمد علي'); await A.fill('#se-phone', '01012345678');
 await A.click('[data-action="save-student"]');
-await wait(800);
+await A.waitForSelector('#se-id', { state: 'hidden', timeout: 10000 }).catch(() => {});
+await wait(300);
 const csvPath = OUT + 'students.csv';
 fs.writeFileSync(csvPath, '﻿الكود,الاسم,الفترة,التصنيف\n2,سارة,مسائي,كادر\n3,علي,صباحي,طالب\n');
 const [chooser] = await Promise.all([A.waitForEvent('filechooser'), A.click('[data-action="import-students"]')]);
@@ -141,9 +142,19 @@ await T.keyboard.press('Escape');
 /* ---------- التقرير الشامل ---------- */
 await A.click('[data-view="reports"]');
 await A.click('#tab-btn-general');
-await A.click('[data-action="generate-report"]');
-await wait(1200);
-ok('التقرير الشامل', (await A.textContent('#smart-report-content')).includes('مقدمة عامة'));
+await A.click('.report-builder [data-action="generate-report"]');
+await A.waitForSelector('#smart-report-container:not(.hidden)', { timeout: 15000 }).catch(() => {});
+const reportText = await A.textContent('#smart-report-content');
+ok('التقرير الشامل', ['الملخص التنفيذي', 'أبرز النتائج', 'اتجاهات الحضور', 'التوصيات المقترحة'].every(t => reportText.includes(t)), reportText.slice(0, 80));
+ok('رسم اتجاه الحضور', await A.$eval('#sec-trends canvas', c => c.width > 0 && c.height > 0).catch(() => false));
+await A.$eval('[data-rb-sec="team"]', el => el.click());
+ok('إخفاء قسم من التقرير', await A.$eval('#sec-team', el => getComputedStyle(el).display === 'none'));
+await A.$eval('[data-rb-sec="team"]', el => el.click());
+ok('إظهار القسم مرة أخرى', await A.$eval('#sec-team', el => getComputedStyle(el).display !== 'none'));
+const fileHead = async (d) => fs.readFileSync(await d.path()).slice(0, 2).toString();
+const [repWord] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="report-word"]')]);
+const [repXl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="report-excel"]')]);
+ok('تصدير التقرير Word و Excel', (await fileHead(repWord)) === 'PK' && (await fileHead(repXl)) === 'PK');
 await A.screenshot({ path: OUT + 'e2e-report.png' });
 
 /* ---------- الشؤون الإدارية والمالية ---------- */

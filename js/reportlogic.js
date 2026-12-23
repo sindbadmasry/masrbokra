@@ -1,0 +1,408 @@
+/* =========================================================
+   تحليلات التقرير الشامل (دوال نقية بدون DOM، مغطاة بالاختبارات)
+   المدخل: ناتج buildDashboard للفترة الحالية (والسابقة للمقارنة)
+   المخرج: أرقام ومؤشرات ونصوص عربية جاهزة للتقرير.
+   ========================================================= */
+
+export const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+export const AR_WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+/** ترتيب أيام الأسبوع في مصر: يبدأ بالسبت */
+const WEEK_ORDER = [6, 0, 1, 2, 3, 4, 5];
+
+/** حدود الانتظام: نسبة أيام الحضور من أيام العمل */
+export const COMMITMENT = { regular: 0.5, moderate: 0.25 };
+/** المنقطع: حضر أياماً كافية ثم غاب هذا العدد من أيام العمل المتتالية حتى نهاية الفترة */
+export const FOLLOW_UP = { minDays: 3, missed: 6 };
+
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const toUTC = (iso) => { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+const fromUTC = (t) => new Date(t).toISOString().slice(0, 10);
+const round1 = (n) => Math.round(n * 10) / 10;
+
+/** '2026-11-01' ← '1 نوفمبر 2026' */
+export function arDate(iso) {
+  if (!iso || !ISO.test(iso)) return iso || '';
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${d} ${AR_MONTHS[m - 1]} ${y}`;
+}
+
+export function addDays(iso, n) { return fromUTC(toUTC(iso) + n * 86400000); }
+
+/** عدد الأيام بين تاريخين شاملاً الطرفين */
+export function dayCount(start, end) {
+  if (!ISO.test(start || '') || !ISO.test(end || '')) return 0;
+  return Math.max(0, Math.round((toUTC(end) - toUTC(start)) / 86400000) + 1);
+}
+
+export function weekdayOf(iso) { return new Date(toUTC(iso)).getUTCDay(); }
+
+/** الفترة السابقة بنفس الطول مباشرة قبل البداية */
+export function previousPeriod(start, end) {
+  const n = dayCount(start, end);
+  if (!n) return null;
+  return { start: addDays(start, -n), end: addDays(start, -1) };
+}
+
+export function pct(part, whole) { return whole ? Math.round((part / whole) * 100) : 0; }
+
+/** مقارنة رقمين: الفرق والنسبة والاتجاه */
+export function compare(cur, prev) {
+  if (prev == null) return null;
+  const diff = round1(cur - prev);
+  const p = prev ? Math.round(((cur - prev) / prev) * 100) : null;
+  return { cur, prev, diff, pct: p, dir: diff > 0 ? 'up' : diff < 0 ? 'down' : 'flat' };
+}
+
+/**
+ * العدد مع المعدود بقواعد العربية.
+ * forms: { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً', single: 'طالب' }
+ * grammaticalCase: 'nom' فاعل/مبتدأ، 'acc' مفعول به، 'gen' بعد حرف جر أو مضاف (يختلف المثنى والمفرد المنصوب)
+ */
+export function countAr(n, forms, grammaticalCase = 'nom') {
+  n = Math.round(n);
+  const m = n % 100;
+  const oblique = grammaticalCase !== 'nom';
+  if (n === 1) return grammaticalCase === 'acc' && forms.oneAcc ? forms.oneAcc : forms.one;
+  if (n === 2) return oblique ? forms.two2 : forms.two;
+  if (m >= 3 && m <= 10) return `${n} ${forms.few}`;
+  if (m >= 11 && m <= 99) return `${n} ${forms.many}`;
+  return `${n} ${forms.single}`;
+}
+export const N = {
+  student: { one: 'طالب واحد', oneAcc: 'طالباً واحداً', two: 'طالبان', two2: 'طالبين', few: 'طلاب', many: 'طالباً', single: 'طالب' },
+  beneficiary: { one: 'مستفيد واحد', oneAcc: 'مستفيداً واحداً', two: 'مستفيدان', two2: 'مستفيدَين', few: 'مستفيدين', many: 'مستفيداً', single: 'مستفيد' },
+  day: { one: 'يوم واحد', oneAcc: 'يوماً واحداً', two: 'يومان', two2: 'يومين', few: 'أيام', many: 'يوماً', single: 'يوم' },
+  workday: { one: 'يوم عمل واحد', two: 'يوما عمل', two2: 'يومي عمل', few: 'أيام عمل', many: 'يوم عمل', single: 'يوم عمل' },
+  program: { one: 'برنامج واحد', oneAcc: 'برنامجاً واحداً', two: 'برنامجان', two2: 'برنامجين', few: 'برامج', many: 'برنامجاً', single: 'برنامج' },
+  activity: { one: 'نشاط واحد', oneAcc: 'نشاطاً واحداً', two: 'نشاطان', two2: 'نشاطين', few: 'أنشطة', many: 'نشاطاً', single: 'نشاط' },
+  time: { one: 'مرة واحدة', two: 'مرتان', two2: 'مرتين', few: 'مرات', many: 'مرة', single: 'مرة' },
+  member: { one: 'عضو واحد', oneAcc: 'عضواً واحداً', two: 'عضوان', two2: 'عضوين', few: 'أعضاء', many: 'عضواً', single: 'عضو' },
+  cadre: { one: 'كادر واحد', oneAcc: 'كادراً واحداً', two: 'كادران', two2: 'كادرين', few: 'كوادر', many: 'كادراً', single: 'كادر' }
+};
+export const count = (n, kind, grammaticalCase) => countAr(n, N[kind], grammaticalCase);
+
+/* ---------------- الحضور عبر الزمن ---------------- */
+
+/** عدد الطلاب في كل يوم عمل (من تواريخ حضور الطلاب) */
+export function perDayCounts(students) {
+  const map = new Map();
+  for (const s of students || []) for (const d of s.dates || []) map.set(d, (map.get(d) || 0) + 1);
+  return [...map.entries()].map(([date, n]) => ({ date, count: n })).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * سلسلة الاتجاه: يومية للفترات القصيرة، أسبوعية للمتوسطة، شهرية للطويلة.
+ * القيمة = متوسط الحضور اليومي داخل كل فترة جزئية.
+ */
+export function trendSeries(perDay) {
+  if (!perDay.length) return { unit: 'day', points: [] };
+  // الوحدة تُختار من مدى البيانات الفعلي (الفترة "منذ البداية" قد تبدأ قبل أول تسجيل بسنوات)
+  const span = dayCount(perDay[0].date, perDay[perDay.length - 1].date);
+  const unit = span <= 31 ? 'day' : span <= 120 ? 'week' : 'month';
+  if (unit === 'day') {
+    return { unit, points: perDay.map(p => ({ key: p.date, label: `${+p.date.slice(8)}/${+p.date.slice(5, 7)}`, value: p.count, days: 1 })) };
+  }
+  const buckets = new Map();
+  for (const p of perDay) {
+    let key, label;
+    if (unit === 'week') {
+      // الأسبوع يبدأ يوم السبت
+      const back = (weekdayOf(p.date) + 1) % 7;
+      key = addDays(p.date, -back);
+      label = `${+key.slice(8)}/${+key.slice(5, 7)}`;
+    } else {
+      key = p.date.slice(0, 7);
+      label = AR_MONTHS[+key.slice(5) - 1];
+    }
+    if (!buckets.has(key)) buckets.set(key, { key, label, first: p.date, total: 0, days: 0 });
+    const b = buckets.get(key);
+    b.total += p.count; b.days += 1;
+  }
+  // الأسبوع يُسمّى بأول يوم عمل فيه (لا بتاريخ سبت قد يقع قبل بداية الفترة)
+  if (unit === 'week') buckets.forEach(b => { b.label = `${+b.first.slice(8)}/${+b.first.slice(5, 7)}`; });
+  const points = [...buckets.values()].sort((a, b) => a.key.localeCompare(b.key))
+    .map(b => ({ key: b.key, first: b.first, label: b.label, value: round1(b.total / b.days), days: b.days }));
+  // سنة واحدة؟ أسماء الشهور تكفي، وإلا نضيف السنة
+  if (unit === 'month' && new Set(points.map(p => p.key.slice(0, 4))).size > 1) points.forEach(p => { p.label += ' ' + p.key.slice(2, 4); });
+  return { unit, points };
+}
+
+/** متوسط الحضور لكل يوم من أيام الأسبوع (الأيام التي فيها عمل فقط) */
+export function weekdayProfile(perDay) {
+  const acc = new Map();
+  for (const p of perDay) {
+    const w = weekdayOf(p.date);
+    if (!acc.has(w)) acc.set(w, { total: 0, days: 0 });
+    const a = acc.get(w); a.total += p.count; a.days += 1;
+  }
+  return WEEK_ORDER.filter(w => acc.has(w)).map(w => ({ idx: w, name: AR_WEEKDAYS[w], days: acc.get(w).days, avg: round1(acc.get(w).total / acc.get(w).days) }));
+}
+
+/** أيام الأسبوع المعتادة فقط (نستبعد يوماً نادراً عُمل فيه مرة أو مرتين) */
+export function regularWeekdays(weekdays) {
+  const max = Math.max(0, ...weekdays.map(w => w.days));
+  return weekdays.filter(w => w.days >= Math.max(2, Math.ceil(max * 0.25)));
+}
+
+/** مقارنة متوسط النصف الأول بالنصف الثاني من أيام العمل */
+export function withinTrend(perDay) {
+  if (perDay.length < 6) return null;
+  const mid = Math.floor(perDay.length / 2);
+  const avg = (arr) => arr.reduce((s, p) => s + p.count, 0) / arr.length;
+  const a = round1(avg(perDay.slice(0, mid))), b = round1(avg(perDay.slice(perDay.length - mid)));
+  const change = a ? Math.round(((b - a) / a) * 100) : 0;
+  return { first: a, second: b, change, dir: change >= 10 ? 'up' : change <= -10 ? 'down' : 'flat' };
+}
+
+/* ---------------- الطلاب ---------------- */
+
+export function segmentStudents(students, workingDays) {
+  const out = { regular: [], moderate: [], irregular: [] };
+  if (!workingDays) return out;
+  for (const s of students || []) {
+    const r = (s.days || 0) / workingDays;
+    (r >= COMMITMENT.regular ? out.regular : r >= COMMITMENT.moderate ? out.moderate : out.irregular).push(s);
+  }
+  return out;
+}
+
+/** الطلاب المنقطعون: حضروا minDays أو أكثر ثم غابوا آخر missed أيام عمل متتالية */
+export function followUpList(students, workingDates, opts = {}) {
+  const { minDays, missed } = Object.assign({}, FOLLOW_UP, opts);
+  const dates = [...workingDates].sort();
+  const out = [];
+  for (const s of students || []) {
+    if (s.unregistered || (s.days || 0) < minDays || !s.lastDate) continue;
+    let gap = 0;
+    for (let i = dates.length - 1; i >= 0 && dates[i] > s.lastDate; i--) gap++;
+    if (gap >= missed) out.push(Object.assign({}, s, { missed: gap }));
+  }
+  return out.sort((a, b) => b.days - a.days || b.missed - a.missed);
+}
+
+/* ---------------- البرامج وفريق العمل ---------------- */
+
+/** أنشطة المناهج المعرّفة التي نُفذت فعلاً في الفترة (بدون الأنشطة الحرة غير المعرّفة) */
+export function executedActivities(settings = [], activities = []) {
+  const known = new Set(activities.map(a => `${a.program}|${a.keyword}`));
+  const seen = new Set();
+  return settings.filter(a => {
+    const key = `${a.program}|${a.keyword}`;
+    if (!(a.count > 0) || !known.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function programStats({ programs = [], students = [], teachersReport = [], settings = [], activities = [] }) {
+  const benef = new Map(), teachers = new Map();
+  students.forEach(s => (s.programs || []).forEach(p => { if (!benef.has(p)) benef.set(p, new Set()); benef.get(p).add(String(s.id)); }));
+  teachersReport.forEach(t => Object.keys(t.programs || {}).forEach(p => { if (!teachers.has(p)) teachers.set(p, []); teachers.get(p).push(t.name); }));
+  const done = new Map(), defined = new Map();
+  executedActivities(settings, activities).forEach(a => done.set(a.program, (done.get(a.program) || 0) + 1));
+  activities.forEach(a => defined.set(a.program, (defined.get(a.program) || 0) + 1));
+  return programs.map(p => {
+    const d = done.get(p.name) || 0, def = defined.get(p.name) || 0;
+    return {
+      name: p.name, days: p.days,
+      beneficiaries: benef.has(p.name) ? benef.get(p.name).size : 0,
+      teachers: teachers.get(p.name) || [],
+      done: d, defined: def, coverage: def ? Math.min(100, pct(d, def)) : null
+    };
+  });
+}
+
+export function teamStats(teachersReport, workingDays) {
+  return (teachersReport || []).map(t => ({
+    uid: t.uid, name: t.name, role: t.role,
+    presentDays: t.presentDays || 0, leaveDays: t.leaveDays || 0, absentDays: t.absentDays || 0,
+    participation: pct(t.presentDays || 0, workingDays),
+    programs: Object.entries(t.programs || {}).sort((a, b) => b[1] - a[1]).map(([p]) => p)
+  })).sort((a, b) => b.presentDays - a.presentDays || a.leaveDays - b.leaveDays || String(a.name).localeCompare(String(b.name), 'ar'));
+}
+
+/* ---------------- التجميع ---------------- */
+
+const SHIFT_ORDER = ['صباحي', 'مسائي', 'كوادر', 'غير محدد'];
+
+/**
+ * @param {object} p
+ * @param {object} p.data       buildDashboard للفترة
+ * @param {object} [p.prevData] buildDashboard للفترة السابقة (للمقارنة)
+ * @param {object} [p.prev]     { start, end } الفترة السابقة
+ * @param {Array}  p.activities الأنشطة المعرّفة (المناهج)
+ * @param {function} p.isCadre
+ */
+export function buildReportAnalytics({ data, prevData, prev, start, end, activities = [], isCadre = () => false }) {
+  const students = data.students || [];
+  const registered = data.allStudents || [];
+  const perDay = perDayCounts(students);
+  const workingDates = perDay.map(p => p.date);
+  const workingDays = workingDates.length;
+  const attendances = students.reduce((s, x) => s + (x.days || 0), 0);
+  const regIds = new Set(registered.map(s => String(s.id)));
+  const attendedRegistered = students.filter(s => !s.unregistered && regIds.has(String(s.id)));
+  const attendedIds = new Set(students.map(s => String(s.id)));
+  const absentRegistered = registered.filter(s => !attendedIds.has(String(s.id)));
+
+  const kpis = {
+    beneficiaries: students.length,
+    registered: registered.length,
+    reach: pct(attendedRegistered.length, registered.length),
+    attendances,
+    workingDays,
+    avgDaily: workingDays ? round1(attendances / workingDays) : 0,
+    avgDays: students.length ? round1(attendances / students.length) : 0,
+    programs: (data.programs || []).length,
+    activeTeam: (data.teachersReport || []).filter(t => t.presentDays > 0).length
+  };
+
+  let comparison = null;
+  if (prevData && (prevData.students || []).length) {
+    const ps = prevData.students;
+    const pAtt = ps.reduce((s, x) => s + (x.days || 0), 0);
+    const pDays = perDayCounts(ps).length;
+    const prevIds = new Set(ps.map(s => String(s.id)));
+    const stayed = students.filter(s => prevIds.has(String(s.id))).length;
+    comparison = {
+      period: prev || null,
+      beneficiaries: compare(kpis.beneficiaries, ps.length),
+      attendances: compare(attendances, pAtt),
+      avgDaily: compare(kpis.avgDaily, pDays ? round1(pAtt / pDays) : 0),
+      workingDays: compare(workingDays, pDays),
+      programs: compare(kpis.programs, (prevData.programs || []).length),
+      retained: stayed,
+      retention: pct(stayed, ps.length),
+      newcomers: students.length - stayed,
+      lost: ps.length - stayed
+    };
+  }
+
+  const shifts = new Map(SHIFT_ORDER.map(k => [k, 0]));
+  students.forEach(s => {
+    const k = isCadre(s) ? 'كوادر' : (s.shift === 'صباحي' || s.shift === 'مسائي') ? s.shift : 'غير محدد';
+    shifts.set(k, shifts.get(k) + 1);
+  });
+
+  const segments = segmentStudents(students, workingDays);
+  const programs = programStats({ programs: data.programs, students, teachersReport: data.teachersReport, settings: data.settings, activities });
+  const curriculum = {
+    done: executedActivities(data.settings, activities).length,
+    defined: new Set(activities.map(a => `${a.program}|${a.keyword}`)).size,
+    free: (data.settings || []).filter(a => a.count > 0).length - executedActivities(data.settings, activities).length
+  };
+  curriculum.coverage = curriculum.defined ? Math.min(100, pct(curriculum.done, curriculum.defined)) : null;
+
+  // إذا بدأت الفترة قبل أول تسجيل بأكثر من شهر (مثل "منذ البداية") نعرض بداية البيانات الفعلية
+  const shownStart = workingDays && start && dayCount(start, workingDates[0]) > 31 ? workingDates[0] : start;
+  return {
+    period: { start, end, days: dayCount(start, end), shownStart, label: `من ${arDate(shownStart)} إلى ${arDate(end)}` },
+    kpis, comparison,
+    perDay, workingDates,
+    trend: trendSeries(perDay),
+    weekdays: weekdayProfile(perDay),
+    within: withinTrend(perDay),
+    segments,
+    shifts: [...shifts.entries()].filter(([, n]) => n > 0).map(([name, n]) => ({ name, count: n, share: pct(n, students.length) })),
+    top: [...students].filter(s => !s.unregistered).sort((a, b) => (b.days || 0) - (a.days || 0) || String(a.name).localeCompare(String(b.name), 'ar')).slice(0, 10),
+    followUp: followUpList(students, workingDates),
+    absentRegistered,
+    unregistered: students.filter(s => s.unregistered).length,
+    upgrades: students.filter(s => s.currentLevel && s.newLevel && s.currentLevel !== s.newLevel),
+    cadres: students.filter(isCadre).sort((a, b) => (b.days || 0) - (a.days || 0)),
+    programs, curriculum,
+    team: teamStats(data.teachersReport, workingDays),
+    notes: (data.notes || []).filter(n => n && String(n).trim())
+  };
+}
+
+/* ---------------- النصوص ---------------- */
+
+/** صفة "جديد" بحسب العدد: مستفيد جديد، مستفيدان جديدان، 5 مستفيدين جدد، 17 مستفيداً جديداً */
+function newAdj(n) {
+  const m = n % 100;
+  return n === 1 ? 'جديد' : n === 2 ? 'جديدان' : m >= 3 && m <= 10 ? 'جدد' : m >= 11 ? 'جديداً' : 'جديد';
+}
+
+const changeWord = (c, up = 'ارتفع', down = 'انخفض') => c.dir === 'up' ? up : down;
+
+/** فقرة الملخص التنفيذي */
+export function executiveSummary(A, org = 'الجمعية') {
+  const k = A.kpis;
+  if (!k.workingDays) return `لم تُسجل أي أيام عمل خلال الفترة ${A.period.label}.`;
+  const top = [...A.programs].sort((a, b) => b.days - a.days)[0];
+  let s = `خلال الفترة ${A.period.label} نفّذت ${org} أنشطتها على مدار ${count(k.workingDays, 'workday', 'gen')}، `
+    + `استفاد منها ${count(k.beneficiaries, 'student')} بإجمالي ${count(k.attendances, 'time', 'gen')} حضور، وبمتوسط حضور يومي ${k.avgDaily} طالباً`;
+  if (k.registered) s += `، وبلغت نسبة الوصول ${k.reach}% من الطلاب المسجلين`;
+  s += '.';
+  if (k.programs) {
+    s += ` وشملت الأنشطة ${count(k.programs, 'program', 'acc')}`;
+    if (top) s += ` أبرزها برنامج ${top.name} (${count(top.days, 'day')})`;
+    if (k.activeTeam) s += `، بمشاركة ${count(k.activeTeam, 'member', 'gen')} من فريق العمل`;
+    s += '.';
+  }
+  const c = A.comparison;
+  if (c) {
+    const parts = [];
+    if (c.beneficiaries.dir !== 'flat' && c.beneficiaries.pct != null) parts.push(`${changeWord(c.beneficiaries)} عدد المستفيدين بنسبة ${Math.abs(c.beneficiaries.pct)}%`);
+    if (c.avgDaily.dir !== 'flat' && c.avgDaily.pct != null) parts.push(`${changeWord(c.avgDaily)} متوسط الحضور اليومي بنسبة ${Math.abs(c.avgDaily.pct)}%`);
+    if (parts.length) s += ` وبالمقارنة بالفترة السابقة ${parts.join('، و')}.`;
+    else s += ' وجاءت المؤشرات مستقرة مقارنة بالفترة السابقة.';
+  }
+  return s;
+}
+
+/** أبرز النتائج (جمل قصيرة مبنية على البيانات) */
+export function reportInsights(A) {
+  const k = A.kpis, out = [];
+  if (!k.workingDays) return out;
+  if (k.registered) out.push(`بلغت نسبة الوصول ${k.reach}% من الطلاب المسجلين، إذ حضر ${count(k.registered - A.absentRegistered.length, 'student')} من أصل ${k.registered}.`);
+  const seg = A.segments, n = k.beneficiaries;
+  if (n) out.push(`${count(seg.regular.length, 'student')} (${pct(seg.regular.length, n)}%) حضروا نصف أيام العمل أو أكثر، و${count(seg.irregular.length, 'student')} (${pct(seg.irregular.length, n)}%) حضروا أقل من ربعها.`);
+  const wds = regularWeekdays(A.weekdays);
+  if (wds.length > 1) {
+    const sorted = [...wds].sort((a, b) => b.avg - a.avg);
+    const hi = sorted[0], lo = sorted[sorted.length - 1];
+    if (hi.avg !== lo.avg) out.push(`يوم ${hi.name} الأعلى حضوراً بمتوسط ${hi.avg} طالباً، ويوم ${lo.name} الأقل بمتوسط ${lo.avg}.`);
+  }
+  if (A.within && A.within.dir !== 'flat') {
+    out.push(`اتجاه الحضور خلال الفترة ${A.within.dir === 'up' ? 'تصاعدي' : 'تنازلي'}: ${A.within.dir === 'up' ? 'ارتفع' : 'انخفض'} متوسط الحضور اليومي من ${A.within.first} في النصف الأول إلى ${A.within.second} في النصف الثاني.`);
+  }
+  const top = [...A.programs].sort((a, b) => b.days - a.days || b.beneficiaries - a.beneficiaries)[0];
+  if (top) out.push(`برنامج ${top.name} الأكثر تنفيذاً (${count(top.days, 'day')}) ويخدم ${count(top.beneficiaries, 'beneficiary', 'acc')}.`);
+  const c = A.comparison;
+  if (c) out.push(`واصل ${count(c.retained, 'student')} (${c.retention}%) من مستفيدي الفترة السابقة الحضور${c.newcomers ? `، وانضم ${count(c.newcomers, 'beneficiary')} ${newAdj(c.newcomers)}` : ''}.`);
+  if (A.followUp.length) out.push(`${count(A.followUp.length, 'student')} انقطعوا عن الحضور بعد انتظامهم (غابوا ${FOLLOW_UP.missed} أيام عمل متتالية أو أكثر) ويحتاجون متابعة.`);
+  if (A.upgrades.length) out.push(`انتقل ${count(A.upgrades.length, 'student')} إلى مستوى أعلى خلال الفترة.`);
+  if (A.curriculum.defined && A.curriculum.done) out.push(`نُفّذ ${count(A.curriculum.done, 'activity')} من أنشطة المناهج المعرّفة (${A.curriculum.coverage}% من ${A.curriculum.defined}).`);
+  if (A.cadres.length) out.push(`شارك ${count(A.cadres.length, 'cadre')} (قادة المستقبل) في الأنشطة.`);
+  return out;
+}
+
+const EVENT_PROGRAMS = /حفلة|رحلة|معسكر|إجتماع|اجتماع|إفطار/;
+
+/** توصيات مقترحة (قابلة للتعديل قبل الطباعة) */
+export function reportRecommendations(A) {
+  const k = A.kpis, out = [];
+  if (!k.workingDays) return ['انتظام تسجيل الحضور اليومي في النظام حتى تعكس التقارير القادمة أداء البرامج.'];
+  if (A.followUp.length) out.push(`التواصل مع أسر الطلاب المنقطعين (${count(A.followUp.length, 'student')}) خلال أسبوع لمعرفة أسباب الانقطاع ومعالجتها.`);
+  if (k.registered && k.reach < 60) out.push(`مراجعة كشف الطلاب المسجلين (${count(A.absentRegistered.length, 'student')} لم يحضروا خلال الفترة): تحديث حالة من ترك الجمعية ودعوة الباقين للعودة.`);
+  const irr = pct(A.segments.irregular.length, k.beneficiaries);
+  if (k.beneficiaries && irr >= 40) out.push(`خطة لتحفيز الانتظام (لوحة شرف شهرية وشهادات تقدير للأكثر التزاماً) لخفض نسبة الحضور المتقطع البالغة ${irr}%.`);
+  if (A.within && A.within.dir === 'down') out.push('دراسة أسباب تراجع الحضور في النصف الثاني من الفترة ومعالجتها مبكراً.');
+  const c = A.comparison;
+  if (c && c.beneficiaries.pct != null && c.beneficiaries.pct <= -10) out.push(`تحليل أسباب تراجع عدد المستفيدين بنسبة ${Math.abs(c.beneficiaries.pct)}% مقارنة بالفترة السابقة.`);
+  const wds = regularWeekdays(A.weekdays);
+  if (wds.length > 1) {
+    const sorted = [...wds].sort((a, b) => b.avg - a.avg);
+    const hi = sorted[0], lo = sorted[sorted.length - 1];
+    if (lo.avg < hi.avg * 0.8) out.push(`تعزيز الحضور يوم ${lo.name} بأنشطة جاذبة، فمتوسطه أقل بنسبة ${Math.round((1 - lo.avg / hi.avg) * 100)}% من يوم ${hi.name}.`);
+  }
+  const weak = A.programs.filter(p => p.defined > 0 && p.days <= 2 && k.workingDays >= 8 && !EVENT_PROGRAMS.test(p.name)).map(p => p.name);
+  if (weak.length) out.push(`تفعيل ${weak.length > 1 ? 'برامج' : 'برنامج'} ${weak.map(n => `«${n}»`).join(' و')} ${weak.length > 1 ? 'التي نُفذت' : 'الذي نُفذ'} بشكل محدود خلال الفترة.`);
+  if (A.curriculum.defined && A.curriculum.coverage != null && A.curriculum.coverage < 50) out.push(`رفع نسبة تنفيذ أنشطة المناهج (${A.curriculum.coverage}%)، وتسجيل كل نشاط منفذ في سجل المتابعة أولاً بأول.`);
+  if (!A.upgrades.length) out.push('تقييم دوري لمستويات الطلاب وتسجيل الترقيات في النظام لقياس أثر البرامج.');
+  if (!A.notes.length) out.push('تدوين الملاحظات الفنية عند تسجيل الأنشطة لتغذية التقارير القادمة.');
+  out.push('الاستمرار في توثيق الأنشطة بالصور وإرفاقها بالتقارير الدورية.');
+  return out.slice(0, 8);
+}
