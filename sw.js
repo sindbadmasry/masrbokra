@@ -1,5 +1,5 @@
 // غيّر رقم الإصدار عند أي تحديث للملفات ليتم مسح الكاش القديم
-const CACHE_NAME = 'masrbokra-v9.0';
+const CACHE_NAME = 'masrbokra-v9.1';
 const RUNTIME_CACHE = 'masrbokra-runtime-v1';
 
 // ملفات التطبيق الأساسية ليعمل بدون إنترنت
@@ -35,7 +35,8 @@ const APP_SHELL = [
 const CDN_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdnjs.cloudflare.com', 'cdn.jsdelivr.net'];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
+  // cache: 'reload' يتجاوز كاش المتصفح حتى لا تُخزَّن نسخة قديمة من الملفات مع الإصدار الجديد
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL.map((u) => new Request(u, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -84,8 +85,9 @@ self.addEventListener('fetch', (event) => {
   }
 
   // ملفات التطبيق: الشبكة أولاً (لضمان أحدث نسخة) ثم الكاش عند انقطاع الإنترنت
+  // no-cache: يتحقق من الخادم في كل مرة (بدون الاعتماد على كاش المتصفح لمدة 10 دقائق)
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();

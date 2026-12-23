@@ -1442,9 +1442,11 @@ init();
 /* ================= Service Worker ================= */
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').then(reg => {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
     if (!reg) return;
     reg.update();
+    // فحص التحديث كلما عاد المستخدم للتطبيق (التطبيق المثبت على الجوال يبقى مفتوحاً في الخلفية)
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
     reg.addEventListener('updatefound', () => {
       const nw = reg.installing;
       nw.addEventListener('statechange', () => {
