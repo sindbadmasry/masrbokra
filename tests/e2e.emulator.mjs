@@ -272,6 +272,56 @@ await A.reload();
 await A.waitForSelector('#app-content', { state: 'visible', timeout: 15000 });
 await A.click('.nav-item[data-view="office"]'); await openTile(A, 'documents'); await wait(800);
 ok('المستند باقٍ بعد إعادة التحميل', (await A.textContent('#office-panel-body')).includes('ميزانية تقديرية لمشروع الاختبار'));
+
+/* ---------- تخصيص المستند وحفظه كنموذج ---------- */
+const saved = async () => A.waitForFunction(() => { const t = document.getElementById('dc-status').textContent; return t.includes('محفوظ') && !t.includes('غير'); }, null, { timeout: 10000 }).then(() => true, () => false);
+await A.click('.dc-card-title[data-action="dc-open"]'); await wait(300);
+await A.click('[data-action="dc-cols"][data-key="main"]'); await wait(200);
+ok('لوحة تخصيص الأعمدة', await A.isVisible('.dc-colpanel'));
+await A.uncheck('[data-dc-colshow="main|count"]'); await wait(250);
+ok('إخفاء عمود من الجدول', (await A.$$('.dc-tblblock [data-colhead="main|count"]')).length === 0 && (await A.$$('.dc-tblblock [data-colhead="main|price"]')).length > 0 && (await A.textContent('[data-grand="main|amount"]')) === '1,000.00');
+await A.fill('.dc-colpanel [data-bind="colname.main.item"]', 'الصنف'); await wait(150);
+ok('تغيير اسم العمود يظهر لحظياً', (await A.textContent('.dc-tblblock [data-colhead="main|item"]')) === 'الصنف');
+await A.click('.dc-colpanel [data-action="dc-col-add"]'); await wait(250);
+await A.fill('[data-bind="colname.main.x1"]', 'ملاحظة');
+await A.fill('[data-bind="cell.main.0.0.x1"]', 'تُصرف شهرياً');
+ok('إضافة عمود جديد لجدول النموذج', (await A.inputValue('[data-bind="cell.main.0.0.x1"]')) === 'تُصرف شهرياً');
+await A.click('[data-action="dc-xb-add"][data-kind="list"]'); await wait(250);
+await A.keyboard.type('بند مضاف للتجربة');
+await A.keyboard.press('Enter'); await wait(250);
+await A.keyboard.type('بند ثانٍ');
+ok('إضافة قائمة بنود، و Enter يضيف بنداً', (await A.$$('.dc-xb .dc-li')).length === 2);
+if (!(await A.$eval('details[data-box="style"]', (el) => el.open))) await A.click('details[data-box="style"] > summary');
+await A.click('[data-action="dc-style"][data-k="theme"][data-v="green"]'); await wait(250);
+ok('تغيير ألوان المستند', ((await A.getAttribute('.dc-paper', 'style')) || '').includes('--dp-primary:#1F5E3B'));
+await A.click('[data-action="dc-view"][data-view="preview"]'); await wait(400);
+const sheetHeads = await A.$$eval('.dc-sheet th', (ths) => ths.map(th => th.textContent.trim()));
+ok('المعاينة بالأعمدة المخصصة والقسم المضاف', sheetHeads.includes('الصنف') && sheetHeads.includes('ملاحظة') && !sheetHeads.includes('العدد') && (await A.textContent('.dc-sheet')).includes('بند مضاف للتجربة'), JSON.stringify(sheetHeads));
+await A.click('[data-action="dc-view"][data-view="edit"]'); await wait(200);
+ok('حفظ التخصيص تلقائياً', await saved());
+await A.click('.dc-bar .dc-more > summary'); await A.click('.dc-bar [data-action="dc-save-tpl"]'); await wait(300);
+await A.fill('#of-f-name', 'موازنة برنامج نموذجية');
+await A.click('#office-form button[type="submit"]'); await wait(1200);
+await A.click('[data-action="dc-back"]'); await wait(500);
+ok('النموذج يظهر في «نماذجي»', (await A.textContent('.dc-mytpls').catch(() => '')).includes('موازنة برنامج نموذجية'));
+await A.click('[data-action="dc-from-tpl"]'); await wait(400);
+const fromHeads = await A.$$eval('.dc-tblblock [data-colhead^="main|"]', (els) => [...new Set(els.map(e => e.textContent.trim()))]);
+ok('مستند جديد من النموذج: نفس الأعمدة والأقسام وجدول فارغ', fromHeads.includes('الصنف') && fromHeads.includes('ملاحظة') && !fromHeads.includes('العدد') && (await A.inputValue('[data-bind="cell.main.0.0.item"]')) === '' && (await A.$$('.dc-xb .dc-li')).length === 2, JSON.stringify(fromHeads));
+await A.fill('[data-bind="meta.project"]', 'مشروع من النموذج');
+ok('حفظ المستند المنشأ من النموذج', await saved());
+await A.click('[data-action="dc-back"]'); await wait(500);
+const libText = await A.textContent('#office-panel-body');
+ok('المستند الجديد مرتبط بالنموذج', libText.includes('ميزانية تقديرية لمشروع من النموذج') && (await A.textContent('.dc-cards')).includes('موازنة برنامج نموذجية'));
+await A.screenshot({ path: OUT + 'e2e-documents-mytpl.png' });
+
+/* ---------- شهادات التقدير ---------- */
+await A.click('[data-action="dc-new"][data-type="certificate"]'); await wait(300);
+await A.fill('[data-bind="cell.main.0.0.name"]', 'طالب متفوق');
+await A.fill('[data-bind="cell.main.0.1.name"]', 'طالبة متفوقة');
+ok('معاينة الشهادة وعددها', (await A.textContent('[data-certprev]')).includes('طالب متفوق') && (await A.textContent('[data-certcount]')).includes('2'));
+const [certDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-word"]')]);
+ok('تصدير الشهادات إلى Word', (await head(certDl)) === 'PK');
+await A.click('[data-action="dc-back"]'); await wait(300);
 await openTile(T, 'my-requests').catch(() => {});
 ok('الموظف لا يرى قسم النماذج', !(await T.isVisible('[data-panel="documents"]')));
 

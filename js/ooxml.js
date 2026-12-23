@@ -3,6 +3,11 @@
    (تعمل بدون إنترنت). المدخل "نموذج مستند" موحد من doctemplates.js:
    {
      orientation: 'landscape' | 'portrait',
+     palette?: { primary, tint, zebra, sub, grand, accent, box },  // ألوان المستند (الافتراضي كحلي)
+     fontScale?: 0.9 | 1 | 1.12,           // حجم الخط في Word
+     letterhead?: false,                   // إخفاء الترويسة
+     noFooter?, pageBorder?, certificate?, // الشهادات: إطار للصفحة وبدون تذييل
+     xlsxBlocks?: [...],                   // كتل Excel إن اختلفت عن Word
      header: { org, reg, ministry, en },   // ترويسة الجمعية
      docLine: { ref, date },               // سطر الرقم والتاريخ
      title, showTitle, subtitle,
@@ -10,11 +15,14 @@
        { kind: 'meta', items: [[label, value], ...] },
        { kind: 'para', text, bold?, align?, size?, underline?, box? },
        { kind: 'heading', text },
+       { kind: 'fields', cols: 1|2, items: [{ label, value, wide?, tall?, ltr? }] },   // استمارة
+       { kind: 'bullets', items: [text], ordered?, leads?: [text] },                   // قائمة (leads: "مادة (1):")
        { kind: 'table', columns: [{ label, width, num?, money?, center?, strong?, ltr? }],
          rows: [{ type: 'data'|'section'|'subtotal'|'total', id?, stripe?, cells: [{ v, f?, span?, money?, vMerge?, bold? }] }] },
        // في Word فقط (يتجاهلها Excel):
        { kind: 'subheading', text, minor? },
-       { kind: 'bullets', items: [text], ordered? },
+       { kind: 'pagebreak' },
+       { kind: 'cert', title, intro, name, text, date, signatures },                    // صفحة شهادة
        { kind: 'kpis', items: [{ label, value, note? }] },
        { kind: 'images', items: [{ bytes, type: 'png'|'jpeg', w, h, caption? }], captions? }
      ],
@@ -127,15 +135,49 @@ export function colLetter(i) {
 }
 
 /** ألوان المستندات (متطابقة مع الطباعة والمحرر) */
-const C = { maroon: '7A1F1F', navy: '1E3A5F', navyTint: 'E8EEF6', zebra: 'F7F9FC', sub: 'EEF2F7', grand: 'DCE4EF', border: '94A3B8', gray: '475569', light: '64748B', box: 'F3F6FA' };
+const DEFAULT_C = { maroon: '7A1F1F', navy: '1E3A5F', navyTint: 'E8EEF6', zebra: 'F7F9FC', sub: 'EEF2F7', grand: 'DCE4EF', border: '94A3B8', gray: '475569', light: '64748B', box: 'F3F6FA' };
+let C = DEFAULT_C;
+let SCALE = 1;
+
+/** ألوان المستند وحجم خطه حسب اختيار المستخدم (قبل كتابة كل ملف) */
+function useStyle(model = {}) {
+  const p = model.palette;
+  C = p ? { ...DEFAULT_C, navy: p.primary, navyTint: p.tint, zebra: p.zebra, sub: p.sub, grand: p.grand, maroon: p.accent, box: p.box || DEFAULT_C.box } : DEFAULT_C;
+  SCALE = Number(model.fontScale) > 0 ? Number(model.fontScale) : 1;
+}
+
+/**
+ * توزيع حقول الاستمارة على صفوف (مشترك بين الطباعة وWord وExcel):
+ * حقلان في كل صف، والحقل العريض أو الأخير المنفرد يمتد على عرض الصف (span = 3)
+ */
+export function fieldRows(items, per = 2) {
+  const rows = [];
+  let cur = [];
+  const flush = () => {
+    if (!cur.length) return;
+    if (cur.length === 1 && per === 2) cur[0].span = 3;
+    rows.push(cur);
+    cur = [];
+  };
+  for (const item of items || []) {
+    if (per === 1) { rows.push([{ item, span: 1 }]); continue; }
+    if (item.wide) { flush(); rows.push([{ item, span: 3 }]); continue; }
+    cur.push({ item, span: 1 });
+    if (cur.length === 2) flush();
+  }
+  flush();
+  return rows;
+}
 
 /* =========================================================
    Word (.docx)
    ========================================================= */
 
 const FONT = 'Arial';
-const rPr = ({ bold, size = 22, color, underline, rtl = true } = {}) =>
-  `<w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/>${bold ? '<w:b/><w:bCs/>' : ''}${underline ? '<w:u w:val="single"/>' : ''}${color ? `<w:color w:val="${color}"/>` : ''}<w:sz w:val="${size}"/><w:szCs w:val="${size}"/>${rtl ? '<w:rtl/>' : ''}</w:rPr>`;
+const rPr = ({ bold, size = 22, color, underline, rtl = true } = {}) => {
+  const sz = Math.max(2, Math.round(size * SCALE));
+  return `<w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/>${bold ? '<w:b/><w:bCs/>' : ''}${underline ? '<w:u w:val="single"/>' : ''}${color ? `<w:color w:val="${color}"/>` : ''}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>${rtl ? '<w:rtl/>' : ''}</w:rPr>`;
+};
 
 function runs(text, opts) {
   return String(text == null ? '' : text).split('\n')
@@ -154,6 +196,14 @@ function para(text, { align = 'right', bold, size, color, after = 80, before = 0
   const shd = shade ? `<w:shd w:val="clear" w:color="auto" w:fill="${shade}"/>` : '';
   return `<w:p><w:pPr>${keepNext ? '<w:keepNext/>' : ''}${bdr}${shd}${rtl ? '<w:bidi/>' : ''}<w:spacing w:before="${before}" w:after="${after}"${line ? ` w:line="${line}" w:lineRule="auto"` : ''}/>${ind ? `<w:ind w:left="${ind}"/>` : ''}<w:jc w:val="${jc}"/>${rPr({ bold, size, color, underline, rtl })}</w:pPr>${runs(text, { bold, size, color, underline, rtl })}</w:p>`;
 }
+
+/** فقرة من عدة أجزاء بتنسيقات مختلفة (مثل "مادة (1):" بخط عريض ثم النص) */
+function richPara(segs, { align = 'justify', size = 22, after = 80, before = 0, line, keepNext } = {}) {
+  const jc = align === 'center' ? 'center' : align === 'left' ? 'right' : (align === 'both' || align === 'justify') ? 'both' : 'left';
+  return `<w:p><w:pPr>${keepNext ? '<w:keepNext/>' : ''}<w:bidi/><w:spacing w:before="${before}" w:after="${after}"${line ? ` w:line="${line}" w:lineRule="auto"` : ''}/><w:jc w:val="${jc}"/></w:pPr>${segs.map(x => runs(x.text, { bold: x.bold, size, color: x.color })).join('')}</w:p>`;
+}
+
+const PAGE_BREAK = '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="0"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>';
 
 const NO_BORDERS = '<w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders>';
 const BORDERS = '<w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(b => `<w:${b} w:val="single" w:sz="4" w:space="0" w:color="${C.border}"/>`).join('') + '</w:tblBorders>';
@@ -174,7 +224,7 @@ function tableXml(widths, rows, { borders = true, headerRows = 0, cellMar = 80, 
       const keepNext = keepTogether && ri < rows.length - 1;
       return `<w:tc><w:tcPr><w:tcW w:w="${Math.round(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${vm}${tcB}${shade}<w:vAlign w:val="${c.vAlign || 'center'}"/></w:tcPr>${c.xml || para(c.text, { align: c.align, bold: c.bold, size: c.size || 20, color: c.color, after: 0, rtl: c.rtl !== false, keepNext })}</w:tc>`;
     }).join('');
-    const trPr = `<w:trPr><w:cantSplit/>${ri < headerRows ? '<w:tblHeader/>' : ''}${r.height ? `<w:trHeight w:val="${r.height}"/>` : ''}</w:trPr>`;
+    const trPr = `<w:trPr><w:cantSplit/>${ri < headerRows ? '<w:tblHeader/>' : ''}${r.height ? `<w:trHeight w:val="${r.height}" w:hRule="atLeast"/>` : ''}</w:trPr>`;
     return `<w:tr>${trPr}${cells}</w:tr>`;
   }).join('');
   return `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${Math.round(total)}" w:type="dxa"/><w:jc w:val="center"/>${bordersXml || (borders ? BORDERS : NO_BORDERS)}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="${cellMar}" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="${cellMar}" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${grid}</w:tblGrid>${body}</w:tbl>`;
@@ -188,9 +238,11 @@ const fieldRun = (instr, size) => `<w:r>${rPr({ size, color: C.light })}<w:fldCh
 
 /** model → Uint8Array (docx). logo: Uint8Array (PNG) اختياري */
 export function buildDocx(model, { logo } = {}) {
+  useStyle(model);
   const land = model.orientation !== 'portrait';
   const pageW = land ? 16838 : 11906, pageH = land ? 11906 : 16838;
-  const margin = land ? 680 : 850;
+  const cert = !!model.certificate;
+  const margin = cert ? 1100 : land ? 680 : 850;
   const usable = pageW - margin * 2;
   const out = [];
   const h = model.header || {};
@@ -207,17 +259,19 @@ export function buildDocx(model, { logo } = {}) {
   };
   const GAP_BORDERS = '<w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(b => `<w:${b} w:val="single" w:sz="24" w:space="0" w:color="FFFFFF"/>`).join('') + '</w:tblBorders>';
 
-  // الترويسة: العربي يميناً، الشعار في المنتصف، الإنجليزي يساراً
-  const logoCell = logo ? `<w:p><w:pPr><w:bidi/><w:spacing w:after="0"/><w:jc w:val="center"/></w:pPr>${imageXml('rIdLogo', 731520, 731520)}</w:p>` : para('', { after: 0 });
-  out.push(tableXml([usable * 0.4, usable * 0.2, usable * 0.4], [{
-    cells: [
-      { xml: para(h.org || '', { bold: true, size: 30, after: 20, color: C.maroon }) + para(h.reg || '', { size: 19, after: 0, color: C.gray }) + para(h.ministry || '', { size: 19, after: 0, color: C.gray }) },
-      { xml: logoCell },
-      { xml: para(h.en || '', { bold: true, size: 24, after: 20, color: C.maroon, rtl: false, align: 'left' }) + para('Reg. No. 5198 / 2013', { size: 17, after: 0, color: C.gray, rtl: false, align: 'left' }) }
-    ]
-  }], { borders: false, cellMar: 40 }));
-  // خط مزدوج بلون الهوية
-  out.push(para('', { after: 60, size: 6, border: `<w:bottom w:val="double" w:sz="6" w:space="1" w:color="${C.maroon}"/>` }));
+  // الترويسة: العربي يميناً، الشعار في المنتصف، الإنجليزي يساراً (يمكن إخفاؤها للطباعة على ورق مطبوع الترويسة)
+  if (model.letterhead !== false && !cert) {
+    const logoCell = logo ? `<w:p><w:pPr><w:bidi/><w:spacing w:after="0"/><w:jc w:val="center"/></w:pPr>${imageXml('rIdLogo', 731520, 731520)}</w:p>` : para('', { after: 0 });
+    out.push(tableXml([usable * 0.4, usable * 0.2, usable * 0.4], [{
+      cells: [
+        { xml: para(h.org || '', { bold: true, size: 30, after: 20, color: C.maroon }) + para(h.reg || '', { size: 19, after: 0, color: C.gray }) + para(h.ministry || '', { size: 19, after: 0, color: C.gray }) },
+        { xml: logoCell },
+        { xml: para(h.en || '', { bold: true, size: 24, after: 20, color: C.maroon, rtl: false, align: 'left' }) + para('Reg. No. 5198 / 2013', { size: 17, after: 0, color: C.gray, rtl: false, align: 'left' }) }
+      ]
+    }], { borders: false, cellMar: 40 }));
+    // خط مزدوج بلون الهوية
+    out.push(para('', { after: 60, size: 6, border: `<w:bottom w:val="double" w:sz="6" w:space="1" w:color="${C.maroon}"/>` }));
+  } else if (!cert) out.push(para('', { after: 400 }));
 
   const dl = model.docLine || {};
   if (dl.ref || dl.date) {
@@ -231,9 +285,10 @@ export function buildDocx(model, { logo } = {}) {
 
   if (model.showTitle !== false && model.title) out.push(para(model.title, { align: 'center', bold: true, size: 32, before: 160, after: 40, color: C.navy }));
   if (model.subtitle) out.push(para(model.subtitle, { align: 'center', bold: true, size: 23, after: 160, color: C.gray }));
-  if (model.showTitle === false || !model.title) out.push(para('', { after: 120 }));
+  if ((model.showTitle === false || !model.title) && !cert) out.push(para('', { after: 120 }));
 
   const blocks = model.blocks || [];
+  let certN = 0;
   for (const [bi, b] of blocks.entries()) {
     if (b.kind === 'heading') out.push(para(b.text, { bold: true, size: 24, before: 200, after: 80, color: C.navy, keepNext: true, border: `<w:bottom w:val="single" w:sz="6" w:space="2" w:color="${C.navyTint}"/>` }));
     else if (b.kind === 'subheading') out.push(para(b.text, { bold: true, size: b.minor ? 20 : 22, before: b.minor ? 80 : 140, after: 60, color: b.minor ? C.gray : C.navy, keepNext: true }));
@@ -247,9 +302,50 @@ export function buildDocx(model, { logo } = {}) {
     } else if (b.kind === 'bullets') {
       (b.items || []).forEach((t, i) => {
         if (!String(t || '').trim()) return;
-        out.push(para(`${b.ordered ? `${i + 1}. ` : '•  '}${t}`, { align: 'justify', size: 22, after: 70, line: 280, ind: 240 }));
+        if (b.leads) out.push(richPara([{ text: `${b.leads[i]} `, bold: true, color: C.navy }, { text: t }], { size: 23, after: 110, line: 300 }));
+        else out.push(para(`${b.ordered ? `${i + 1}. ` : '•  '}${t}`, { align: 'justify', size: 22, after: 70, line: 280, ind: 240 }));
       });
       out.push(para('', { after: 40, size: 8 }));
+    } else if (b.kind === 'fields') {
+      // استمارة: عنوان الحقل مظلل وقيمته بجواره، والحقول الطويلة بارتفاع يسمح بالكتابة باليد
+      const one = b.cols === 1;
+      const widths = one ? [usable * 0.26, usable * 0.74] : [usable * 0.16, usable * 0.34, usable * 0.16, usable * 0.34];
+      const rows = fieldRows(b.items, one ? 1 : 2).map(r => ({
+        height: r.some(x => x.item.tall) ? 1150 : 470,
+        cells: r.flatMap(x => {
+          const v = x.item.tall ? 'top' : 'center';
+          return [
+            { text: x.item.label, bold: true, size: 20, color: C.navy, fill: C.navyTint, vAlign: v },
+            { text: x.item.value, size: 21, span: one ? 1 : x.span, rtl: !x.item.ltr, align: 'right', vAlign: v }
+          ];
+        })
+      }));
+      if (rows.length) out.push(tableXml(widths, rows, { keepTogether: rows.length <= 12 }));
+      out.push(para('', { after: 100 }));
+    } else if (b.kind === 'pagebreak') {
+      out.push(PAGE_BREAK);
+    } else if (b.kind === 'cert') {
+      certN += 1;
+      if (model.letterhead !== false) {
+        if (logo) out.push(`<w:p><w:pPr><w:bidi/><w:spacing w:after="60"/><w:jc w:val="center"/></w:pPr>${imageXml('rIdLogo', 868680, 868680, 300 + certN, `logo${certN}`)}</w:p>`);
+        out.push(para(h.org || '', { align: 'center', bold: true, size: 32, after: 0, color: C.maroon }));
+        out.push(para([h.reg, h.ministry].filter(Boolean).join(' — '), { align: 'center', size: 19, after: 240, color: C.gray }));
+      }
+      out.push(para(b.title || '', { align: 'center', bold: true, size: 64, before: 120, after: 220, color: C.navy }));
+      if (b.intro) out.push(para(b.intro, { align: 'center', size: 28, after: 140 }));
+      out.push(para(b.name || '....................................................', { align: 'center', bold: true, size: 48, after: 180, color: b.name ? C.maroon : C.light }));
+      if (b.text) out.push(para(b.text, { align: 'center', size: 28, after: 160, line: 340 }));
+      if (b.date) out.push(para(b.date, { align: 'center', size: 22, after: 300, color: C.gray }));
+      const cs = (b.signatures || []).filter(s => s.label);
+      if (cs.length) {
+        out.push(tableXml(Array(cs.length).fill(usable / cs.length), [{
+          cells: cs.map(s => ({
+            xml: para(s.label, { align: 'center', bold: true, size: 22, after: 420, color: C.navy })
+              + para('..............................', { align: 'center', size: 22, after: 40, color: C.light })
+              + para(s.name || '', { align: 'center', size: 22, after: 0 })
+          }))
+        }], { borders: false }));
+      }
     } else if (b.kind === 'kpis') {
       const items = b.items || [];
       if (!items.length) continue;
@@ -340,13 +436,13 @@ export function buildDocx(model, { logo } = {}) {
 <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="4" w:space="4" w:color="${C.border}"/></w:pBdr><w:bidi/><w:spacing w:after="0"/><w:jc w:val="center"/></w:pPr><w:r>${rPr({ size: 16, color: C.light })}<w:t xml:space="preserve">${xml(model.footer || '')}   |   صفحة </w:t></w:r>${fieldRun('PAGE', 16)}<w:r>${rPr({ size: 16, color: C.light })}<w:t xml:space="preserve"> من </w:t></w:r>${fieldRun('NUMPAGES', 16)}</w:p></w:ftr>`;
 
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${out.join('')}<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="${pageW}" w:h="${pageH}"${land ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${land ? 600 : 720}" w:right="${margin}" w:bottom="${land ? 700 : 900}" w:left="${margin}" w:header="360" w:footer="360" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>`;
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${out.join('')}${sectPr(model, { land, pageW, pageH, margin, cert })}</w:body></w:document>`;
 
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}" w:eastAsia="${FONT}"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="ar-EG" w:bidi="ar-EG"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:bidi/><w:spacing w:after="80" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:bidi/></w:pPr><w:rPr><w:rtl/></w:rPr></w:style></w:styles>`;
 
   const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:defaultTabStop w:val="720"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`;
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:defaultTabStop w:val="720"/><w:compat><w:doNotExpandShiftReturn/><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`;
 
   const files = [
     ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -364,6 +460,15 @@ export function buildDocx(model, { logo } = {}) {
   if (logo) files.push(['word/media/logo.png', logo]);
   media.forEach(m => files.push(['word/' + m.path, m.bytes]));
   return zip(files);
+}
+
+/** إعدادات الصفحة: المقاس والهوامش والتذييل، وإطار الشهادات */
+function sectPr(model, { land, pageW, pageH, margin, cert }) {
+  const footerRef = model.noFooter ? '' : '<w:footerReference w:type="default" r:id="rIdFooter"/>';
+  const top = cert ? 1000 : land ? 600 : 720, bottom = cert ? 1000 : land ? 700 : 900;
+  const side = (n, val, sz, color) => `<w:${n} w:val="${val}" w:sz="${sz}" w:space="22" w:color="${color}"/>`;
+  const borders = model.pageBorder ? `<w:pgBorders w:offsetFrom="page">${['top', 'left', 'bottom', 'right'].map(n => side(n, 'thinThickSmallGap', 24, C.navy)).join('')}</w:pgBorders>` : '';
+  return `<w:sectPr>${footerRef}<w:pgSz w:w="${pageW}" w:h="${pageH}"${land ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${top}" w:right="${margin}" w:bottom="${bottom}" w:left="${margin}" w:header="360" w:footer="360" w:gutter="0"/>${borders}${cert ? '<w:vAlign w:val="center"/>' : ''}<w:bidi/></w:sectPr>`;
 }
 
 function coreProps(title) {
@@ -411,8 +516,12 @@ export function sheetName(s) {
 
 /** model → Uint8Array (xlsx) — الأرقام المحسوبة تُكتب كمعادلات حقيقية مع قيمها */
 export function buildXlsx(model, { logo } = {}) {
+  useStyle(model);
   const S = styleRegistry();
-  const tables = (model.blocks || []).filter(b => b.kind === 'table');
+  const blocks = model.xlsxBlocks || model.blocks || [];
+  const head = model.letterhead !== false;
+  if (!head) logo = null;
+  const tables = blocks.filter(b => b.kind === 'table');
   const N = Math.max(4, ...tables.map(t => t.columns.length));
   const land = model.orientation !== 'portrait';
 
@@ -439,12 +548,14 @@ export function buildXlsx(model, { logo } = {}) {
 
   // الترويسة (العربي يميناً والشعار يساراً)
   const h = model.header || {};
-  const t1 = addRow([{ c: 0, s: S.xf({ font: { bold: true, size: 15, color: C.maroon }, wrap: false }), str: h.org || '' }], 24);
-  const t2 = addRow([{ c: 0, s: S.xf({ font: { size: 10, color: C.gray }, wrap: false }), str: h.reg || '' }], 16);
-  const t3 = addRow([{ c: 0, s: S.xf({ font: { size: 10, color: C.gray }, wrap: false }), str: h.ministry || '' }], 16);
-  [t1, t2, t3].forEach(x => merges.push(`A${x}:${colLetter(half - 1)}${x}`));
-  const ruleStyle = S.xf({ border: 'rule' });
-  addRow(Array.from({ length: N }, (_, c) => ({ c, s: ruleStyle })), 8);
+  if (head) {
+    const t1 = addRow([{ c: 0, s: S.xf({ font: { bold: true, size: 15, color: C.maroon }, wrap: false }), str: h.org || '' }], 24);
+    const t2 = addRow([{ c: 0, s: S.xf({ font: { size: 10, color: C.gray }, wrap: false }), str: h.reg || '' }], 16);
+    const t3 = addRow([{ c: 0, s: S.xf({ font: { size: 10, color: C.gray }, wrap: false }), str: h.ministry || '' }], 16);
+    [t1, t2, t3].forEach(x => merges.push(`A${x}:${colLetter(half - 1)}${x}`));
+    const ruleStyle = S.xf({ border: 'rule' });
+    addRow(Array.from({ length: N }, (_, c) => ({ c, s: ruleStyle })), 8);
+  }
   const dl = model.docLine || {};
   if (dl.ref || dl.date) {
     const cells = [];
@@ -452,11 +563,11 @@ export function buildXlsx(model, { logo } = {}) {
     if (dl.date) cells.push({ c: N - 1, s: S.xf({ font: { bold: true, color: C.navy }, h: 'left', wrap: false }), str: `التاريخ: ${dl.date}` });
     addRow(cells, 20);
   }
-  if (model.showTitle !== false && model.title) { const t = addRow([{ c: 0, s: S.xf({ font: { bold: true, size: 16, color: C.navy }, h: 'center' }), str: model.title }], 28); mergeAll(t); }
+  if ((model.showTitle !== false || model.xlsxBlocks) && model.title) { const t = addRow([{ c: 0, s: S.xf({ font: { bold: true, size: 16, color: C.navy }, h: 'center' }), str: model.title }], 28); mergeAll(t); }
   if (model.subtitle) { const t = addRow([{ c: 0, s: S.xf({ font: { bold: true, size: 12, color: C.gray }, h: 'center' }), str: model.subtitle }], 20); mergeAll(t); }
 
   let printTitleRow = null;
-  for (const b of model.blocks || []) {
+  for (const b of blocks) {
     if (b.kind === 'heading') {
       addRow([]);
       const t = addRow([{ c: 0, s: S.xf({ font: { bold: true, size: 12, color: C.navy } }), str: b.text }], 20);
@@ -474,6 +585,34 @@ export function buildXlsx(model, { logo } = {}) {
         const t = addRow([{ c: 0, s: S.xf({}), str: `${label}: ${value}` }]);
         mergeAll(t);
       }
+    } else if (b.kind === 'fields') {
+      // الاستمارة: عنوان الحقل في خلية مظللة وقيمته في الخلايا التالية (حقلان في كل صف)
+      addRow([], 6);
+      const lbl = S.xf({ font: { bold: true, color: C.navy }, fill: C.navyTint, border: 'thin' });
+      const val = S.xf({ border: 'thin', v: 'top' });
+      for (const row of fieldRows(b.items, b.cols === 1 ? 1 : 2)) {
+        const slots = row.length === 1 ? [[0, N - 1]] : [[0, half - 1], [half, N - 1]];
+        const rowNo = r + 1;
+        const cells = [];
+        let maxH = 20;
+        row.forEach((x, k) => {
+          const [a, z] = slots[k];
+          cells.push({ c: a, s: lbl, str: x.item.label });
+          cells.push({ c: a + 1, s: val, ...(String(x.item.value || '') ? { str: String(x.item.value) } : {}) });
+          for (let c = a + 2; c <= z; c++) cells.push({ c, s: val });
+          if (z > a + 1) merges.push(`${colLetter(a + 1)}${rowNo}:${colLetter(z)}${rowNo}`);
+          maxH = Math.max(maxH, x.item.tall ? 60 : 20, heightFor(x.item.value, widths.slice(a + 1, z + 1).reduce((s2, w) => s2 + w, 0) * 1.2));
+        });
+        addRow(cells, maxH);
+      }
+    } else if (b.kind === 'bullets') {
+      (b.items || []).forEach((t, i) => {
+        if (!String(t || '').trim()) return;
+        const text = `${b.leads ? b.leads[i] + ' ' : b.ordered ? `${i + 1}. ` : '• '}${t}`;
+        const st = S.xf({ font: { bold: false }, v: 'top' });
+        const row = addRow(Array.from({ length: N }, (_, c) => c === 0 ? { c, s: st, str: text } : { c, s: st }), heightFor(text, totalWidth * 1.15));
+        mergeAll(row);
+      });
     } else if (b.kind === 'table') {
       addRow([]);
       const cols = b.columns;

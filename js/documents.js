@@ -1,20 +1,25 @@
 /* =========================================================
    النماذج والمستندات — قسم داخل "الإدارية"
-   - مكتبة النماذج (بتصنيفات وصور مصغرة) والمستندات المحفوظة (بطاقات)
+   - مكتبة النماذج (بتصنيفات وصور مصغرة)، و"نماذجي" (مستندات محفوظة كنماذج)،
+     والمستندات المحفوظة (بطاقات)
    - محرر بشكل الورقة الحقيقية: حفظ تلقائي يعمل بدون إنترنت، تراجع وإعادة،
      معاينة قبل الطباعة، لصق من Excel، والتنقل بـ Enter
+   - تخصيص كامل لكل مستند: أعمدة الجداول (إظهار، تسمية، عرض، ترتيب، أعمدة جديدة)،
+     أقسام وحقول إضافية، العناوين والنصوص التلقائية، الألوان والاتجاه والترويسة وحجم الخط
    - طباعة / PDF وتصدير إلى Word و Excel بهوية الجمعية
    ========================================================= */
 import * as DB from './data.js';
+import { isCadre } from './logic.js';
 import {
-  TEMPLATES, CATEGORIES, templateById, newDocument, columnsOf, paramsOf, labelOf, titleOf, subtitleOf,
-  computeTable, documentModel, modelHTML, letterheadHTML, doclineHTML, fileNameOf, dayDate, shortDate,
-  figureOf, footerLines, footerTextOf, thumbSVG, isBlankRow, ORG
+  TEMPLATES, CATEGORIES, THEMES, FREE_TYPES, WIDTHS, templateById, tableDefOf, newDocument, orderedColumns, columnsOf,
+  paramsOf, titleOf, subtitleOf, computeTable, tableKeysOf, isFreeTable, styleOf, labelKey, autoKey, isAutoOverridden,
+  optionsOf, listItems, templateFromDoc, docFromTemplate, documentModel, modelHTML, certHTML, letterheadHTML,
+  doclineHTML, themeVars, fileNameOf, dayDate, shortDate, figureOf, footerLines, footerTextOf, thumbSVG, isBlankRow, ORG
 } from './doctemplates.js';
 import { buildDocx, buildXlsx } from './ooxml.js';
 
 let api = null;          // أدوات من office.js
-let rows = [];           // المستندات المحفوظة (لحظياً)
+let rows = [];           // المستندات المحفوظة والنماذج الخاصة (لحظياً)
 const UI = {
   mode: 'list',          // list | edit
   view: 'edit',          // edit | preview (داخل المحرر)
@@ -22,6 +27,7 @@ const UI = {
   doc: null, id: null, dirty: false, saving: false, local: false,
   undo: [], redo: [], lastBind: null, lastAt: 0,
   open: {},              // حالة صناديق اللوحة الجانبية (مفتوح / مطوي)
+  cols: {},              // لوحات تخصيص الأعمدة المفتوحة (لكل جدول)
   focus: readFocus()     // وضع التركيز: إخفاء اللوحة الجانبية لتوسيع الورقة (الشاشات الكبيرة)
 };
 let saveTimer = null;
@@ -37,6 +43,10 @@ const $ = (id) => document.getElementById(id);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const mounted = () => !!(host && host.isConnected);
 const tplOf = (d) => templateById(d.type);
+const isTpl = (r) => !!(r && r.isTemplate);
+const tplName = (r) => String((r.tpl && r.tpl.name) || '').trim() || 'نموذج بدون اسم';
+const tplCat = (r) => (r.tpl && r.tpl.category) || tplOf(r).category;
+const xbById = (d, id) => (d.extraBlocks || []).find(b => b.id === id) || null;
 
 export function initDocuments(a) {
   api = a;
@@ -72,7 +82,7 @@ export function refreshDocuments() { if (UI.mode === 'list' && mounted()) render
 export function leaveDocuments() { flushSave(); UI.mode = 'list'; UI.doc = null; UI.id = null; UI.undo = []; UI.redo = []; }
 
 /* =========================================================
-   المكتبة: النماذج والمستندات المحفوظة
+   المكتبة: النماذج، نماذجي، والمستندات المحفوظة
    ========================================================= */
 
 function updatedMillis(r) {
@@ -90,8 +100,9 @@ const norm = (s) => String(s || '').toLowerCase()
 
 function searchText(r) {
   const t = tplOf(r);
-  return [titleOf(t, r), subtitleOf(t, r), t.name, r.ref, r.updatedByName, r.createdByName].filter(Boolean).join(' ');
+  return [titleOf(t, r), subtitleOf(t, r), t.name, r.ref, r.updatedByName, r.createdByName, r.fromTemplateName].filter(Boolean).join(' ');
 }
+const tplSearchText = (r) => [tplName(r), r.tpl && r.tpl.desc, tplOf(r).name].filter(Boolean).join(' ');
 
 const SORTS = {
   recent: (a, b) => updatedMillis(b) - updatedMillis(a),
@@ -114,51 +125,79 @@ function relTime(d) {
 function renderList() {
   if (!mounted()) return;
   const valid = rows.filter(r => tplOf(r));
+  const docs = valid.filter(r => !isTpl(r));
+  const mine = valid.filter(isTpl);
+  if (UI.cat === 'mine' && !mine.length) UI.cat = '';
   const catOf = (r) => tplOf(r).category;
-  const counts = { '': valid.length };
+  const counts = { '': docs.length, mine: mine.length };
   const typeCounts = {};
-  valid.forEach(r => { counts[catOf(r)] = (counts[catOf(r)] || 0) + 1; typeCounts[r.type] = (typeCounts[r.type] || 0) + 1; });
+  const fromCounts = {};
+  docs.forEach(r => {
+    counts[catOf(r)] = (counts[catOf(r)] || 0) + 1;
+    typeCounts[r.type] = (typeCounts[r.type] || 0) + 1;
+    if (r.fromTemplate) fromCounts[r.fromTemplate] = (fromCounts[r.fromTemplate] || 0) + 1;
+  });
   const q = norm(UI.q);
-  const list = valid
-    .filter(r => !UI.cat || catOf(r) === UI.cat)
+  const inCat = (cat) => !UI.cat || UI.cat === cat;
+  const list = docs
+    .filter(r => UI.cat === 'mine' ? !!r.fromTemplate : inCat(catOf(r)))
     .filter(r => !q || norm(searchText(r)).includes(q))
     .sort(SORTS[UI.sort] || SORTS.recent);
-  const tpls = TEMPLATES.filter(t => !UI.cat || t.category === UI.cat);
+  const myList = mine
+    .filter(r => (UI.cat === 'mine' || inCat(tplCat(r))) && (!q || norm(tplSearchText(r)).includes(q)))
+    .sort((a, b) => tplName(a).localeCompare(tplName(b), 'ar'));
+  const tpls = UI.cat === 'mine' ? [] : TEMPLATES.filter(t => inCat(t.category) && (!q || norm(`${t.name} ${t.desc}`).includes(q)));
   const month = api.today().slice(0, 7);
-  const monthCount = valid.filter(r => { const d = new Date(updatedMillis(r)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` === month; }).length;
+  const monthCount = docs.filter(r => { const d = new Date(updatedMillis(r)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` === month; }).length;
   const sortOpt = (v, l) => `<option value="${v}" ${UI.sort === v ? 'selected' : ''}>${l}</option>`;
+  const cats = [{ id: '', name: 'الكل', icon: 'fa-border-all' }, ...(mine.length ? [{ id: 'mine', name: 'نماذجي', icon: 'fa-bookmark' }] : []), ...CATEGORIES];
+  // بدون بحث أو تصنيف: النماذج مجمّعة حسب التصنيف
+  const grouped = !UI.cat && !q;
+  const gallery = grouped
+    ? CATEGORIES.map(c => {
+      const g = tpls.filter(t => t.category === c.id);
+      return g.length ? `<div class="dc-group"><h5 class="dc-group-title"><i class="fas ${c.icon}"></i> ${esc(c.name)} <em>${g.length}</em></h5>
+        <div class="dc-gallery">${g.map(t => tplCard(t, typeCounts[t.id])).join('')}</div></div>` : '';
+    }).join('')
+    : (tpls.length ? `<div class="dc-gallery">${tpls.map(t => tplCard(t, typeCounts[t.id])).join('')}</div>` : '');
   host.innerHTML = `
     <div class="dc-lib">
       <div class="dc-hero">
         <img src="images/doc-logo.png" alt="" class="dc-hero-logo" onerror="this.remove()">
         <div class="dc-hero-text">
           <h4>مكتبة النماذج والمستندات</h4>
-          <p>نماذج جاهزة بهوية الجمعية: اختر نموذجاً، عدّله كأنك تكتب على الورقة نفسها، ثم اطبعه أو صدّره إلى Word و Excel. كل مستند يُحفظ تلقائياً ويعمل بدون إنترنت.</p>
+          <p>نماذج جاهزة بهوية الجمعية تعدّلها كأنك تكتب على الورقة نفسها: أضف أو أخفِ أعمدة وأقساماً، وغيّر العناوين والألوان والاتجاه، ثم اطبع أو صدّر إلى Word و Excel. احفظ أي مستند «نموذجاً» لتعيد استخدامه — وكل شيء يُحفظ تلقائياً ويعمل بدون إنترنت.</p>
         </div>
         <div class="dc-hero-stats">
-          <div><b>${valid.length}</b><span>مستند محفوظ</span></div>
+          <div><b>${docs.length}</b><span>مستند محفوظ</span></div>
           <div><b>${monthCount}</b><span>عُدِّل هذا الشهر</span></div>
-          <div><b>${TEMPLATES.length}</b><span>نموذج جاهز</span></div>
+          <div><b>${TEMPLATES.length + mine.length}</b><span>نموذج متاح</span></div>
         </div>
       </div>
-      <div class="dc-cats" role="tablist" aria-label="تصنيفات النماذج">
-        ${[{ id: '', name: 'الكل', icon: 'fa-border-all' }, ...CATEGORIES].map(c => `
-          <button class="dc-cat ${UI.cat === c.id ? 'active' : ''}" role="tab" aria-selected="${UI.cat === c.id}" data-action="dc-cat" data-cat="${c.id}">
-            <i class="fas ${c.icon}"></i> ${esc(c.name)}${counts[c.id] ? ` <em>${counts[c.id]}</em>` : ''}</button>`).join('')}
+      <div class="dc-nav">
+        <div class="dc-cats" role="tablist" aria-label="تصنيفات النماذج">
+          ${cats.map(c => `
+            <button class="dc-cat ${UI.cat === c.id ? 'active' : ''}" role="tab" aria-selected="${UI.cat === c.id}" data-action="dc-cat" data-cat="${c.id}">
+              <i class="fas ${c.icon}"></i> ${esc(c.name)}${counts[c.id] ? ` <em>${counts[c.id]}</em>` : ''}</button>`).join('')}
+        </div>
+        <label class="dc-search"><i class="fas fa-magnifying-glass"></i><input type="search" placeholder="ابحث في النماذج والمستندات..." data-dc-filter="q" value="${esc(UI.q)}" aria-label="بحث في النماذج والمستندات"></label>
       </div>
-      <section>
-        <h4 class="dc-sec-title"><i class="fas fa-circle-plus"></i> إنشاء مستند جديد</h4>
-        <div class="dc-gallery">${tpls.map(t => tplCard(t, typeCounts[t.id])).join('')}</div>
-      </section>
+      ${myList.length ? `<section>
+        <h4 class="dc-sec-title"><i class="fas fa-bookmark"></i> نماذجي <em>${myList.length}</em><small>مستندات حفظتها كنماذج — اضغط لإنشاء مستند منها</small></h4>
+        <div class="dc-mytpls">${myList.map(r => myTplCard(r, fromCounts[r._id])).join('')}</div>
+      </section>` : ''}
+      ${UI.cat === 'mine' ? '' : `<section>
+        <h4 class="dc-sec-title"><i class="fas fa-circle-plus"></i> إنشاء مستند جديد${q ? ` <em>${tpls.length}</em>` : ''}</h4>
+        ${gallery || '<p class="dc-noresult"><i class="fas fa-magnifying-glass"></i> لا توجد نماذج مطابقة للبحث</p>'}
+      </section>`}
       <section>
         <div class="dc-docs-head">
-          <h4 class="dc-sec-title"><i class="fas fa-folder-open"></i> المستندات المحفوظة <em>${list.length}</em></h4>
+          <h4 class="dc-sec-title"><i class="fas fa-folder-open"></i> ${UI.cat === 'mine' ? 'مستندات أُنشئت من نماذجي' : 'المستندات المحفوظة'} <em>${list.length}</em></h4>
           <div class="dc-filters">
-            <label class="dc-search"><i class="fas fa-magnifying-glass"></i><input type="search" placeholder="بحث بالعنوان أو النوع أو الكاتب..." data-dc-filter="q" value="${esc(UI.q)}" aria-label="بحث في المستندات"></label>
             <select class="input-field" data-dc-filter="sort" aria-label="ترتيب المستندات">${sortOpt('recent', 'الأحدث تعديلاً')}${sortOpt('old', 'الأقدم')}${sortOpt('title', 'بالعنوان')}${sortOpt('type', 'بالنوع')}</select>
           </div>
         </div>
-        ${list.length ? `<div class="dc-cards">${list.map(docCard).join('')}</div>` : emptyHTML(valid.length)}
+        ${list.length ? `<div class="dc-cards">${list.map(docCard).join('')}</div>` : emptyHTML(docs.length)}
       </section>
     </div>`;
 }
@@ -177,6 +216,30 @@ function tplCard(t, n) {
 const iconBtn = (action, icon, title, id, cls = '') =>
   `<button class="dc-iconbtn ${cls}" data-action="${action}" data-id="${esc(id)}" title="${title}" aria-label="${title}"><i class="fas ${icon}"></i></button>`;
 
+/** بطاقة نموذج خاص (من نماذجي) */
+function myTplCard(r, used) {
+  const t = tplOf(r);
+  const st = styleOf(t, r);
+  const th = THEMES[st.theme];
+  return `<article class="dc-mytpl" style="--c:${t.color}">
+    <button class="dc-mytpl-main" data-action="dc-from-tpl" data-id="${esc(r._id)}" aria-label="إنشاء مستند من نموذج ${esc(tplName(r))}">
+      <span class="dc-mytpl-icon" style="--t:#${th.primary}"><i class="fas ${t.icon}"></i></span>
+      <span class="dc-mytpl-text"><b>${esc(tplName(r))}</b><small>${esc((r.tpl && r.tpl.desc) || 'مبني على: ' + t.name)}</small></span>
+      <span class="dc-tpl-go">إنشاء <i class="fas fa-arrow-left"></i></span>
+    </button>
+    <div class="dc-mytpl-foot">
+      <span class="dc-chip"><i class="fas ${t.icon}"></i> ${esc(t.name)}</span>
+      ${used ? `<span class="dc-chip">${used} مستند</span>` : ''}
+      <span class="dc-card-actions">
+        ${iconBtn('dc-open', 'fa-pen-ruler', 'تعديل النموذج', r._id)}
+        ${iconBtn('dc-print', 'fa-print', 'طباعة النموذج فارغاً', r._id)}
+        ${iconBtn('dc-duplicate', 'fa-copy', 'نسخة من النموذج', r._id)}
+        ${iconBtn('dc-delete', 'fa-trash-can', 'حذف النموذج', r._id, 'danger')}
+      </span>
+    </div>
+  </article>`;
+}
+
 function docCard(r) {
   const t = tplOf(r);
   const fig = figureOf(r);
@@ -184,7 +247,7 @@ function docCard(r) {
   const when = new Date(updatedMillis(r));
   return `<article class="dc-card" style="--c:${t.color}">
     <div class="dc-card-top">
-      <span class="dc-card-type"><i class="fas ${t.icon}"></i> ${esc(t.name)}</span>
+      <span class="dc-card-type"><i class="fas ${t.icon}"></i> ${esc(r.fromTemplateName || t.name)}</span>
       <span class="dc-card-date" title="${esc(when.toLocaleString('ar-EG-u-nu-latn'))}">${esc(relTime(when))}</span>
     </div>
     <a href="#" class="dc-card-title" data-action="dc-open" data-id="${esc(r._id)}">${esc(titleOf(t, r))}</a>
@@ -197,9 +260,15 @@ function docCard(r) {
         ${iconBtn('dc-print', 'fa-print', 'طباعة / PDF', r._id)}
         ${iconBtn('dc-word', 'fa-file-word', 'تصدير Word', r._id, 'word')}
         ${iconBtn('dc-excel', 'fa-file-excel', 'تصدير Excel', r._id, 'excel')}
-        ${r.type === 'payroll-sheet' ? iconBtn('dc-next-month', 'fa-calendar-plus', 'كشف الشهر التالي', r._id) : ''}
-        ${iconBtn('dc-duplicate', 'fa-copy', 'نسخة جديدة', r._id)}
-        ${iconBtn('dc-delete', 'fa-trash-can', 'حذف', r._id, 'danger')}
+        <details class="dc-more dc-card-more">
+          <summary class="dc-iconbtn" title="المزيد" aria-label="المزيد"><i class="fas fa-ellipsis-vertical"></i></summary>
+          <div class="dc-menu">
+            ${r.type === 'payroll-sheet' ? `<button data-action="dc-next-month" data-id="${esc(r._id)}"><i class="fas fa-calendar-plus"></i> كشف الشهر التالي</button>` : ''}
+            <button data-action="dc-duplicate" data-id="${esc(r._id)}"><i class="fas fa-copy"></i> نسخة جديدة</button>
+            <button data-action="dc-save-tpl" data-id="${esc(r._id)}"><i class="fas fa-bookmark"></i> حفظ كنموذج</button>
+            <button data-action="dc-delete" data-id="${esc(r._id)}" class="danger"><i class="fas fa-trash-can"></i> حذف</button>
+          </div>
+        </details>
       </span>
     </div>
   </article>`;
@@ -226,14 +295,14 @@ function env() {
 }
 
 function latestBoard() {
-  const b = rows.filter(r => r.type === 'board-list').sort(SORTS.recent)[0];
+  const b = rows.filter(r => r.type === 'board-list' && !isTpl(r)).sort(SORTS.recent)[0];
   if (!b) return [];
   return ((b.tables.main || {}).sections || []).flatMap(s => s.rows || []).filter(r => r.name);
 }
 
 function openEditor(doc, id) {
   flushSave();
-  Object.assign(UI, { doc, id, mode: 'edit', view: 'edit', dirty: false, saving: false, local: false, undo: [], redo: [], lastBind: null, open: {} });
+  Object.assign(UI, { doc, id, mode: 'edit', view: 'edit', dirty: false, saving: false, local: false, undo: [], redo: [], lastBind: null, open: {}, cols: {} });
   renderEditor();
   window.scrollTo({ top: 0 });
 }
@@ -246,6 +315,8 @@ function statusHTML() {
   return '<i class="far fa-file"></i> مستند جديد — يُحفظ تلقائياً';
 }
 
+const barTitle = (t, d) => isTpl(d) ? `نموذج: ${tplName(d)}` : titleOf(t, d);
+
 function renderEditor() {
   if (!mounted()) return;
   const d = UI.doc;
@@ -253,6 +324,7 @@ function renderEditor() {
   host.innerHTML = `
     <div class="dc-editor">
       ${barHTML(t, d)}
+      ${isTpl(d) ? `<div class="dc-tplbar"><i class="fas fa-bookmark"></i><div><b>أنت تعدّل نموذجاً من «نماذجي»</b><span>ما تكتبه وتخصصه هنا يظهر في كل مستند جديد يُنشأ منه، ولا تتأثر المستندات السابقة.</span></div><button class="dc-btn primary" data-action="dc-tpl-use"><i class="fas fa-file-circle-plus"></i><span>إنشاء مستند منه</span></button></div>` : ''}
       <div class="dc-work${UI.view === 'preview' ? ' is-preview' : ''}${UI.focus ? ' is-focus' : ''}">
         <aside class="dc-side" aria-label="خصائص المستند">${sideHTML(t, d)}</aside>
         <div class="dc-stage">${UI.view === 'preview' ? previewHTML(d) : paperHTML(t, d)}</div>
@@ -263,11 +335,12 @@ function renderEditor() {
 
 function barHTML(t, d) {
   const seg = (v, icon, label) => `<button class="${UI.view === v ? 'active' : ''}" data-action="dc-view" data-view="${v}" aria-pressed="${UI.view === v}" title="${label}"><i class="fas ${icon}"></i><span>${label}</span></button>`;
+  const tpl = isTpl(d);
   return `<div class="dc-bar">
     <div class="dc-bar-start">
       <button class="dc-ib" data-action="dc-back" title="رجوع إلى المستندات" aria-label="رجوع إلى المستندات"><i class="fas fa-arrow-right"></i></button>
-      <span class="dc-bar-icon" style="--c:${t.color}"><i class="fas ${t.icon}"></i></span>
-      <div class="dc-bar-title"><b id="dc-bar-title">${esc(titleOf(t, d))}</b><span class="dc-status" id="dc-status" role="status">${statusHTML()}</span></div>
+      <span class="dc-bar-icon" style="--c:${t.color}"><i class="fas ${tpl ? 'fa-bookmark' : t.icon}"></i></span>
+      <div class="dc-bar-title"><b id="dc-bar-title">${esc(barTitle(t, d))}</b><span class="dc-status" id="dc-status" role="status">${statusHTML()}</span></div>
     </div>
     <div class="dc-bar-tools">
       <div class="dc-seg" role="group" aria-label="طريقة العرض">${seg('edit', 'fa-pen', 'تحرير')}${seg('preview', 'fa-eye', 'معاينة')}</div>
@@ -281,9 +354,11 @@ function barHTML(t, d) {
       <details class="dc-more">
         <summary class="dc-ib" title="المزيد" aria-label="المزيد"><i class="fas fa-ellipsis-vertical"></i></summary>
         <div class="dc-menu">
-          ${d.type === 'payroll-sheet' ? '<button data-action="dc-next-month"><i class="fas fa-calendar-plus"></i> كشف الشهر التالي</button>' : ''}
-          <button data-action="dc-duplicate"><i class="fas fa-copy"></i> نسخة من المستند</button>
-          <button data-action="dc-delete" class="danger" ${UI.id ? '' : 'hidden'}><i class="fas fa-trash-can"></i> حذف المستند</button>
+          ${d.type === 'payroll-sheet' && !tpl ? '<button data-action="dc-next-month"><i class="fas fa-calendar-plus"></i> كشف الشهر التالي</button>' : ''}
+          ${tpl ? '<button data-action="dc-tpl-use"><i class="fas fa-file-circle-plus"></i> إنشاء مستند من النموذج</button>'
+    : '<button data-action="dc-save-tpl"><i class="fas fa-bookmark"></i> حفظ كنموذج لإعادة الاستخدام</button>'}
+          <button data-action="dc-duplicate"><i class="fas fa-copy"></i> ${tpl ? 'نسخة من النموذج' : 'نسخة من المستند'}</button>
+          <button data-action="dc-delete" class="danger" ${UI.id ? '' : 'hidden'}><i class="fas fa-trash-can"></i> ${tpl ? 'حذف النموذج' : 'حذف المستند'}</button>
         </div>
       </details>
     </div>
@@ -310,13 +385,24 @@ function sideHTML(t, d) {
   };
   const p = paramsOf(t, d);
   const out = [];
+  if (isTpl(d)) {
+    const tp = d.tpl || {};
+    out.push(box('tpl', 'fa-bookmark', 'بيانات النموذج', `
+      <div class="dc-fields">
+        <label class="wide"><span>اسم النموذج</span><input class="input-field" data-bind="tpl.name" value="${esc(tp.name || '')}" placeholder="مثال: كشف حضور ورشة الحاسب"></label>
+        <label class="wide"><span>وصف قصير <small>(يظهر في بطاقة النموذج)</small></span><input class="input-field" data-bind="tpl.desc" value="${esc(tp.desc || '')}"></label>
+        <label class="wide"><span>التصنيف</span><select class="input-field" data-bind="tpl.category">${CATEGORIES.map(c => `<option value="${c.id}" ${tplCat(d) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      </div>`, true));
+  }
   out.push(box('data', 'fa-file-pen', 'بيانات المستند', `
     <div class="dc-fields">
       ${(t.meta || []).map(f => metaFieldHTML(f, d.meta[f.key])).join('')}
       <label><span>تاريخ المستند</span><input class="input-field" type="date" data-bind="date" value="${esc(d.date || '')}"></label>
       <label><span>الرقم / الإشارة <small>(اختياري)</small></span><input class="input-field" data-bind="ref" value="${esc(d.ref || '')}" placeholder="مثال: 15 / 2026"></label>
     </div>
-    <p class="dc-hint"><i class="fas fa-circle-info"></i> العنوان والفقرات الثابتة تُكتب تلقائياً من هذه البيانات.</p>`, !UI.id));
+    ${t.certificate ? '' : extraMetaHTML(d)}
+    <p class="dc-hint"><i class="fas fa-circle-info"></i> العنوان والفقرات الثابتة تُكتب تلقائياً من هذه البيانات.</p>`, !UI.id && !isTpl(d)));
+  out.push(box('style', 'fa-palette', 'شكل المستند', styleBoxHTML(t, d), false));
   if (t.params && t.params.length) {
     out.push(box('params', 'fa-sliders', 'إعدادات الحساب', `
       <div class="dc-fields">${t.params.map(x => `<label><span>${esc(x.label)}</span><input type="number" step="any" class="input-field" data-bind="params.${x.key}" value="${esc(p[x.key])}"></label>`).join('')}</div>
@@ -326,7 +412,7 @@ function sideHTML(t, d) {
   if (tools) out.push(box('tools', 'fa-wand-magic-sparkles', 'تعبئة تلقائية', tools, false));
   out.push(box('summary', 'fa-chart-pie', 'ملخص المستند', `<div data-summary>${summaryHTML(t, d)}</div>`, false));
   out.push(box('info', 'fa-circle-info', 'معلومات واختصارات', `<div data-info>${infoHTML()}</div>
-    <ul class="dc-keys"><li><kbd>Ctrl</kbd>+<kbd>S</kbd> حفظ</li><li><kbd>Ctrl</kbd>+<kbd>Z</kbd> تراجع</li><li><kbd>Ctrl</kbd>+<kbd>P</kbd> طباعة</li><li><kbd>Enter</kbd> الخلية التالية لأسفل</li><li>الصق خلايا من Excel مباشرة في الجدول</li></ul>`, false));
+    <ul class="dc-keys"><li><kbd>Ctrl</kbd>+<kbd>S</kbd> حفظ</li><li><kbd>Ctrl</kbd>+<kbd>Z</kbd> تراجع</li><li><kbd>Ctrl</kbd>+<kbd>P</kbd> طباعة</li><li><kbd>Enter</kbd> الخلية التالية لأسفل، أو بند جديد في القوائم</li><li>الصق خلايا من Excel مباشرة في الجدول</li></ul>`, false));
   return out.join('');
 }
 
@@ -340,6 +426,31 @@ function metaFieldHTML(f, v) {
   return `<label class="${f.wide ? 'wide' : ''}"><span>${esc(f.label)}</span>${input}</label>`;
 }
 
+/** حقول بيانات يضيفها المستخدم (تظهر كسطر بيانات أعلى المستند) */
+function extraMetaHTML(d) {
+  const list = d.extraMeta || [];
+  return `<div class="dc-xmeta">
+    ${list.length ? '<div class="dc-xmeta-title">حقول إضافية <small>(تظهر أعلى المستند)</small></div>' : ''}
+    ${list.map((x, i) => `<div class="dc-xmeta-row">
+      <input class="input-field" data-bind="xm.${i}.label" value="${esc(x.label || '')}" placeholder="اسم الحقل" aria-label="اسم الحقل الإضافي ${i + 1}">
+      <input class="input-field" data-bind="xm.${i}.value" value="${esc(x.value || '')}" placeholder="القيمة" aria-label="قيمة الحقل الإضافي ${i + 1}">
+      <button class="dc-tool danger" data-action="dc-xm-del" data-i="${i}" title="حذف الحقل" aria-label="حذف الحقل"><i class="fas fa-xmark"></i></button>
+    </div>`).join('')}
+    <button class="dc-link" data-action="dc-xm-add"><i class="fas fa-plus"></i> إضافة حقل بيانات</button>
+  </div>`;
+}
+
+function styleBoxHTML(t, d) {
+  const st = styleOf(t, d);
+  const seg = (k, v, label, icon) => `<button class="${st[k] === v ? 'active' : ''}" data-action="dc-style" data-k="${k}" data-v="${v}" aria-pressed="${st[k] === v}">${icon ? `<i class="fas ${icon}"></i>` : ''}<span>${label}</span></button>`;
+  return `
+    <div class="dc-stylerow"><span>اتجاه الصفحة</span><div class="dc-seg" role="group" aria-label="اتجاه الصفحة">${seg('orientation', 'portrait', 'رأسي', 'fa-file')}${seg('orientation', 'landscape', 'أفقي', 'fa-file fa-rotate-270')}</div></div>
+    <div class="dc-stylerow"><span>الألوان</span><div class="dc-swatches" role="group" aria-label="ألوان المستند">${Object.entries(THEMES).map(([k, th]) => `<button class="dc-swatch${st.theme === k ? ' active' : ''}" style="--sw:#${th.primary};--sw2:#${th.accent}" data-action="dc-style" data-k="theme" data-v="${k}" title="${esc(th.name)}" aria-label="${esc(th.name)}" aria-pressed="${st.theme === k}"></button>`).join('')}</div></div>
+    <div class="dc-stylerow"><span>حجم الخط</span><div class="dc-seg" role="group" aria-label="حجم الخط">${seg('font', 'sm', 'صغير')}${seg('font', 'md', 'متوسط')}${seg('font', 'lg', 'كبير')}</div></div>
+    <label class="dc-check-line"><input type="checkbox" data-dc-style="letterhead" ${st.letterhead ? 'checked' : ''}><span>ترويسة الجمعية أعلى المستند <small>ألغِها للطباعة على ورق مطبوع الترويسة</small></span></label>
+    <p class="dc-hint"><i class="fas fa-table-columns"></i> لإخفاء أعمدة أو إضافتها أو تغيير أسمائها وعرضها اضغط «تخصيص الأعمدة» فوق أي جدول، ولإضافة فقرة أو جدول أو قائمة استخدم «إضافة إلى المستند» أسفل الورقة.</p>`;
+}
+
 function toolsHTML(t) {
   const tool = (action, icon, title, desc) => `<button class="dc-toolcard" data-action="${action}"><i class="fas ${icon}"></i><span><b>${title}</b><small>${desc}</small></span></button>`;
   const list = [];
@@ -347,16 +458,21 @@ function toolsHTML(t) {
   if (t.id === 'minutes') list.push(tool('dc-fill-board', 'fa-user-tie', 'إضافة أعضاء المجلس', 'من آخر كشف أعضاء محفوظ'));
   if (t.id === 'program-report') list.push(tool('dc-fill-attendance', 'fa-user-check', 'أيام النشاط من الحضور', 'تاريخ كل يوم والفترة وعدد الأولاد'));
   if (t.id === 'activities-report') list.push(tool('dc-fill-activities', 'fa-chart-line', 'تجميع الأنشطة من الحضور', 'أيام التنفيذ والمستفيدون والمسؤولون لكل برنامج في الفترة'));
+  if (['certificate', 'attendance-sheet', 'aid-distribution'].includes(t.id)) list.push(tool('dc-fill-students', 'fa-children', 'إضافة أسماء الطلاب', 'من بيانات الطلاب: كل الطلاب أو فترة واحدة'));
+  if (t.id === 'student-registration') list.push(tool('dc-fill-student', 'fa-id-card', 'بيانات طالب مسجل', 'اختر طالباً لتعبئة الاستمارة من بياناته'));
+  if (['experience-certificate', 'custody-receipt'].includes(t.id)) list.push(tool('dc-fill-employee', 'fa-id-badge', 'بيانات موظف', 'الاسم والوظيفة وتاريخ التعيين من شؤون الموظفين'));
   return list.join('');
 }
 
 function summaryHTML(t, d) {
   const fig = figureOf(d);
   const words = footerLines(d).map(l => l.split(' — ').slice(1).join(' — ') || l);
-  const n = Object.keys(t.tables).reduce((s, k) => s + ((d.tables[k] || {}).sections || []).reduce((a, x) => a + (x.rows || []).filter(r => !isBlankRow(r)).length, 0), 0);
+  const keys = tableKeysOf(t, d);
+  const n = keys.reduce((s, k) => s + ((d.tables[k] || {}).sections || []).reduce((a, x) => a + (x.rows || []).filter(r => !isBlankRow(r)).length, 0), 0);
+  const st = styleOf(t, d);
   return `${fig ? `<div class="dc-fig"><span>${esc(fig.label)}</span><b>${esc(fig.value)}</b></div>` : ''}
     ${words.length ? `<div class="dc-words">${words.map(esc).join('<br>')}</div>` : ''}
-    <div class="dc-facts">${Object.keys(t.tables).length ? `<span><i class="fas fa-list-ol"></i> ${n} صف مكتوب</span>` : ''}<span><i class="far fa-file"></i> ${t.orientation === 'portrait' ? 'A4 رأسي' : 'A4 أفقي'}</span></div>`;
+    <div class="dc-facts">${keys.length ? `<span><i class="fas fa-list-ol"></i> ${n} صف مكتوب</span>` : ''}<span><i class="far fa-file"></i> ${st.orientation === 'portrait' ? 'A4 رأسي' : 'A4 أفقي'}</span>${d.fromTemplateName ? `<span><i class="fas fa-bookmark"></i> من نموذج: ${esc(d.fromTemplateName)}</span>` : ''}</div>`;
 }
 
 function infoHTML() {
@@ -371,15 +487,23 @@ function infoHTML() {
 /* ---------- الورقة ---------- */
 
 function paperHTML(t, d) {
+  const st = styleOf(t, d);
   const lines = footerLines(d);
-  return `<div class="dc-paper ${t.orientation}">
-    ${letterheadHTML({ header: ORG })}
-    <div data-docline>${doclineHTML({ ref: d.ref, date: shortDate(d.date || '') })}</div>
+  const head = t.certificate ? ''
+    : st.letterhead ? letterheadHTML({ header: ORG })
+      : `<div class="dc-nohead"><span><i class="fas fa-eye-slash"></i> الترويسة مخفية — تُترك مساحة فارغة أعلى الصفحة لورق الجمعية المطبوع</span><button class="dc-link" data-action="dc-style" data-k="letterhead" data-v="1">إظهار الترويسة</button></div>`;
+  return `<div class="dc-paper ${st.orientation}" style="${themeVars(st.theme)}">
+    ${head}
+    <div data-docline>${t.certificate ? '' : doclineHTML({ ref: d.ref, date: shortDate(d.date || '') })}</div>
     ${t.hideTitle ? '' : `
       <input class="dc-title" data-bind="title" value="${esc(d.title)}" placeholder="${esc(t.autoTitle(d))}" aria-label="عنوان المستند" title="يُكتب العنوان تلقائياً من بيانات المستند — اكتب هنا لتغييره">
       <input class="dc-subtitle" data-bind="subtitle" value="${esc(d.subtitle)}" placeholder="${esc((t.autoSubtitle && t.autoSubtitle(d)) || 'عنوان فرعي (اختياري)')}" aria-label="العنوان الفرعي">`}
+    <div data-extrameta>${extraMetaLineHTML(d)}</div>
+    ${t.certificate ? certPreviewHTML(d) : ''}
     ${t.layout.map((item, i) => blockHTML(t, d, item, i)).join('')}
     <div data-footlines>${lines.map(l => `<p class="dc-foot">${esc(l)}</p>`).join('')}</div>
+    ${(d.extraBlocks || []).map((xb, i, all) => xbHTML(t, d, xb, i, all.length)).join('')}
+    ${t.certificate ? '' : addBarHTML()}
     <div class="dc-signs">
       ${(d.signatures || []).map((s, i) => `<div class="dc-sign">
         <input class="dc-sign-label" data-bind="sig.${i}.label" value="${esc(s.label)}" placeholder="الصفة" aria-label="صفة الموقّع ${i + 1}">
@@ -395,27 +519,170 @@ function paperHTML(t, d) {
 function signPlaceholder(s, d) {
   if (s.from === 'chairman') return api.settings().chairman || 'الاسم (من الإعدادات المالية)';
   if (s.from && s.from.startsWith('meta.')) return d.meta[s.from.slice(5)] || 'الاسم';
+  if (s.from && s.from.startsWith('form.')) { const [, k, f] = s.from.split('.'); return (((d.forms || {})[k]) || {})[f] || 'الاسم'; }
   return 'الاسم (اختياري)';
+}
+
+function extraMetaLineHTML(d) {
+  const items = (d.extraMeta || []).filter(x => x && String(x.label || '').trim() && String(x.value || '').trim());
+  return items.length ? `<div class="dc-meta">${items.map(x => `<span><b>${esc(x.label)}:</b> ${esc(x.value)}</span>`).join('')}</div>` : '';
+}
+
+/** الشهادات: معاينة أول شهادة فوق جدول الأسماء */
+function certPreviewHTML(d) {
+  const { html, text } = certPreview(d);
+  return `<div class="dc-certprev" data-certprev>${html}</div><p class="dc-hint dc-center" data-certcount><i class="fas fa-circle-info"></i> ${esc(text)}</p>`;
+}
+function certPreview(d) {
+  const m = documentModel(d, api.settings());
+  const pages = m.blocks.filter(x => x.kind === 'cert');
+  const named = pages.filter(x => x.name).length;
+  return {
+    html: pages[0] ? certHTML(pages[0], m) : '',
+    text: named > 1 ? `عدد الشهادات: ${named} — شهادة مستقلة لكل اسم في الجدول (المعروضة هي الأولى)`
+      : named === 1 ? 'شهادة واحدة — أضف أسماء أخرى في الجدول لطباعة شهادة لكل اسم'
+        : 'اكتب الأسماء في الجدول التالي لتُطبع شهادة مستقلة لكل اسم، أو اتركه فارغاً لطباعة شهادة تُكتب باليد'
+  };
 }
 
 const autoClass = (item) => ['dc-auto', item.bold ? 'b' : '', item.underline ? 'u' : '', item.size === 'lg' ? 'lg' : '', `a-${item.align || 'justify'}`].filter(Boolean).join(' ');
 const nl2br = (s) => esc(s).replace(/\n/g, '<br>');
 
+/** عنوان قسم قابل للتعديل (فارغ = العنوان الأصلي) */
+function headingInput(item, d, ghost = '+ عنوان للقسم (اختياري)') {
+  const own = ((d.labels || {})[labelKey(item)]) || '';
+  const def = item.label || item.heading || '';
+  return `<input class="dc-hinput${def || own ? '' : ' ghost'}" data-bind="label.${item.kind}.${item.key}" value="${esc(own)}" placeholder="${esc(def || ghost)}" aria-label="عنوان القسم" title="اكتب لتغيير العنوان — امسحه للعودة إلى العنوان الأصلي">`;
+}
+const optNote = (item) => item.optional ? '<small class="dc-opt">اختياري — لا يظهر إذا تُرك فارغاً</small>' : '';
+const colsBtn = (key) => `<button class="dc-colsbtn${UI.cols[key] ? ' on' : ''}" data-action="dc-cols" data-key="${key}" aria-expanded="${!!UI.cols[key]}"><i class="fas fa-table-columns"></i> تخصيص الأعمدة</button>`;
+
 function blockHTML(t, d, item, i) {
-  if (item.kind === 'auto') return `<p class="${autoClass(item)}" data-auto="${i}" title="يُكتب تلقائياً من بيانات المستند">${nl2br(item.text(d))}</p>`;
+  if (item.kind === 'auto') return autoHTML(d, item, i);
   if (item.kind === 'text') {
     const v = (d.texts || {})[item.key] || '';
     if (item.plain) return `<textarea class="autogrow dc-textarea plain" rows="${item.rows || 6}" data-bind="texts.${item.key}" aria-label="${esc(item.label)}" placeholder="اكتب ${esc(item.label)} هنا...">${esc(v)}</textarea>`;
-    return `<div class="dc-textblock">
-      <label class="dc-texthead" for="dc-t-${item.key}">${esc(item.label)}${item.optional ? '<small>اختياري — لا يظهر في المستند إذا تُرك فارغاً</small>' : ''}</label>
-      <textarea id="dc-t-${item.key}" class="autogrow dc-textarea" rows="${item.rows || 2}" data-bind="texts.${item.key}" placeholder="اكتب ${esc(item.label)} هنا...">${esc(v)}</textarea>
+    const head = item.noHeading
+      ? `<label class="dc-texthint" for="dc-t-${item.key}">${esc(item.label)}${item.optional ? ' <small>(اختياري)</small>' : ''}</label>`
+      : `<div class="dc-headrow">${headingInput(item, d)}${optNote(item)}</div>`;
+    return `<div class="dc-textblock">${head}
+      <textarea id="dc-t-${item.key}" class="autogrow dc-textarea" rows="${item.rows || 2}" data-bind="texts.${item.key}" aria-label="${esc(item.label)}" placeholder="اكتب ${esc(item.label)} هنا...">${esc(v)}</textarea>
     </div>`;
   }
   if (item.kind === 'table') {
-    return (item.heading ? `<h4 class="dc-heading">${esc(item.heading)}</h4>` : '') + (narrow ? tableCardsHTML(t, d, item.key) : tableEditorHTML(t, d, item.key));
+    const head = t.certificate ? `<h4 class="dc-heading">${esc(item.heading || '')}</h4>` : headingInput(item, d, '+ عنوان للجدول (اختياري)');
+    return `<div class="dc-tblblock">
+      <div class="dc-tblhead">${head}${optNote(item)}${colsBtn(item.key)}</div>
+      ${UI.cols[item.key] ? colPanelHTML(t, d, item.key) : ''}
+      ${narrow ? tableCardsHTML(t, d, item.key) : tableEditorHTML(t, d, item.key)}
+    </div>`;
+  }
+  if (item.kind === 'form') return formHTML(d, item);
+  if (item.kind === 'list') {
+    const items = listItems(d, item.key);
+    return `<div class="dc-listblock">
+      ${item.noHeading ? '' : `<div class="dc-headrow">${headingInput(item, d)}</div>`}
+      ${listEditorHTML(items.length ? items : [''], { bind: `list.${item.key}`, data: `data-list="${item.key}"`, lead: item.lead, ordered: item.ordered !== false, add: item.lead ? `إضافة ${item.lead}` : 'إضافة بند' })}
+    </div>`;
   }
   return '';
 }
+
+/** فقرة تلقائية: تُكتب من البيانات، ويمكن تعديل نصها يدوياً أو حذفها من المستند */
+function autoHTML(d, item, i) {
+  const k = autoKey(item, i);
+  if (isAutoOverridden(item, i, d)) {
+    const v = d.autoTexts[k];
+    if (v === '') {
+      const preview = String(item.text(d) || '').replace(/\s+/g, ' ').slice(0, 70);
+      return `<div class="dc-hidden-block"><span><i class="fas fa-eye-slash"></i> فقرة محذوفة من المستند: «${esc(preview)}…»</span><button class="dc-link" data-action="dc-auto-reset" data-k="${k}"><i class="fas fa-rotate-left"></i> استعادتها</button></div>`;
+    }
+    return `<div class="dc-autoedit">
+      <textarea class="autogrow dc-textarea ${autoClass(item).replace('dc-auto', '')}" rows="2" data-bind="auto.${k}" aria-label="نص الفقرة">${esc(v)}</textarea>
+      <div class="dc-autoedit-bar"><small><i class="fas fa-pen"></i> نص معدَّل يدوياً — لم يعد يتغير مع بيانات المستند</small><button class="dc-link" data-action="dc-auto-reset" data-k="${k}"><i class="fas fa-rotate-left"></i> استعادة النص التلقائي</button></div>
+    </div>`;
+  }
+  return `<div class="dc-autowrap"><p class="${autoClass(item)}" data-auto="${i}" title="يُكتب تلقائياً من بيانات المستند">${nl2br(item.text(d))}</p>
+    <span class="dc-tools dc-auto-tools">
+      <button class="dc-tool" data-action="dc-auto-edit" data-i="${i}" title="تعديل نص الفقرة" aria-label="تعديل نص الفقرة"><i class="fas fa-pen"></i></button>
+      <button class="dc-tool danger" data-action="dc-auto-hide" data-i="${i}" title="حذف الفقرة من المستند" aria-label="حذف الفقرة من المستند"><i class="fas fa-eye-slash"></i></button>
+    </span></div>`;
+}
+
+/** استمارة: حقول بعنوان وقيمة (نص، تاريخ، اختيار واحد، اختيارات متعددة...) */
+function formHTML(d, item) {
+  const vals = ((d.forms || {})[item.key]) || {};
+  const fields = item.fields.map(f => {
+    const bind = `form.${item.key}.${f.key}`;
+    const v = vals[f.key] ?? '';
+    const id = `dcf-${item.key}-${f.key}`;
+    const opts = optionsOf(f, d);
+    let input;
+    if (f.type === 'choice') input = `<span class="dc-choices" role="radiogroup" aria-label="${esc(f.label)}">${opts.map(o => `<label><input type="radio" name="${id}" data-bind="${bind}" value="${esc(o)}" ${o === v ? 'checked' : ''}> ${esc(o)}</label>`).join('')}</span>`;
+    else if (f.type === 'checks') {
+      const set = Array.isArray(v) ? v : [];
+      input = `<span class="dc-choices" role="group" aria-label="${esc(f.label)}">${opts.map(o => `<label><input type="checkbox" data-dc-check="${bind}" value="${esc(o)}" ${set.includes(o) ? 'checked' : ''}> ${esc(o)}</label>`).join('')}</span>`;
+    } else if (f.type === 'select') input = `<select id="${id}" class="dc-fi" data-bind="${bind}"><option value=""></option>${opts.map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    else if (f.type === 'textarea') input = `<textarea id="${id}" class="autogrow dc-fi" rows="2" data-bind="${bind}">${esc(v)}</textarea>`;
+    else input = `<input id="${id}" class="dc-fi" type="${f.type === 'date' ? 'date' : f.type === 'time' ? 'time' : 'text'}"${f.type === 'number' ? ' inputmode="decimal"' : ''} data-bind="${bind}" value="${esc(v)}"${f.ltr ? ' dir="ltr"' : ''}>`;
+    const wide = f.wide || f.type === 'textarea' || f.type === 'checks' || item.cols === 1;
+    const label = f.type === 'choice' || f.type === 'checks' ? `<span class="dc-fl">${esc(f.label)}</span>` : `<label class="dc-fl" for="${id}">${esc(f.label)}</label>`;
+    return `<div class="dc-ff${wide ? ' wide' : ''}">${label}${input}</div>`;
+  }).join('');
+  return `<div class="dc-formblock"><div class="dc-headrow">${headingInput(item, d)}</div><div class="dc-form">${fields}</div></div>`;
+}
+
+/** محرر قائمة بنود (بنود القرار، جدول الأعمال، بنود الاتفاق...) */
+function listEditorHTML(items, { bind, data, lead, ordered, add }) {
+  const btn = (action, icon, title, i, cls = '') => `<button class="dc-tool ${cls}" data-action="${action}" ${data} data-i="${i}" title="${title}" aria-label="${title}"><i class="fas ${icon}"></i></button>`;
+  return `<div class="dc-listed">
+    ${items.map((v, i) => `<div class="dc-li">
+      <span class="dc-li-n">${lead ? `${esc(lead)} (${i + 1}):` : ordered ? `${i + 1}.` : '•'}</span>
+      <textarea class="autogrow" rows="1" data-bind="${bind}.${i}" aria-label="البند ${i + 1}" placeholder="اكتب البند هنا...">${esc(v)}</textarea>
+      <span class="dc-tools">${btn('dc-li-up', 'fa-arrow-up', 'تحريك لأعلى', i)}${btn('dc-li-down', 'fa-arrow-down', 'تحريك لأسفل', i)}${btn('dc-li-del', 'fa-xmark', 'حذف البند', i, 'danger')}</span>
+    </div>`).join('')}
+    <button class="dc-link" data-action="dc-li-add" ${data}><i class="fas fa-plus"></i> ${esc(add)}</button>
+  </div>`;
+}
+
+const XB_KINDS = { text: ['fa-paragraph', 'فقرة'], table: ['fa-table', 'جدول'], list: ['fa-list-ol', 'قائمة بنود'], pagebreak: ['fa-file-circle-plus', 'صفحة جديدة'] };
+const XB_ADDED = {
+  text: 'أُضيفت فقرة في آخر المستند', table: 'أُضيف جدول في آخر المستند — خصّص أعمدته من «تخصيص الأعمدة»',
+  list: 'أُضيفت قائمة بنود في آخر المستند', pagebreak: 'أُضيف فاصل صفحة — ما بعده يبدأ في صفحة جديدة'
+};
+
+/** قسم أضافه المستخدم */
+function xbHTML(t, d, xb, i, n) {
+  const [icon, name] = XB_KINDS[xb.kind] || XB_KINDS.text;
+  const b = (action, ic, title, extra = '', cls = '', disabled = false) => `<button class="dc-tool ${cls}" data-action="${action}" data-xb="${xb.id}" ${extra} title="${title}" aria-label="${title}" ${disabled ? 'disabled' : ''}><i class="fas ${ic}"></i></button>`;
+  const tools = `<span class="dc-tools on">${b('dc-xb-move', 'fa-arrow-up', 'تحريك لأعلى', 'data-dir="-1"', '', i === 0)}${b('dc-xb-move', 'fa-arrow-down', 'تحريك لأسفل', 'data-dir="1"', '', i === n - 1)}${b('dc-xb-del', 'fa-trash-can', 'حذف القسم', '', 'danger')}</span>`;
+  if (xb.kind === 'pagebreak') return `<div class="dc-xb dc-xb-break"><span><i class="fas ${icon}"></i> فاصل صفحة — ما بعده يبدأ في صفحة جديدة عند الطباعة وفي Word</span>${tools}</div>`;
+  let body = '';
+  if (xb.kind === 'text') body = `<textarea class="autogrow dc-textarea" rows="3" data-bind="xb.${xb.id}.text" placeholder="اكتب النص هنا..." aria-label="نص القسم">${esc(xb.text || '')}</textarea>`;
+  if (xb.kind === 'list') {
+    body = listEditorHTML(xb.items && xb.items.length ? xb.items : [''], { bind: `xbl.${xb.id}`, data: `data-xb="${xb.id}"`, ordered: !!xb.ordered, add: 'إضافة بند' })
+      + `<label class="dc-check-line sm"><input type="checkbox" data-dc-xbopt="${xb.id}|ordered" ${xb.ordered ? 'checked' : ''}><span>ترقيم البنود (1، 2، 3...)</span></label>`;
+  }
+  if (xb.kind === 'table') {
+    const key = 'x' + xb.id;
+    if (d.tables[key]) body = (UI.cols[key] ? colPanelHTML(t, d, key) : '') + (narrow ? tableCardsHTML(t, d, key) : tableEditorHTML(t, d, key));
+  }
+  return `<section class="dc-xb">
+    <div class="dc-xb-bar"><span class="dc-xb-kind"><i class="fas ${icon}"></i> قسم مضاف — ${name}</span>${xb.kind === 'table' ? colsBtn('x' + xb.id) : ''}${tools}</div>
+    <input class="dc-hinput" data-bind="xb.${xb.id}.title" value="${esc(xb.title || '')}" placeholder="عنوان القسم (اختياري)" aria-label="عنوان القسم">
+    ${body}
+  </section>`;
+}
+
+const addBarHTML = () => `<div class="dc-addbar" role="group" aria-label="إضافة قسم إلى المستند">
+    <span class="dc-addbar-title"><i class="fas fa-circle-plus"></i> إضافة إلى المستند</span>
+    <button class="dc-addbtn" data-action="dc-xb-add" data-kind="text"><i class="fas fa-paragraph"></i> فقرة</button>
+    <button class="dc-addbtn" data-action="dc-xb-add" data-kind="table"><i class="fas fa-table"></i> جدول</button>
+    <button class="dc-addbtn" data-action="dc-xb-add" data-kind="list"><i class="fas fa-list-ol"></i> قائمة بنود</button>
+    <button class="dc-addbtn" data-action="dc-xb-add" data-kind="pagebreak"><i class="fas fa-file-circle-plus"></i> صفحة جديدة</button>
+  </div>`;
+
+/* ---------- الجداول ---------- */
 
 const nf2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
@@ -427,33 +694,86 @@ const toolBtn = (action, icon, title, key, si = '', ri = '', cls = '', extra = '
 const rowTools = (key, si, ri) => `<span class="dc-tools">${toolBtn('dc-row-add', 'fa-plus', 'إضافة صف بعده', key, si, ri)}${toolBtn('dc-row-up', 'fa-arrow-up', 'تحريك لأعلى', key, si, ri)}${toolBtn('dc-row-down', 'fa-arrow-down', 'تحريك لأسفل', key, si, ri)}${toolBtn('dc-row-del', 'fa-xmark', 'حذف الصف', key, si, ri, 'danger')}</span>`;
 const secTools = (def, key, si) => `<span class="dc-tools">${toolBtn('dc-sec-up', 'fa-arrow-up', 'تحريك لأعلى', key, si)}${toolBtn('dc-sec-down', 'fa-arrow-down', 'تحريك لأسفل', key, si)}${toolBtn('dc-sec-del', 'fa-trash-can', `حذف ${def.sectionLabel}`, key, si, '', 'danger')}</span>`;
 
+const TYPE_NAMES = { text: 'نص', textarea: 'نص طويل', number: 'رقم', date: 'تاريخ', select: 'اختيار من قائمة', check: 'خانة ☐', sign: 'توقيع' };
+
 function cellInput(key, si, ri, col, src, computed, aria) {
   const bind = `cell.${key}.${si}.${ri}.${col.key}`;
   if (col.calc) return `<span class="dc-out" data-out="${key}|${si}|${ri}|${col.key}">${fmt(computed[col.key], col.money)}</span>`;
   if (col.type === 'sign') return '<span class="dc-signcell" aria-hidden="true"></span>';
   const v = src[col.key] ?? '';
   const a = `aria-label="${esc(aria)}"`;
+  if (col.type === 'check') return `<label class="dc-checkcell"><input type="checkbox" data-dc-cellcheck="${key}.${si}.${ri}.${col.key}" ${v ? 'checked' : ''} ${a}></label>`;
+  if (col.type === 'select') {
+    const opts = col.options || [];
+    const list = v && !opts.includes(v) ? [v, ...opts] : opts;
+    return `<select data-bind="${bind}" ${a}><option value=""></option>${list.map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+  }
   if (col.type === 'textarea') return `<textarea class="autogrow" rows="1" data-bind="${bind}" ${a}>${esc(v)}</textarea>`;
   if (col.type === 'number') return `<input type="text" inputmode="decimal" class="num" data-bind="${bind}" value="${esc(v)}" ${a}>`;
   if (col.type === 'date') return `<input type="date" data-bind="${bind}" value="${esc(v)}" title="${esc(dayDate(v))}" ${a}>`;
   return `<input type="text" data-bind="${bind}" value="${esc(v)}"${col.ltr ? ' dir="ltr" class="ltr"' : ''} ${a}>`;
 }
 
-function customHeadHTML(key, col, ci) {
-  return `<th class="dc-colhead"><input data-bind="col.${key}.${ci}.label" value="${esc(col.label)}" placeholder="عنوان العمود" aria-label="عنوان العمود ${ci + 1}">
-    <div><select data-dc-coltype="${key}.${ci}" aria-label="نوع العمود ${ci + 1}">${[['text', 'نص'], ['number', 'رقم + إجمالي'], ['sign', 'توقيع']].map(([v, l]) => `<option value="${v}" ${col.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    ${toolBtn('dc-col-del', 'fa-xmark', 'حذف العمود', key, '', '', 'danger', `data-ci="${ci}"`)}</div></th>`;
+const typeSelect = (key, col, cls = '') => `<select class="${cls}" data-dc-coltype="${key}|${col.key}" aria-label="نوع العمود ${esc(col.title || '')}">${FREE_TYPES.map(([v, l]) => `<option value="${v}" ${col.ftype === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+
+function customHeadHTML(key, col) {
+  return `<th class="dc-colhead"><input data-bind="colname.${key}.${col.key}" value="${esc(col.label)}" placeholder="عنوان العمود" aria-label="عنوان العمود">
+    <div>${typeSelect(key, col)}${toolBtn('dc-col-del', 'fa-xmark', 'حذف العمود', key, '', '', 'danger', `data-col="${col.key}"`)}</div></th>`;
 }
 
+/** لوحة تخصيص أعمدة جدول: إظهار/إخفاء، الاسم، النوع، العرض، الترتيب، أعمدة جديدة */
+function colPanelHTML(t, d, key) {
+  const data = d.tables[key] || {};
+  const c = computeTable(t, d, key);
+  const cols = c.ordered;
+  const hasTotals = c.all.some(x => x.total);
+  const widthSel = (col) => `<select class="input-field dc-colw" data-dc-colwidth="${key}|${col.key}" aria-label="عرض العمود ${esc(col.title)}" title="عرض العمود">${WIDTHS.map(([v, l]) => `<option value="${v}" ${col.widthKey === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const list = cols.map((col, i) => {
+    const own = col.free || col.extra;
+    const value = own ? col.label : (((data.cfg || {})[col.key] || {}).label || '');
+    const placeholder = own ? 'عنوان العمود' : (typeof col.baseLabel === 'function' ? col.title : col.baseLabel);
+    const mv = (dir, ic, title, dis) => `<button class="dc-tool" data-action="dc-col-move" data-key="${key}" data-col="${col.key}" data-dir="${dir}" title="${title}" aria-label="${title}" ${dis ? 'disabled' : ''}><i class="fas ${ic}"></i></button>`;
+    return `<div class="dc-colrow${col.hidden ? ' off' : ''}">
+      <label class="dc-eye" title="${col.hidden ? 'العمود مخفي — اضغط لإظهاره' : 'العمود ظاهر — اضغط لإخفائه'}"><input type="checkbox" data-dc-colshow="${key}|${col.key}" ${col.hidden ? '' : 'checked'} aria-label="إظهار العمود ${esc(col.title)}"><i class="fas ${col.hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></label>
+      <input class="input-field dc-coln" data-bind="colname.${key}.${col.key}" value="${esc(value)}" placeholder="${esc(placeholder)}" aria-label="اسم العمود">
+      ${own ? typeSelect(key, col, 'input-field dc-colt') : `<span class="dc-colkind">${col.calc ? '<i class="fas fa-calculator"></i> محسوب' : TYPE_NAMES[col.type] || 'نص'}</span>`}
+      ${widthSel(col)}
+      <span class="dc-colbtns">${mv(-1, 'fa-arrow-up', 'تقديم العمود', i === 0)}${mv(1, 'fa-arrow-down', 'تأخير العمود', i === cols.length - 1)}${own ? `<button class="dc-tool danger" data-action="dc-col-del" data-key="${key}" data-col="${col.key}" title="حذف العمود" aria-label="حذف العمود"><i class="fas fa-trash-can"></i></button>` : ''}</span>
+    </div>`;
+  }).join('');
+  return `<div class="dc-colpanel">
+    <div class="dc-colpanel-head"><b><i class="fas fa-table-columns"></i> أعمدة الجدول</b><span>الترتيب من اليمين إلى اليسار</span><button class="dc-tool" data-action="dc-cols" data-key="${key}" title="إغلاق" aria-label="إغلاق لوحة الأعمدة"><i class="fas fa-xmark"></i></button></div>
+    <div class="dc-colrows">${list || '<p class="dc-hint">لا توجد أعمدة بعد.</p>'}</div>
+    <div class="dc-colpanel-foot">
+      <button class="dc-link" data-action="dc-col-add" data-key="${key}"><i class="fas fa-plus"></i> عمود جديد</button>
+      <span class="dc-colopts">
+        <label><input type="checkbox" data-dc-tblopt="${key}|numbered" ${c.numbered ? 'checked' : ''}> ترقيم الصفوف (م)</label>
+        ${hasTotals ? `<label><input type="checkbox" data-dc-tblopt="${key}|totals" ${c.totals ? 'checked' : ''}> صفوف الإجمالي</label>` : ''}
+        <label><input type="checkbox" data-dc-tblopt="${key}|keepBlank" ${c.keepBlank ? 'checked' : ''}> طباعة الصفوف الفارغة <small>(للكتابة باليد)</small></label>
+      </span>
+    </div>
+    <p class="dc-hint"><i class="fas fa-circle-info"></i> العمود المخفي لا يظهر في المستند ولا في Word و Excel، وتبقى بياناته محفوظة. الأعمدة الجديدة من نوع «مبلغ» أو «عدد» لها إجمالي تلقائي.</p>
+  </div>`;
+}
+
+const colWidthPx = (col) => col.widthKey ? Math.round(col.width * 112)
+  : col.type === 'textarea' ? 230 : col.type === 'date' ? 150 : col.type === 'sign' ? 90 : col.type === 'check' ? 76 : col.type === 'select' ? 124 : Math.round((col.width || 1) * 112);
+
 function tableEditorHTML(t, d, key) {
-  const def = t.tables[key];
+  const def = tableDefOf(t, key);
   const data = d.tables[key];
+  const free = isFreeTable(t, key);
   const c = computeTable(t, d, key);
   const cols = c.cols;
-  const numbered = !!def.numbered;
+  if (!cols.length) {
+    return `<div class="dc-empty-tbl"><i class="fas fa-table-columns"></i> ${free ? 'لا توجد أعمدة في الجدول بعد' : 'كل أعمدة الجدول مخفية'} —
+      <button class="dc-link" data-action="${free ? 'dc-col-add' : 'dc-cols'}" data-key="${key}">${free ? 'إضافة عمود' : 'تخصيص الأعمدة'}</button></div>`;
+  }
+  const numbered = c.numbered;
   const span = cols.length + (numbered ? 1 : 0) + 1;
-  const head = cols.map((col, ci) => t.custom ? customHeadHTML(key, col, ci)
-    : `<th${col.calc ? ' class="calc" title="يُحسب تلقائياً"' : ''}>${esc(labelOf(col, c.p))}${col.calc ? ' <i class="fas fa-calculator" aria-hidden="true"></i>' : ''}</th>`).join('');
+  const hasTotal = cols.some(x => x.total);
+  const head = cols.map(col => free ? customHeadHTML(key, col)
+    : `<th${col.calc ? ' class="calc" title="يُحسب تلقائياً"' : ''}><span data-colhead="${key}|${col.key}">${esc(col.title)}</span>${col.calc ? ' <i class="fas fa-calculator" aria-hidden="true"></i>' : ''}</th>`).join('');
   let n = 0;
   const body = c.sections.map((s, si) => {
     const secRow = def.sectioned ? `<tr class="dc-secrow"><td colspan="${span}"><div class="dc-secbar">
@@ -463,47 +783,44 @@ function tableEditorHTML(t, d, key) {
     const rowsHTML = s.rows.map((r, ri) => {
       n += 1;
       const src = data.sections[si].rows[ri] || {};
-      return `<tr class="dc-row${ri % 2 ? ' odd' : ''}">${numbered ? `<td class="dc-n">${n}</td>` : ''}${cols.map(col => `<td class="${[col.calc ? 'calc' : '', col.strong ? 'strong' : ''].join(' ').trim()}">${cellInput(key, si, ri, col, src, r, `${labelOf(col, c.p)} — صف ${n}`)}</td>`).join('')}
+      return `<tr class="dc-row${ri % 2 ? ' odd' : ''}">${numbered ? `<td class="dc-n">${n}</td>` : ''}${cols.map(col => `<td class="${[col.calc ? 'calc' : '', col.strong ? 'strong' : '', col.type === 'check' ? 'chk' : ''].join(' ').trim()}">${cellInput(key, si, ri, col, src, r, `${col.title} — صف ${n}`)}</td>`).join('')}
         <td class="dc-rowtools">${rowTools(key, si, ri)}</td></tr>`;
     }).join('');
     const addRow = `<tr class="dc-addrow"><td colspan="${span}"><button class="dc-link" data-action="dc-row-add" data-key="${key}" data-si="${si}" data-ri="${s.rows.length - 1}"><i class="fas fa-plus"></i> إضافة صف${def.sectioned && s.title ? ' في «' + esc(s.title) + '»' : ''}</button></td></tr>`;
-    const sub = def.sectionTotals && cols.some(x => x.total) ? totalsRowHTML(cols, numbered, `الإجمالي (${si + 1})${s.title ? ' — ' + s.title : ''}`, (k) => `data-sub="${key}|${si}|${k}"`, s.sub, 'sub') : '';
+    const sub = def.sectionTotals && data.totals !== false && hasTotal ? totalsRowHTML(cols, numbered, `الإجمالي (${si + 1})${s.title ? ' — ' + s.title : ''}`, (k) => `data-sub="${key}|${si}|${k}"`, s.sub, 'sub') : '';
     return secRow + rowsHTML + addRow + sub;
   }).join('');
-  const grand = def.totals && cols.some(x => x.total) ? totalsRowHTML(cols, numbered, def.totalLabel || 'الإجمالي', (k) => `data-grand="${key}|${k}"`, c.grand, 'grand') : '';
-  const summary = (def.summary || []).map((sm, i) => {
-    const vi = cols.findIndex(x => x.total);
-    return `<tr class="dc-total grand"><td colspan="${vi + (numbered ? 1 : 0)}" data-sumlabel="${key}|${i}">${esc(sm.label(c.p))}</td><td data-sum="${key}|${i}">${fmt(c.summary[i], true)}</td>${cols.length - vi - 1 > 0 ? `<td colspan="${cols.length - vi - 1}"></td>` : ''}<td class="dc-rowtools"></td></tr>`;
-  }).join('');
-  const width = (col) => col.type === 'textarea' ? 230 : col.type === 'date' ? 150 : col.type === 'sign' ? 90 : Math.round((col.width || 1) * 112);
+  const grand = c.totals && hasTotal ? totalsRowHTML(cols, numbered, def.totalLabel || 'الإجمالي', (k) => `data-grand="${key}|${k}"`, c.grand, 'grand') : '';
+  const vi = cols.findIndex(x => x.total && !x.extra);
+  const summary = c.totals && vi >= 0 ? (def.summary || []).map((sm, i) => {
+    const lead = vi + (numbered ? 1 : 0);
+    return `<tr class="dc-total grand">${lead ? `<td colspan="${lead}" data-sumlabel="${key}|${i}">${esc(sm.label(c.p))}</td>` : ''}<td data-sum="${key}|${i}">${fmt(c.summary[i], true)}</td>${cols.length - vi - 1 > 0 ? `<td colspan="${cols.length - vi - 1}"></td>` : ''}<td class="dc-rowtools"></td></tr>`;
+  }).join('') : '';
   return `<div class="dc-tablewrap"><table class="dc-table${numbered ? ' pin' : ''}">
-      <colgroup>${numbered ? '<col style="width:40px">' : ''}${cols.map(col => `<col style="width:${width(col)}px">`).join('')}<col style="width:${t.custom ? 96 : 120}px"></colgroup>
-      <thead><tr>${numbered ? '<th>م</th>' : ''}${head}<th class="dc-th-tools">${t.custom ? `<button class="dc-addcol" data-action="dc-col-add" data-key="${key}"><i class="fas fa-plus"></i> عمود</button>` : ''}</th></tr></thead>
+      <colgroup>${numbered ? '<col style="width:40px">' : ''}${cols.map(col => `<col style="width:${colWidthPx(col)}px">`).join('')}<col style="width:${free ? 96 : 120}px"></colgroup>
+      <thead><tr>${numbered ? '<th>م</th>' : ''}${head}<th class="dc-th-tools">${free ? `<button class="dc-addcol" data-action="dc-col-add" data-key="${key}"><i class="fas fa-plus"></i> عمود</button>` : ''}</th></tr></thead>
       <tbody>${body}${grand}${summary}</tbody></table></div>
     ${def.sectioned ? `<button class="dc-addsec" data-action="dc-sec-add" data-key="${key}"><i class="fas fa-layer-group"></i> إضافة ${esc(def.sectionLabel)}</button>` : ''}`;
 }
 
 function totalsRowHTML(cols, numbered, label, attr, values, cls) {
   const first = cols.findIndex(c => c.total);
-  return `<tr class="dc-total ${cls}"><td colspan="${first + (numbered ? 1 : 0)}">${esc(label)}</td>${cols.slice(first).map(c => c.total ? `<td ${attr(c.key)}>${fmt(values[c.key], c.money)}</td>` : '<td></td>').join('')}<td class="dc-rowtools"></td></tr>`;
+  const lead = first + (numbered ? 1 : 0);
+  return `<tr class="dc-total ${cls}">${lead ? `<td colspan="${lead}">${esc(label)}</td>` : ''}${cols.slice(first).map(c => c.total ? `<td ${attr(c.key)}>${fmt(values[c.key], c.money)}</td>` : '<td></td>').join('')}<td class="dc-rowtools"></td></tr>`;
 }
 
 /** الجداول على الهاتف: كل صف بطاقة */
 function tableCardsHTML(t, d, key) {
-  const def = t.tables[key];
+  const def = tableDefOf(t, key);
   const data = d.tables[key];
   const c = computeTable(t, d, key);
   const cols = c.cols;
+  if (!cols.length) return tableEditorHTML(t, d, key);
   const inputs = cols.filter(col => !col.calc && col.type !== 'sign');
   const calcs = cols.filter(col => col.calc);
   const totals = cols.filter(col => col.total);
-  const totalsHTML = (label, values, attr, cls) => `<div class="dc-mtotal ${cls}"><b>${esc(label)}</b>${totals.map(col => `<span><small>${esc(labelOf(col, c.p))}</small><b ${attr(col.key)}>${fmt(values[col.key], col.money)}</b></span>`).join('')}</div>`;
+  const totalsHTML = (label, values, attr, cls) => `<div class="dc-mtotal ${cls}"><b>${esc(label)}</b>${totals.map(col => `<span><small>${esc(col.title)}</small><b ${attr(col.key)}>${fmt(values[col.key], col.money)}</b></span>`).join('')}</div>`;
   let n = 0;
-  const colman = t.custom ? `<div class="dc-colman"><b><i class="fas fa-table-columns"></i> أعمدة الجدول</b>
-      ${cols.map((col, ci) => `<div class="dc-colman-row"><input class="input-field" data-bind="col.${key}.${ci}.label" value="${esc(col.label)}" placeholder="عنوان العمود" aria-label="عنوان العمود ${ci + 1}">
-        <select class="input-field" data-dc-coltype="${key}.${ci}" aria-label="نوع العمود ${ci + 1}">${[['text', 'نص'], ['number', 'رقم'], ['sign', 'توقيع']].map(([v, l]) => `<option value="${v}" ${col.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        ${toolBtn('dc-col-del', 'fa-xmark', 'حذف العمود', key, '', '', 'danger', `data-ci="${ci}"`)}</div>`).join('')}
-      <button class="dc-link" data-action="dc-col-add" data-key="${key}"><i class="fas fa-plus"></i> إضافة عمود</button></div>` : '';
   const body = c.sections.map((s, si) => {
     const sec = def.sectioned ? `<div class="dc-msec"><span class="dc-secno">${esc(def.sectionLabel)} ${si + 1}</span>
         <input data-bind="sec.${key}.${si}" value="${esc(data.sections[si].title)}" placeholder="${esc(def.sectionPlaceholder || def.sectionLabel)}" aria-label="عنوان ${esc(def.sectionLabel)} ${si + 1}">${secTools(def, key, si)}</div>` : '';
@@ -511,18 +828,18 @@ function tableCardsHTML(t, d, key) {
       n += 1;
       const src = data.sections[si].rows[ri] || {};
       return `<div class="dc-mcard">
-        <div class="dc-mcard-head"><span class="dc-mcard-n">${def.numbered ? n : `صف ${n}`}</span>${rowTools(key, si, ri)}</div>
-        <div class="dc-mfields">${inputs.map(col => `<label class="dc-mf${col.type === 'textarea' || (col.width || 1) >= 2 ? ' full' : ''}"><span>${esc(labelOf(col, c.p))}</span>${cellInput(key, si, ri, col, src, r, `${labelOf(col, c.p)} — صف ${n}`)}</label>`).join('')}</div>
-        ${calcs.length ? `<div class="dc-mcalc">${calcs.map(col => `<span class="${col.strong ? 'strong' : ''}"><small>${esc(labelOf(col, c.p))}</small><b data-out="${key}|${si}|${ri}|${col.key}">${fmt(r[col.key], col.money)}</b></span>`).join('')}</div>` : ''}
+        <div class="dc-mcard-head"><span class="dc-mcard-n">${c.numbered ? n : `صف ${n}`}</span>${rowTools(key, si, ri)}</div>
+        <div class="dc-mfields">${inputs.map(col => `<label class="dc-mf${col.type === 'textarea' || (col.width || 1) >= 2 ? ' full' : ''}${col.type === 'check' ? ' chk' : ''}"><span data-colhead="${key}|${col.key}">${esc(col.title)}</span>${cellInput(key, si, ri, col, src, r, `${col.title} — صف ${n}`)}</label>`).join('')}</div>
+        ${calcs.length ? `<div class="dc-mcalc">${calcs.map(col => `<span class="${col.strong ? 'strong' : ''}"><small data-colhead="${key}|${col.key}">${esc(col.title)}</small><b data-out="${key}|${si}|${ri}|${col.key}">${fmt(r[col.key], col.money)}</b></span>`).join('')}</div>` : ''}
       </div>`;
     }).join('');
     const add = `<button class="dc-link dc-madd" data-action="dc-row-add" data-key="${key}" data-si="${si}" data-ri="${s.rows.length - 1}"><i class="fas fa-plus"></i> إضافة صف${def.sectioned && s.title ? ' في «' + esc(s.title) + '»' : ''}</button>`;
-    const sub = def.sectionTotals && totals.length ? totalsHTML(`الإجمالي (${si + 1})${s.title ? ' — ' + s.title : ''}`, s.sub, (k) => `data-sub="${key}|${si}|${k}"`, 'sub') : '';
+    const sub = def.sectionTotals && data.totals !== false && totals.length ? totalsHTML(`الإجمالي (${si + 1})${s.title ? ' — ' + s.title : ''}`, s.sub, (k) => `data-sub="${key}|${si}|${k}"`, 'sub') : '';
     return sec + cards + add + sub;
   }).join('');
-  const grand = def.totals && totals.length ? totalsHTML(def.totalLabel || 'الإجمالي', c.grand, (k) => `data-grand="${key}|${k}"`, 'grand') : '';
-  const summary = (def.summary || []).map((sm, i) => `<div class="dc-mtotal grand"><b data-sumlabel="${key}|${i}">${esc(sm.label(c.p))}</b><span><b data-sum="${key}|${i}">${fmt(c.summary[i], true)}</b></span></div>`).join('');
-  return `${colman}<div class="dc-mlist">${body}${grand}${summary}</div>
+  const grand = c.totals && totals.length ? totalsHTML(def.totalLabel || 'الإجمالي', c.grand, (k) => `data-grand="${key}|${k}"`, 'grand') : '';
+  const summary = c.totals && cols.some(x => x.total && !x.extra) ? (def.summary || []).map((sm, i) => `<div class="dc-mtotal grand"><b data-sumlabel="${key}|${i}">${esc(sm.label(c.p))}</b><span><b data-sum="${key}|${i}">${fmt(c.summary[i], true)}</b></span></div>`).join('') : '';
+  return `<div class="dc-mlist">${body}${grand}${summary}</div>
     ${def.sectioned ? `<button class="dc-addsec" data-action="dc-sec-add" data-key="${key}"><i class="fas fa-layer-group"></i> إضافة ${esc(def.sectionLabel)}</button>` : ''}`;
 }
 
@@ -537,8 +854,8 @@ function previewHTML(d) {
 /** تصغير الورقة لتناسب عرض الشاشة */
 function fitPreview() {
   if (!mounted()) return;
-  const sheet = host.querySelector('.dc-sheet');
   const box = host.querySelector('.dc-preview');
+  const sheet = host.querySelector('.dc-sheet');
   if (!sheet || !box) return;
   sheet.style.zoom = '';
   const avail = box.clientWidth - 24;
@@ -550,17 +867,45 @@ function fitPreview() {
    الكتابة في المستند
    ========================================================= */
 
+const obj = (d, k) => (d[k] = d[k] && typeof d[k] === 'object' && !Array.isArray(d[k]) ? d[k] : {});
+
+/** الكائن الذي يحمل إعدادات عمود (الإخفاء، العرض، النوع) */
+function colSpec(d, key, colKey) {
+  const tb = d.tables[key];
+  if (!tb) return null;
+  if (isFreeTable(tplOf(d), key)) return (tb.columns || []).find(x => x.key === colKey) || null;
+  const x = (tb.extra || []).find(c => c.key === colKey);
+  if (x) return x;
+  tb.cfg = tb.cfg || {};
+  return (tb.cfg[colKey] = tb.cfg[colKey] || {});
+}
+
 function setByBind(d, bind, value) {
   const parts = bind.split('.');
   const kind = parts[0];
   if (kind === 'title' || kind === 'subtitle' || kind === 'date' || kind === 'ref') d[kind] = value;
-  else if (kind === 'meta') d.meta[parts[1]] = value;
-  else if (kind === 'params') d.params[parts[1]] = value;
-  else if (kind === 'texts') { d.texts = d.texts || {}; d.texts[parts[1]] = value; }
+  else if (kind === 'meta') obj(d, 'meta')[parts[1]] = value;
+  else if (kind === 'params') obj(d, 'params')[parts[1]] = value;
+  else if (kind === 'texts') obj(d, 'texts')[parts[1]] = value;
+  else if (kind === 'tpl') obj(d, 'tpl')[parts[1]] = value;
+  else if (kind === 'label') {
+    const k = parts.slice(1).join('.');
+    if (String(value).trim()) obj(d, 'labels')[k] = value; else if (d.labels) delete d.labels[k];
+  } else if (kind === 'auto') obj(d, 'autoTexts')[parts[1]] = value;
+  else if (kind === 'form') { const f = obj(d, 'forms'); f[parts[1]] = f[parts[1]] || {}; f[parts[1]][parts[2]] = value; }
+  else if (kind === 'list') { const l = obj(d, 'lists'); l[parts[1]] = Array.isArray(l[parts[1]]) ? l[parts[1]] : []; l[parts[1]][+parts[2]] = value; }
+  else if (kind === 'xb') { const xb = xbById(d, parts[1]); if (xb) xb[parts[2]] = value; }
+  else if (kind === 'xbl') { const xb = xbById(d, parts[1]); if (xb) { xb.items = xb.items || []; xb.items[+parts[2]] = value; } }
+  else if (kind === 'xm') { const x = (d.extraMeta || [])[+parts[1]]; if (x) x[parts[2]] = value; }
   else if (kind === 'sig') d.signatures[+parts[1]][parts[2]] = value;
   else if (kind === 'sec') d.tables[parts[1]].sections[+parts[2]].title = value;
-  else if (kind === 'col') d.tables[parts[1]].columns[+parts[2]].label = value;
-  else if (kind === 'cell') {
+  else if (kind === 'colname') {
+    const [, key, colKey] = parts;
+    const own = isFreeTable(tplOf(d), key) || ((d.tables[key] || {}).extra || []).some(c => c.key === colKey);
+    const s = colSpec(d, key, colKey);
+    if (!s) return;
+    if (own || String(value).trim()) s.label = value; else delete s.label;
+  } else if (kind === 'cell') {
     const [, key, si, ri, col] = parts;
     d.tables[key].sections[+si].rows[+ri][col] = value;
   }
@@ -591,6 +936,30 @@ function redo() {
   renderEditorKeepScroll();
 }
 
+/** تحديث عناوين الأعمدة وعناوين الإجماليات لحظياً (بعد تغيير اسم عمود أو بيانات تظهر في العناوين) */
+function refreshHeads() {
+  const d = UI.doc;
+  const t = tplOf(d);
+  const cache = {};
+  const tableOf = (key) => (cache[key] = cache[key] || computeTable(t, d, key));
+  const colOf = (key, colKey) => d.tables[key] ? tableOf(key).all.find(c => c.key === colKey) : null;
+  host.querySelectorAll('[data-colhead]').forEach(el => {
+    const col = colOf(...el.dataset.colhead.split('|'));
+    if (col) el.textContent = col.title;
+  });
+  host.querySelectorAll('[data-sumlabel]').forEach(el => {
+    const [key, i] = el.dataset.sumlabel.split('|');
+    const sm = d.tables[key] ? (tableOf(key).def.summary || [])[+i] : null;
+    if (sm) el.textContent = sm.label(tableOf(key).p);
+  });
+  // أسماء الأعمدة التي تُكتب من بيانات المستند (مثل أسماء الموردين) في لوحة الأعمدة
+  host.querySelectorAll('.dc-coln[data-bind^="colname."]').forEach(el => {
+    const [, key, colKey] = el.dataset.bind.split('.');
+    const col = colOf(key, colKey);
+    if (col && typeof col.baseLabel === 'function') el.placeholder = col.title;
+  });
+}
+
 function onInput(e) {
   const el = e.target;
   if (!el.dataset) return;
@@ -603,6 +972,7 @@ function onInput(e) {
     return;
   }
   if (UI.mode !== 'edit' || !mounted() || !host.contains(el) || !el.dataset.bind) return;
+  if (el.type === 'radio' && !el.checked) return;
   const bind = el.dataset.bind;
   // كل دفعة كتابة في حقل واحد = خطوة تراجع واحدة
   const now = Date.now();
@@ -611,6 +981,8 @@ function onInput(e) {
   setByBind(UI.doc, bind, el.value);
   if (el.tagName === 'TEXTAREA') autoGrow(el);
   if (el.type === 'date' && bind.startsWith('cell.')) el.title = dayDate(el.value);
+  if (bind.startsWith('colname.')) host.querySelectorAll(`[data-bind="${CSS.escape(bind)}"]`).forEach(x => { if (x !== el) x.value = el.value; });
+  if (bind.startsWith('colname.') || bind.startsWith('meta.') || bind.startsWith('params.')) refreshHeads();
   touched();
   refreshOutputs();
 }
@@ -618,15 +990,57 @@ function onInput(e) {
 function onChange(e) {
   const el = e.target;
   if (el.dataset && el.dataset.dcFilter && el.tagName === 'SELECT') { UI[el.dataset.dcFilter] = el.value; renderList(); return; }
-  if (UI.mode !== 'edit' || !mounted() || !host.contains(el)) return;
-  if (el.dataset.dcColtype) {
-    const [key, ci] = el.dataset.dcColtype.split('.');
+  if (UI.mode !== 'edit' || !mounted() || !host.contains(el) || !el.dataset) return;
+  const ds = el.dataset;
+  const t = tplOf(UI.doc);
+  if (ds.dcCellcheck) {
+    const [key, si, ri, col] = ds.dcCellcheck.split('.');
     pushUndo();
-    UI.doc.tables[key].columns[+ci].type = el.value;
-    touched(); renderEditorKeepScroll(); return;
+    const row = UI.doc.tables[key].sections[+si].rows[+ri];
+    if (el.checked) row[col] = true; else delete row[col];
+    touched(); refreshOutputs(); return;
   }
-  // الإعدادات تغيّر عناوين الأعمدة (مثل نسبة التأمينات) فيُعاد الرسم
-  if (el.dataset.bind && el.dataset.bind.startsWith('params.')) renderEditorKeepScroll();
+  if (ds.dcCheck) {
+    const [, key, f] = ds.dcCheck.split('.');
+    pushUndo();
+    const forms = obj(UI.doc, 'forms');
+    forms[key] = forms[key] || {};
+    const set = new Set(Array.isArray(forms[key][f]) ? forms[key][f] : []);
+    if (el.checked) set.add(el.value); else set.delete(el.value);
+    forms[key][f] = [...set];
+    touched(); refreshOutputs(); return;
+  }
+  if (ds.dcColshow) {
+    const [key, colKey] = ds.dcColshow.split('|');
+    if (!el.checked && columnsOf(t, UI.doc, key).length <= 1) {
+      el.checked = true;
+      api.toast('يجب أن يبقى عمود واحد ظاهر على الأقل', 'warning');
+      return;
+    }
+    structural((d) => { const s = colSpec(d, key, colKey); if (!s) return; if (el.checked) delete s.hidden; else s.hidden = true; });
+    return;
+  }
+  if (ds.dcColwidth) {
+    const [key, colKey] = ds.dcColwidth.split('|');
+    structural((d) => { const s = colSpec(d, key, colKey); if (!s) return; if (el.value) s.width = el.value; else delete s.width; });
+    return;
+  }
+  if (ds.dcColtype) {
+    const [key, colKey] = ds.dcColtype.split('|');
+    structural((d) => { const s = colSpec(d, key, colKey); if (s) s.type = el.value; });
+    return;
+  }
+  if (ds.dcTblopt) {
+    const [key, opt] = ds.dcTblopt.split('|');
+    structural((d) => { d.tables[key][opt] = el.checked; });
+    return;
+  }
+  if (ds.dcXbopt) {
+    const [id, opt] = ds.dcXbopt.split('|');
+    structural((d) => { const xb = xbById(d, id); if (xb) xb[opt] = el.checked; });
+    return;
+  }
+  if (ds.dcStyle === 'letterhead') setStyle('letterhead', el.checked ? '1' : '0');
 }
 
 function onToggle(e) {
@@ -653,9 +1067,23 @@ function onKeyDown(e) {
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
     if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); return; }
   }
-  if (e.key === 'Enter' && !e.isComposing && el.tagName === 'INPUT' && el.dataset.bind && el.dataset.bind.startsWith('cell.')) {
+  if (e.key !== 'Enter' || e.isComposing || !el.dataset || !el.dataset.bind) return;
+  const bind = el.dataset.bind;
+  if (el.tagName === 'INPUT' && bind.startsWith('cell.')) {
     e.preventDefault();
-    moveVertical(el.dataset.bind, e.shiftKey ? -1 : 1);
+    moveVertical(bind, e.shiftKey ? -1 : 1);
+    return;
+  }
+  // في القوائم: Enter بند جديد بعد الحالي (و Shift+Enter سطر جديد داخل البند)
+  if (el.tagName === 'TEXTAREA' && !e.shiftKey && (bind.startsWith('list.') || bind.startsWith('xbl.'))) {
+    e.preventDefault();
+    const [kind, ref, i] = bind.split('.');
+    const at = +i + 1;
+    structural((d) => {
+      const arr = kind === 'list' ? listRef(d, { list: ref }) : listRef(d, { xb: ref });
+      if (arr) arr.splice(at, 0, '');
+    });
+    focusEnd(`${kind}.${ref}.${at}`);
   }
 }
 
@@ -679,7 +1107,16 @@ function focusBind(bind) {
   const el = host && host.querySelector(`[data-bind="${CSS.escape(bind)}"]`);
   if (!el) return;
   el.focus();
-  if (el.select && el.type !== 'date') el.select();
+  if (el.select && el.type !== 'date' && el.tagName !== 'SELECT') el.select();
+  el.scrollIntoView({ block: 'nearest' });
+}
+
+/** التركيز في حقل مع وضع المؤشر في آخره (للنصوص الطويلة) */
+function focusEnd(bind) {
+  const el = host && host.querySelector(`[data-bind="${CSS.escape(bind)}"]`);
+  if (!el) return;
+  el.focus();
+  try { el.setSelectionRange(el.value.length, el.value.length); } catch (er) { /* */ }
   el.scrollIntoView({ block: 'nearest' });
 }
 
@@ -738,6 +1175,7 @@ function pastedValue(v, col) {
     return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
   }
   if (col.type === 'number') return s.replace(/[^\d.,٠-٩٫٬-]/g, '');
+  if (col.type === 'check') return /^(1|true|نعم|✓|✔|☑|x)$/i.test(s) ? true : '';
   return s;
 }
 
@@ -745,9 +1183,10 @@ function pastedValue(v, col) {
 function refreshOutputs() {
   const d = UI.doc;
   const t = tplOf(d);
-  Object.keys(t.tables).forEach(key => {
+  tableKeysOf(t, d).forEach(key => {
+    if (!d.tables[key]) return;
     const c = computeTable(t, d, key);
-    const moneyOf = Object.fromEntries(c.cols.map(col => [col.key, !!col.money]));
+    const moneyOf = Object.fromEntries(c.all.map(col => [col.key, !!col.money]));
     c.sections.forEach((s, si) => {
       s.rows.forEach((r, ri) => c.cols.filter(col => col.calc).forEach(col => {
         const el = host.querySelector(`[data-out="${key}|${si}|${ri}|${col.key}"]`);
@@ -758,13 +1197,27 @@ function refreshOutputs() {
     Object.keys(c.grand).forEach(k => { const el = host.querySelector(`[data-grand="${key}|${k}"]`); if (el) el.textContent = fmt(c.grand[k], moneyOf[k]); });
     c.summary.forEach((v, i) => { const el = host.querySelector(`[data-sum="${key}|${i}"]`); if (el) el.textContent = fmt(v, true); });
   });
-  t.layout.forEach((item, i) => { if (item.kind === 'auto') { const el = host.querySelector(`[data-auto="${i}"]`); if (el) el.innerHTML = nl2br(item.text(d)); } });
+  t.layout.forEach((item, i) => {
+    if (item.kind !== 'auto' || isAutoOverridden(item, i, d)) return;
+    const el = host.querySelector(`[data-auto="${i}"]`);
+    if (el) el.innerHTML = nl2br(item.text(d));
+  });
   const ti = host.querySelector('[data-bind="title"]'); if (ti) ti.placeholder = t.autoTitle(d);
   const st = host.querySelector('[data-bind="subtitle"]'); if (st) st.placeholder = (t.autoSubtitle && t.autoSubtitle(d)) || 'عنوان فرعي (اختياري)';
-  const bt = $('dc-bar-title'); if (bt) bt.textContent = titleOf(t, d);
-  const dl = host.querySelector('[data-docline]'); if (dl) dl.innerHTML = doclineHTML({ ref: d.ref, date: shortDate(d.date || '') });
+  const bt = $('dc-bar-title'); if (bt) bt.textContent = barTitle(t, d);
+  const dl = host.querySelector('[data-docline]'); if (dl && !t.certificate) dl.innerHTML = doclineHTML({ ref: d.ref, date: shortDate(d.date || '') });
   const fl = host.querySelector('[data-footlines]'); if (fl) fl.innerHTML = footerLines(d).map(l => `<p class="dc-foot">${esc(l)}</p>`).join('');
+  const xm = host.querySelector('[data-extrameta]'); if (xm) xm.innerHTML = extraMetaLineHTML(d);
   const sm = host.querySelector('[data-summary]'); if (sm) sm.innerHTML = summaryHTML(t, d);
+  host.querySelectorAll('.dc-sign-name').forEach((el, i) => { const s = (d.signatures || [])[i]; if (s) el.placeholder = signPlaceholder(s, d); });
+  if (t.certificate) {
+    const cp = host.querySelector('[data-certprev]');
+    if (cp) {
+      const { html, text } = certPreview(d);
+      cp.innerHTML = html;
+      const cc = host.querySelector('[data-certcount]'); if (cc) cc.innerHTML = `<i class="fas fa-circle-info"></i> ${esc(text)}`;
+    }
+  }
   if (UI.view === 'preview') {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(() => { const stage = host && host.querySelector('.dc-stage'); if (stage && UI.view === 'preview') { stage.innerHTML = previewHTML(UI.doc); fitPreview(); } }, 250);
@@ -801,7 +1254,7 @@ async function save() {
   UI.id = id;
   UI.dirty = false; UI.saving = true; syncBar();
   try {
-    const res = await DB.officeBatch(api.me(), [isNew ? { op: 'add', col: 'documents', id, data } : { op: 'update', col: 'documents', id, data }], 'saveDocument');
+    const res = await DB.officeBatch(api.me(), [isNew ? { op: 'add', col: 'documents', id, data } : { op: 'update', col: 'documents', id, data }], isTpl(data) ? 'saveTemplate' : 'saveDocument');
     UI.local = res.result === 'local';
   } catch (err) {
     UI.dirty = true;
@@ -846,17 +1299,23 @@ function printDocument(d) {
   area.innerHTML = modelHTML(m);
   let style = $('doc-page-style');
   if (!style) { style = document.createElement('style'); style.id = 'doc-page-style'; document.head.appendChild(style); }
-  // ترقيم الصفحات وسطر الجمعية في هامش كل صفحة (المتصفحات الحديثة)
-  style.textContent = `@page { size: A4 ${m.orientation === 'portrait' ? 'portrait' : 'landscape'}; margin: 10mm 10mm 14mm;
+  const size = `A4 ${m.orientation === 'portrait' ? 'portrait' : 'landscape'}`;
+  // ترقيم الصفحات وسطر الجمعية في هامش كل صفحة (المتصفحات الحديثة)، والشهادات بلا تذييل
+  style.textContent = m.noFooter ? `@page { size: ${size}; margin: 8mm; }` : `@page { size: ${size}; margin: 10mm 10mm 14mm;
     @bottom-right { content: ${cssString(footerTextOf(settings))}; font: 8.5pt Tajawal, Arial, sans-serif; color: #64748b; }
     @bottom-left { content: "صفحة " counter(page) " من " counter(pages); font: 8.5pt Tajawal, Arial, sans-serif; color: #64748b; } }`;
   document.body.classList.add('printing-area');
   const done = () => { document.body.classList.remove('printing-area'); style.textContent = ''; window.removeEventListener('afterprint', done); };
   window.addEventListener('afterprint', done);
   // انتظار تحميل الشعار قبل الطباعة
-  const img = area.querySelector('img');
+  const imgs = [...area.querySelectorAll('img')].filter(img => !img.complete);
   const go = () => { window.print(); setTimeout(done, 1500); };
-  if (img && !img.complete) { img.onload = go; img.onerror = go; } else go();
+  if (!imgs.length) go();
+  else {
+    let left = imgs.length;
+    const one = () => { left -= 1; if (!left) go(); };
+    imgs.forEach(img => { img.onload = one; img.onerror = one; });
+  }
 }
 
 let logoBytes = null;
@@ -898,8 +1357,29 @@ function structural(fn) {
   renderEditorKeepScroll();
 }
 
-const move = (arr, i, dir) => { const j = i + dir; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; };
+const move = (arr, i, dir) => { const j = i + dir; if (!arr || i < 0 || j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; };
 const secOf = (el) => UI.doc.tables[el.dataset.key].sections[+el.dataset.si];
+
+/** مصفوفة بنود قائمة (من النموذج أو من قسم مضاف) */
+function listRef(d, ref) {
+  if (ref.xb) {
+    const xb = xbById(d, ref.xb);
+    if (!xb) return null;
+    xb.items = xb.items && xb.items.length ? xb.items : [''];
+    return xb.items;
+  }
+  const lists = obj(d, 'lists');
+  lists[ref.list] = Array.isArray(lists[ref.list]) && lists[ref.list].length ? lists[ref.list] : [''];
+  return lists[ref.list];
+}
+const listBind = (ref, i) => ref.xb ? `xbl.${ref.xb}.${i}` : `list.${ref.list}.${i}`;
+
+function setStyle(k, v) {
+  structural((d) => {
+    d.style = { ...(d.style || {}) };
+    if (k === 'letterhead') { if (v === '1') delete d.style.letterhead; else d.style.letterhead = false; } else d.style[k] = v;
+  });
+}
 
 /** إضافة صفوف في آخر قسم (أو قسم جديد بلا عنوان) مع حذف الصفوف الفارغة */
 function appendRows(key, newRows) {
@@ -949,8 +1429,7 @@ function fillAttendance() {
           const pm = ids.filter(id => /مسائ/.test((students.get(id) || {}).shift || '')).length;
           return { [pm > ids.length / 2 ? 'pm' : 'am']: date, count: String(ids.length), lesson: '' };
         })));
-        api.toast(`أُضيف ${dates.length} يوم نشاط`, 'success');
-        resolve(true);
+        resolve({ message: `أُضيف ${dates.length} يوم نشاط` });
       });
     })
   });
@@ -991,6 +1470,73 @@ function fillActivities() {
   });
 }
 
+/** أسماء الطلاب: للشهادات وكشوف الحضور والتوزيع */
+function fillStudents() {
+  const all = api.students().filter(s => s.active !== false && String(s.name || '').trim());
+  if (!all.length) { api.toast('لا يوجد طلاب مسجلون', 'warning'); return; }
+  const type = UI.doc.type;
+  api.openForm({
+    title: 'إضافة أسماء من بيانات الطلاب',
+    fields: [
+      { id: 'shift', label: 'الفترة', type: 'select', options: [['', 'كل الطلاب'], ['صباحي', 'الفترة الصباحية'], ['مسائي', 'الفترة المسائية']], value: '' },
+      { id: 'cadre', label: 'تضمين الكوادر', type: 'checkbox', value: false }
+    ],
+    submitLabel: 'إضافة',
+    onSubmit: (v) => {
+      const pick = all.filter(s => (!v.shift || s.shift === v.shift) && (v.cadre || !isCadre(s)));
+      const existing = new Set(UI.doc.tables.main.sections.flatMap(s => s.rows).map(r => String(r.name || '').trim()));
+      const add = pick.filter(s => !existing.has(String(s.name).trim())).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+      if (!add.length) { api.toast(pick.length ? 'كل الأسماء موجودة بالفعل' : 'لا يوجد طلاب في هذه الفترة', 'info'); return false; }
+      const row = (s) => type === 'aid-distribution' ? { name: s.name, phone: s.parentPhone || s.guardianPhone || s.phone || '' }
+        : type === 'attendance-sheet' ? { name: s.name, role: isCadre(s) ? 'كادر' : 'طالب' } : { name: s.name };
+      structural(() => appendRows('main', add.map(row)));
+      return { message: `أُضيف ${add.length} اسم` };
+    }
+  });
+}
+
+/** استمارة التسجيل من بيانات طالب مسجل */
+function fillStudent() {
+  const all = api.students().filter(s => String(s.name || '').trim()).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+  if (!all.length) { api.toast('لا يوجد طلاب مسجلون', 'warning'); return; }
+  api.openForm({
+    title: 'تعبئة الاستمارة من بيانات طالب',
+    fields: [{ id: 'id', label: 'الطالب', type: 'select', options: all.map(s => [String(s.id), `${s.name}${s.shift ? ' — ' + s.shift : ''}`]) }],
+    submitLabel: 'تعبئة',
+    onSubmit: (v) => {
+      const s = all.find(x => String(x.id) === v.id);
+      if (!s) return false;
+      const phone = s.parentPhone || s.guardianPhone || s.phone || '';
+      structural((d) => {
+        const forms = obj(d, 'forms');
+        forms.student = { ...(forms.student || {}), name: s.name, code: String(s.id), ...(s.shift ? { shift: s.shift } : {}) };
+        forms.guardian = { ...(forms.guardian || {}), ...(s.guardianName ? { name: s.guardianName } : {}), ...(phone ? { phone } : {}) };
+      });
+      return { message: `عُبئت الاستمارة ببيانات ${s.name}` };
+    }
+  });
+}
+
+/** شهادة الخبرة وإقرار العهدة من بيانات موظف */
+function fillEmployee() {
+  const emps = api.employees().filter(e => String(e.name || '').trim());
+  if (!emps.length) { api.toast('لا يوجد موظفون في شؤون الموظفين', 'warning'); return; }
+  api.openForm({
+    title: 'تعبئة من بيانات موظف',
+    fields: [{ id: 'i', label: 'الموظف', type: 'select', options: emps.map((e, i) => [String(i), `${e.name}${e.jobTitle ? ' — ' + e.jobTitle : ''}${e.active === false ? ' (سابق)' : ''}`]) }],
+    submitLabel: 'تعبئة',
+    onSubmit: (v) => {
+      const e = emps[+v.i];
+      if (!e) return false;
+      structural((d) => {
+        d.meta = { ...d.meta, name: e.name, ...(e.jobTitle ? { job: e.jobTitle } : {}) };
+        if (d.type === 'experience-certificate') Object.assign(d.meta, e.hireDate ? { from: e.hireDate } : {}, e.nationalId ? { nid: e.nationalId } : {});
+      });
+      return { message: `عُبئ المستند ببيانات ${e.name}` };
+    }
+  });
+}
+
 const nextMonth = (ym) => {
   const [y, m] = String(ym || '').split('-').map(Number);
   if (!y || !m) return ym;
@@ -1005,6 +1551,32 @@ function openCopy(copy, message) {
   api.toast(message, 'success');
 }
 
+/** حفظ مستند كنموذج في «نماذجي» */
+function saveAsTemplate(src) {
+  const t = tplOf(src);
+  if (!t) return;
+  flushSave();
+  api.openForm({
+    title: '<i class="fas fa-bookmark"></i> حفظ كنموذج',
+    fields: [
+      { id: 'about', type: 'info', html: 'يُحفظ شكل المستند وأعمدته وأقسامه وعناوينه وألوانه وتوقيعاته في «نماذجي» أعلى المكتبة، لتنشئ منه مستندات جديدة بضغطة واحدة.' },
+      { id: 'name', label: 'اسم النموذج', type: 'text', value: titleOf(t, src), required: true },
+      { id: 'desc', label: 'وصف قصير (اختياري)', type: 'text', value: '' },
+      { id: 'category', label: 'التصنيف', type: 'select', options: CATEGORIES.map(c => [c.id, c.name]), value: t.category },
+      { id: 'clearTables', label: 'تفريغ بيانات الجداول (تبقى الأعمدة وعناوين الأقسام وعدد الصفوف)', type: 'checkbox', value: true },
+      { id: 'clearTexts', label: 'تفريغ الفقرات والقوائم المكتوبة', type: 'checkbox', value: false },
+      { id: 'clearFields', label: 'تفريغ بيانات المستند (حقول اللوحة الجانبية والاستمارات)', type: 'checkbox', value: false }
+    ],
+    submitLabel: 'حفظ النموذج',
+    onSubmit: async (v) => {
+      const data = payload(templateFromDoc(src, { name: v.name, desc: v.desc, category: v.category, clearTables: v.clearTables, clearTexts: v.clearTexts, clearFields: v.clearFields }));
+      const id = DB.newId('documents');
+      const res = await DB.officeBatch(api.me(), [{ op: 'add', col: 'documents', id, data }], 'saveTemplate');
+      return Object.assign({}, res, { message: `حُفظ النموذج «${data.tpl.name}» — تجده في «نماذجي» أعلى مكتبة النماذج` });
+    }
+  });
+}
+
 /* =========================================================
    الإجراءات
    ========================================================= */
@@ -1016,6 +1588,19 @@ const ACTIONS = {
     const r = rows.find(x => x._id === el.dataset.id);
     if (r) openEditor(clone(r), r._id);
   },
+  'dc-from-tpl': (el) => {
+    const r = rows.find(x => x._id === el.dataset.id);
+    if (!r || !tplOf(r)) return;
+    openEditor(docFromTemplate(r, { today: api.today() }), null);
+  },
+  'dc-tpl-use': () => {
+    if (!UI.doc || !isTpl(UI.doc)) return;
+    flushSave();
+    const src = { ...clone(UI.doc), _id: UI.id || undefined };
+    openEditor(docFromTemplate(src, { today: api.today() }), null);
+    api.toast(`مستند جديد من نموذج «${tplName(src)}»`, 'success');
+  },
+  'dc-save-tpl': (el) => { const src = docFor(el); if (src) saveAsTemplate(src); },
   'dc-back': () => { flushSave(); UI.mode = 'list'; UI.doc = null; UI.id = null; UI.undo = []; UI.redo = []; renderList(); window.scrollTo({ top: 0 }); },
   'dc-cat': (el) => { UI.cat = el.dataset.cat || ''; renderList(); },
   'dc-clear': () => { UI.q = ''; UI.cat = ''; renderList(); },
@@ -1038,9 +1623,10 @@ const ACTIONS = {
     if (!src) return;
     flushSave();
     const copy = payload(src);
-    copy.title = copy.title ? copy.title + ' (نسخة)' : '';
+    if (isTpl(copy)) copy.tpl = { ...copy.tpl, name: tplName(copy) + ' (نسخة)' };
+    else copy.title = copy.title ? copy.title + ' (نسخة)' : '';
     copy.date = api.today();
-    openCopy(copy, 'أُنشئت نسخة جديدة — عدّل فيها ما تريد');
+    openCopy(copy, isTpl(copy) ? 'أُنشئت نسخة من النموذج' : 'أُنشئت نسخة جديدة — عدّل فيها ما تريد');
   },
   /** كشف الشهر التالي: الاستحقاقات بعد الزيادة تصبح الأساس، وتُصفّر الزيادة والفروق */
   'dc-next-month': (el) => {
@@ -1064,7 +1650,8 @@ const ACTIONS = {
     const id = (el.dataset && el.dataset.id) || UI.id;
     const r = rows.find(x => x._id === id) || UI.doc;
     if (!id || !r) return;
-    if (!confirm(`حذف المستند "${titleOf(tplOf(r), r)}" نهائياً؟`)) return;
+    const msg = isTpl(r) ? `حذف النموذج "${tplName(r)}" من «نماذجي»؟\nالمستندات التي أُنشئت منه لن تتأثر.` : `حذف المستند "${titleOf(tplOf(r), r)}" نهائياً؟`;
+    if (!confirm(msg)) return;
     clearTimeout(saveTimer);
     await DB.officeBatch(api.me(), [{ op: 'delete', col: 'documents', id }], 'deleteDocument');
     if (UI.id === id) Object.assign(UI, { mode: 'list', doc: null, id: null, dirty: false, undo: [], redo: [] });
@@ -1072,6 +1659,7 @@ const ACTIONS = {
     api.toast('تم الحذف', 'success');
   },
 
+  /* الصفوف والأقسام */
   'dc-row-add': (el) => {
     const key = el.dataset.key, si = +el.dataset.si;
     const s = UI.doc.tables[key].sections[si];
@@ -1101,24 +1689,144 @@ const ACTIONS = {
   },
   'dc-sec-up': (el) => structural((d) => move(d.tables[el.dataset.key].sections, +el.dataset.si, -1)),
   'dc-sec-down': (el) => structural((d) => move(d.tables[el.dataset.key].sections, +el.dataset.si, 1)),
-  'dc-col-add': (el) => structural((d) => {
-    const tbl = d.tables[el.dataset.key];
-    let k = tbl.columns.length + 1;
-    while (tbl.columns.some(c => c.key === 'c' + k)) k++;
-    tbl.columns.push({ key: 'c' + k, label: '', type: 'text' });
-  }),
+
+  /* الأعمدة */
+  'dc-cols': (el) => { const k = el.dataset.key; UI.cols[k] = !UI.cols[k]; renderEditorKeepScroll(); },
+  'dc-col-add': (el) => {
+    const key = el.dataset.key;
+    const t = tplOf(UI.doc);
+    const free = isFreeTable(t, key);
+    const tb = UI.doc.tables[key];
+    const used = new Set([...(tb.columns || []), ...(tb.extra || []), ...((tableDefOf(t, key) || {}).columns || [])].map(c => c.key));
+    const prefix = free ? 'c' : 'x';
+    let n = 1;
+    while (used.has(prefix + n)) n++;
+    const col = { key: prefix + n, label: '', type: 'text' };
+    structural((d) => {
+      const tbl = d.tables[key];
+      if (free) (tbl.columns = tbl.columns || []).push(col);
+      else { (tbl.extra = tbl.extra || []).push(col); if (Array.isArray(tbl.order)) tbl.order.push(col.key); }
+      UI.cols[key] = true;
+    });
+    focusBind(`colname.${key}.${col.key}`);
+  },
   'dc-col-del': (el) => {
-    const tbl = UI.doc.tables[el.dataset.key];
-    const col = tbl.columns[+el.dataset.ci];
-    if (!col || !confirm(`حذف العمود "${col.label || ''}" وبياناته؟`)) return;
-    structural(() => {
-      tbl.columns.splice(+el.dataset.ci, 1);
-      tbl.sections.forEach(s => s.rows.forEach(r => { delete r[col.key]; }));
+    const key = el.dataset.key, colKey = el.dataset.col;
+    const tb = UI.doc.tables[key];
+    const list = isFreeTable(tplOf(UI.doc), key) ? tb.columns : tb.extra;
+    const col = (list || []).find(c => c.key === colKey);
+    if (!col) return;
+    const hasData = tb.sections.some(s => s.rows.some(r => r[colKey] === true || (typeof r[colKey] !== 'boolean' && String(r[colKey] ?? '').trim() !== '')));
+    if (hasData && !confirm(`حذف العمود "${col.label || 'بدون عنوان'}" وبياناته؟`)) return;
+    structural((d) => {
+      const tbl = d.tables[key];
+      const arr = list === tb.columns ? tbl.columns : tbl.extra;
+      const i = arr.findIndex(c => c.key === colKey);
+      if (i >= 0) arr.splice(i, 1);
+      if (Array.isArray(tbl.order)) tbl.order = tbl.order.filter(k => k !== colKey);
+      tbl.sections.forEach(s => s.rows.forEach(r => { delete r[colKey]; }));
     });
   },
+  'dc-col-move': (el) => structural((d) => {
+    const key = el.dataset.key, colKey = el.dataset.col, dir = +el.dataset.dir;
+    const t = tplOf(d);
+    const tb = d.tables[key];
+    if (isFreeTable(t, key)) { move(tb.columns, tb.columns.findIndex(c => c.key === colKey), dir); return; }
+    const order = orderedColumns(t, d, key).map(c => c.key);
+    move(order, order.indexOf(colKey), dir);
+    tb.order = order;
+  }),
+
+  /* الشكل */
+  'dc-style': (el) => setStyle(el.dataset.k, el.dataset.v),
+
+  /* الفقرات التلقائية */
+  'dc-auto-edit': (el) => {
+    const i = +el.dataset.i;
+    const item = tplOf(UI.doc).layout[i];
+    if (!item) return;
+    const k = autoKey(item, i);
+    structural((d) => { obj(d, 'autoTexts')[k] = item.text(d); });
+    focusEnd(`auto.${k}`);
+  },
+  'dc-auto-hide': (el) => {
+    const i = +el.dataset.i;
+    const item = tplOf(UI.doc).layout[i];
+    if (!item) return;
+    structural((d) => { obj(d, 'autoTexts')[autoKey(item, i)] = ''; });
+  },
+  'dc-auto-reset': (el) => structural((d) => { if (d.autoTexts) delete d.autoTexts[el.dataset.k]; }),
+
+  /* القوائم */
+  'dc-li-add': (el) => {
+    const ref = { list: el.dataset.list, xb: el.dataset.xb };
+    let at = 0;
+    structural((d) => {
+      const arr = listRef(d, ref);
+      if (!arr) return;
+      at = el.dataset.i === undefined ? arr.length : +el.dataset.i + 1;
+      // بند فارغ وحيد: نكتب فيه بدلاً من إضافة بند آخر
+      if (arr.length === 1 && !String(arr[0] || '').trim() && el.dataset.i === undefined) at = 0;
+      else arr.splice(at, 0, '');
+    });
+    focusEnd(listBind(ref, at));
+  },
+  'dc-li-del': (el) => structural((d) => { const arr = listRef(d, { list: el.dataset.list, xb: el.dataset.xb }); if (!arr) return; arr.splice(+el.dataset.i, 1); if (!arr.length) arr.push(''); }),
+  'dc-li-up': (el) => structural((d) => move(listRef(d, { list: el.dataset.list, xb: el.dataset.xb }), +el.dataset.i, -1)),
+  'dc-li-down': (el) => structural((d) => move(listRef(d, { list: el.dataset.list, xb: el.dataset.xb }), +el.dataset.i, 1)),
+
+  /* الأقسام المضافة */
+  'dc-xb-add': (el) => {
+    const kind = XB_KINDS[el.dataset.kind] ? el.dataset.kind : 'text';
+    const ids = new Set((UI.doc.extraBlocks || []).map(b => b.id));
+    let id;
+    do { id = Math.random().toString(36).slice(2, 8); } while (!id || ids.has(id));
+    structural((d) => {
+      const xb = { id, kind, title: '' };
+      if (kind === 'text') xb.text = '';
+      if (kind === 'list') { xb.items = ['']; xb.ordered = true; }
+      if (kind === 'table') {
+        d.tables['x' + id] = {
+          columns: [{ key: 'c1', label: 'البيان', type: 'text' }, { key: 'c2', label: 'العدد', type: 'count' }, { key: 'c3', label: 'ملاحظات', type: 'text' }],
+          sections: [{ title: '', rows: [{}, {}, {}] }]
+        };
+      }
+      d.extraBlocks = [...(d.extraBlocks || []), xb];
+    });
+    if (kind === 'text') focusEnd(`xb.${id}.text`);
+    else if (kind === 'list') focusEnd(`xbl.${id}.0`);
+    else if (kind === 'table') focusEnd(`xb.${id}.title`);
+    api.toast(XB_ADDED[kind], 'success');
+  },
+  'dc-xb-del': (el) => {
+    const xb = xbById(UI.doc, el.dataset.xb);
+    if (!xb) return;
+    const tb = UI.doc.tables['x' + xb.id];
+    const has = String(xb.title || '').trim() || String(xb.text || '').trim() || (xb.items || []).some(x => String(x || '').trim())
+      || (tb && tb.sections.some(s => s.rows.some(r => !isBlankRow(r))));
+    if (has && !confirm('حذف هذا القسم بمحتواه؟')) return;
+    structural((d) => {
+      d.extraBlocks = (d.extraBlocks || []).filter(b => b.id !== xb.id);
+      delete d.tables['x' + xb.id];
+    });
+  },
+  'dc-xb-move': (el) => structural((d) => {
+    const arr = d.extraBlocks || [];
+    move(arr, arr.findIndex(b => b.id === el.dataset.xb), +el.dataset.dir);
+  }),
+
+  /* الحقول الإضافية */
+  'dc-xm-add': () => {
+    const n = (UI.doc.extraMeta || []).length;
+    structural((d) => { d.extraMeta = [...(d.extraMeta || []), { label: '', value: '' }]; });
+    focusBind(`xm.${n}.label`);
+  },
+  'dc-xm-del': (el) => structural((d) => { (d.extraMeta || []).splice(+el.dataset.i, 1); }),
+
   'dc-sig-add': () => structural((d) => d.signatures.push({ label: '', name: '', from: null })),
   'dc-sig-del': (el) => structural((d) => d.signatures.splice(+el.dataset.i, 1)),
 
+  /* التعبئة التلقائية */
   'dc-fill-employees': () => {
     const emps = api.employees().filter(e => e.active !== false);
     if (!emps.length) return api.toast('لا يوجد موظفون في شؤون الموظفين', 'warning');
@@ -1138,5 +1846,8 @@ const ACTIONS = {
     api.toast(`أُضيف ${add.length} عضو`, 'success');
   },
   'dc-fill-attendance': () => fillAttendance(),
-  'dc-fill-activities': () => fillActivities()
+  'dc-fill-activities': () => fillActivities(),
+  'dc-fill-students': () => fillStudents(),
+  'dc-fill-student': () => fillStudent(),
+  'dc-fill-employee': () => fillEmployee()
 };

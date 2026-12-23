@@ -94,8 +94,10 @@ test('كل النماذج تُنشأ وتُطبع وتُصدَّر بدون أخ
     const m = documentModel(d, { chairman: 'رئيس' });
     assert.ok(m.title, t.id + ' له عنوان');
     const html = modelHTML(m);
-    if (Object.keys(t.tables).length) assert.match(html, /dp-table/, t.id + ' فيه جدول');
-    assert.match(html, /dp-head/, t.id + ' عليه ترويسة الجمعية');
+    // الجداول الاختيارية لا تظهر وهي فارغة، والشهادة بلا ترويسة (اسم الجمعية داخل إطارها)
+    if (!t.certificate && t.layout.some(i => i.kind === 'table' && !i.optional)) assert.match(html, /dp-table/, t.id + ' فيه جدول');
+    if (t.certificate) assert.match(html, /dp-cert-org/, t.id + ' عليه اسم الجمعية');
+    else assert.match(html, /dp-head/, t.id + ' عليه ترويسة الجمعية');
     assert.ok(CATEGORIES.some(c => c.id === t.category), t.id + ' له تصنيف');
     assert.match(thumbSVG(t), /^<svg [^>]*viewBox/, t.id + ' له صورة مصغرة');
     const docx = unzip(buildDocx(m, { logo }));
@@ -103,7 +105,7 @@ test('كل النماذج تُنشأ وتُطبع وتُصدَّر بدون أخ
     assert.match(body, /<w:bidiVisual\/>/);
     assert.ok(docx['word/media/logo.png'], 'الشعار داخل ملف Word');
     if (t.orientation === 'landscape') assert.match(body, /w:orient="landscape"/);
-    assert.match(text(docx['word/footer1.xml']), /PAGE.*NUMPAGES/s, 'ترقيم الصفحات في Word');
+    if (!m.noFooter) assert.match(text(docx['word/footer1.xml']), /PAGE.*NUMPAGES/s, 'ترقيم الصفحات في Word');
     const xl = unzip(buildXlsx(m, { logo }));
     const sheet = text(xl['xl/worksheets/sheet1.xml']);
     assert.match(sheet, /<sheetData>/);
