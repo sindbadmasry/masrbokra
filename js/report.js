@@ -197,7 +197,7 @@ function renderProgramSelect(data) {
   const raw = ctx.getRaw() || {};
   const { active, idle } = R.programChoices({ names: ctx.programNames ? ctx.programNames() : [], data, performance: raw.performance || [] });
   const want = sel.value || prefs('program').program;
-  const opt = (p) => `<option value="${esc(p.name)}">${esc(p.name)}${p.days ? ` — ${esc(R.count(p.days, 'day'))}` : ''}${p.perfOnly ? `${p.days ? ' (أداء يومي فقط)' : ' — أداء يومي فقط'}` : ''}</option>`;
+  const opt = (p) => `<option value="${esc(p.name)}">${esc(R.programLabel(p.name))}${p.days ? ` — ${esc(R.count(p.days, 'day'))}` : ''}${p.perfOnly ? `${p.days ? ' (أداء يومي فقط)' : ' — أداء يومي فقط'}` : ''}</option>`;
   const html = '<option value="">اختر البرنامج...</option>'
     + (active.length ? `<optgroup label="نُفّذت في الفترة">${active.map(opt).join('')}</optgroup>` : '')
     + (idle.length ? `<optgroup label="لم تُسجل في الفترة">${idle.map(opt).join('')}</optgroup>` : '');
@@ -257,7 +257,7 @@ async function generate(kind = state.kind) {
   const p = prefs();
   const raw = ctx.getRaw();
   // تقرير البرنامج: سجلات البرنامج وحده (حضوره وأداؤه اليومي) بنفس التحليلات
-  const only = (att, perf) => (kind === 'program' ? R.programRecords({ attendance: att, performance: perf }, program) : { attendance: att, performance: perf });
+  const only = (att, perf) => (kind === 'program' ? R.programRecords({ attendance: att, performance: perf, activities: raw.activities || [] }, program) : { attendance: att, performance: perf, activities: raw.activities || [] });
   placePaper();
   $('smart-report-container').classList.add('hidden');
   $('report-controls').classList.add('hidden');
@@ -285,10 +285,10 @@ async function generate(kind = state.kind) {
   if (kind === 'program') {
     const recs = only(raw.attendance || [], raw.performance || []);
     const pdata = buildDashboard({
-      students: raw.students, users: raw.users, activities: raw.activities, leaves: [],
+      students: raw.students, users: raw.users, activities: recs.activities, leaves: [],
       attendance: recs.attendance, performance: recs.performance, start, end, me: ctx.me(), today: ctx.getLocalToday()
     });
-    state.A = R.buildProgramAnalytics({ program, data: pdata, orgData: data, prevData, prev, start, end, activities: raw.activities || [], performance: recs.performance, orgPerformance: raw.performance || [], isCadre });
+    state.A = R.buildProgramAnalytics({ program, data: pdata, orgData: data, prevData, prev, start, end, activities: recs.activities, performance: recs.performance, orgPerformance: raw.performance || [], isCadre });
     state.data = pdata;
     state.fin = null;
   } else {
@@ -312,7 +312,7 @@ async function generate(kind = state.kind) {
 
 function renderPaper() {
   const A = state.A, st = officeSettings();
-  const title = state.kind === 'program' ? `تقرير برنامج ${A.program}` : 'التقرير الفني والإداري الشامل';
+  const title = state.kind === 'program' ? `تقرير برنامج ${R.programLabel(A.program)}` : 'التقرير الفني والإداري الشامل';
   $('smart-report-container').innerHTML = `
     ${letterheadHTML({ header: ORG })}
     <div class="rd-title">
@@ -1332,7 +1332,7 @@ function download(bytes, name, mime) {
 
 const paperTitle = () => clean((document.querySelector('#smart-report-container .rd-title h1') || {}).textContent) || (state.loaded && state.loaded.title) || K().name;
 const fileBase = () => (state.loaded ? String(state.loaded.title || K().name)
-  : `${state.kind === 'program' ? `تقرير برنامج ${state.A.program}` : 'التقرير الشامل'} ${state.A.period.start === state.A.period.end ? state.A.period.start : `${state.A.period.shownStart} إلى ${state.A.period.end}`}`).replace(/[\\/:*?"<>|]+/g, '-');
+  : `${state.kind === 'program' ? `تقرير برنامج ${R.programLabel(state.A.program)}` : 'التقرير الشامل'} ${state.A.period.start === state.A.period.end ? state.A.period.start : `${state.A.period.shownStart} إلى ${state.A.period.end}`}`).replace(/[\\/:*?"<>|]+/g, '-');
 
 function dataURLBytes(url) {
   const [head, b64] = url.split(',');
@@ -1555,7 +1555,7 @@ async function exportExcel() {
   try {
     const model = {
       orientation: 'portrait', header: ORG, docLine: { ref: '', date: R.arDate(ctx.getLocalToday()) },
-      title: state.kind === 'program' ? `بيانات تقرير برنامج ${A.program}` : 'بيانات التقرير الشامل', subtitle: `عن الفترة ${A.period.label}`, sheetName: 'بيانات التقرير',
+      title: state.kind === 'program' ? `بيانات تقرير برنامج ${R.programLabel(A.program)}` : 'بيانات التقرير الشامل', subtitle: `عن الفترة ${A.period.label}`, sheetName: 'بيانات التقرير',
       blocks, signatures: [], footer: footerTextOf(officeSettings())
     };
     download(buildXlsx(model, { logo: await getLogo() }), fileBase() + ' - بيانات.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

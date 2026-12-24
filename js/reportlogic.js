@@ -468,19 +468,52 @@ export function reportRecommendations(A) {
 
 const recordPrograms = (rec) => (Array.isArray(rec.programs) ? rec.programs : String(rec.programs || '').split(' - ').filter(Boolean));
 
-/** سجلات برنامج واحد: أيام الحضور التي نُفّذ فيها البرنامج، والأداء اليومي المسجل له */
-export function programRecords({ attendance = [], performance = [] }, program) {
+/**
+ * برامج تُعامل في تقرير البرنامج كتقرير واحد: التعليم ومحو الأمية والمنتسوري.
+ * السجلات تُنسب لاسم المجموعة (تعليم) فتُجمع أيامها ومستفيدوها وأنشطتها وأداؤها معاً.
+ */
+export const PROGRAM_GROUPS = [
+  { name: 'تعليم', label: 'تعليم (محو الأمية والمنتسوري)', match: (n) => /^تعليم|محو\s*(ال)?أمية|منتسوري|مونتسوري/.test(n) }
+];
+export function programGroupOf(name) {
+  const n = String(name || '').trim();
+  const g = PROGRAM_GROUPS.find(x => x.match(n));
+  return g ? g.name : n;
+}
+export const programLabel = (name) => (PROGRAM_GROUPS.find(g => g.name === name) || {}).label || name;
+
+/** سجلات برنامج واحد (أو مجموعته): أيام الحضور التي نُفّذ فيها، والأداء اليومي ومنهجه، منسوبة لاسم المجموعة */
+export function programRecords({ attendance = [], performance = [], activities = [] }, program) {
+  const inProg = (n) => programGroupOf(n) === program;
   return {
-    attendance: (attendance || []).filter(r => r && recordPrograms(r).includes(program)),
-    performance: (performance || []).filter(r => r && r.program === program)
+    attendance: (attendance || []).filter(r => r && recordPrograms(r).some(inProg))
+      .map(r => Object.assign({}, r, { programs: [...new Set(recordPrograms(r).map(programGroupOf))] })),
+    performance: (performance || []).filter(r => r && inProg(r.program))
+      .map(r => (r.program === program ? r : Object.assign({}, r, { program, subProgram: r.program }))),
+    activities: (activities || []).filter(a => a && inProg(a.program))
+      .map(a => (a.program === program ? a : Object.assign({}, a, { program })))
+      .concat((activities || []).filter(a => a && !inProg(a.program)))
   };
 }
 
 /** البرامج المتاحة للتقرير: المسجلة في الفترة أولاً (الأكثر أياماً)، ثم بقية البرامج المعرّفة */
 export function programChoices({ names = [], data = null, performance = [], start = '', end = '' }) {
-  const att = new Map(((data && data.programs) || []).map(p => [p.name, p]));
-  const perf = perfDatesByProgram(performance, start, end);
-  const all = [...new Set([...att.keys(), ...perf.keys(), ...names].filter(Boolean))];
+  // برامج المجموعة الواحدة (تعليم / محو الأمية / منتسوري) خيار واحد بأيامها مجمّعة
+  const att = new Map();
+  ((data && data.programs) || []).forEach(p => {
+    const k = programGroupOf(p.name), cur = att.get(k);
+    if (!cur) att.set(k, { name: k, days: p.days, dates: Array.isArray(p.dates) ? [...p.dates] : null });
+    else {
+      cur.dates = cur.dates && Array.isArray(p.dates) ? [...new Set([...cur.dates, ...p.dates])] : null;
+      cur.days = cur.dates ? cur.dates.length : Math.max(cur.days, p.days);
+    }
+  });
+  const perf = new Map();
+  perfDatesByProgram(performance, start, end).forEach((set, n) => {
+    const k = programGroupOf(n);
+    perf.set(k, new Set([...(perf.get(k) || []), ...set]));
+  });
+  const all = [...new Set([...att.keys(), ...perf.keys(), ...names.map(programGroupOf)].filter(Boolean))];
   const rows = all.map(name => {
     const a = att.get(name), pd = perf.get(name);
     const days = a ? (pd && Array.isArray(a.dates) ? execDays(a.dates, pd) : a.days) : (pd ? pd.size : 0);

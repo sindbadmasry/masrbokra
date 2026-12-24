@@ -226,7 +226,7 @@ test('تقرير برنامج واحد: سجلاته ونصيبه من الجم�
   const perf = [
     ...performance,
     { date: '2026-11-05', program: 'كمبيوتر', items: [{ keyword: 'الكتابة', level: 'أساسيات' }], kids: 8, methods: ['التطبيق العملي'], issues: ['أعطال الأجهزة'], teacher: 'سارة', teacherUid: 'u2' },
-    { date: '2026-11-06', program: 'منتسوري', items: [{ keyword: 'أنشطة حسية', level: '' }], kids: 20, teacher: 'منى', teacherUid: 'u3' }
+    { date: '2026-11-06', program: 'بروك', items: [{ keyword: 'أنشطة حسية', level: '' }], kids: 20, teacher: 'منى', teacherUid: 'u3' }
   ];
   const start = '2026-11-01', end = '2026-11-30';
   const org = dash(start, end, nov, perf);
@@ -285,11 +285,11 @@ test('تقرير برنامج واحد: سجلاته ونصيبه من الجم�
   assert.ok(programInsights(T).some(x => x.includes('انقطعوا عن البرنامج')));
 
   // برنامج له أداء يومي فقط (بدون حضور)
-  const M = build('منتسوري');
+  const M = build('بروك');
   assert.equal(M.kpis.workingDays, 0);
   assert.equal(M.exec.days, 1);
   assert.equal(M.programPerf.avgKids, 20);
-  assert.match(programSummary(M), /نُفّذ برنامج منتسوري على مدار يوم واحد من أصل 20 يوم عمل في الجمعية حسب سجلات «الأداء اليومي»، وبلغ عدد الأولاد 20\./);
+  assert.match(programSummary(M), /نُفّذ برنامج بروك على مدار يوم واحد من أصل 20 يوم عمل في الجمعية حسب سجلات «الأداء اليومي»، وبلغ عدد الأولاد 20\./);
   assert.ok(programInsights(M).some(x => x.includes('20 ولداً')));
   assert.ok(programRecommendations(M).length >= 2);
 
@@ -300,9 +300,9 @@ test('تقرير برنامج واحد: سجلاته ونصيبه من الجم�
   assert.deepEqual(programInsights(R0), []);
 
   // قائمة البرامج: المسجلة في الفترة أولاً بالأكثر أياماً، ثم الأداء فقط، ثم البقية
-  const ch = programChoices({ names: ['تعليم', 'كمبيوتر', 'رياضة', 'منتسوري'], data: org, performance: perf });
-  assert.deepEqual(ch.active.map(p => p.name), ['تعليم', 'كمبيوتر', 'نشاط', 'منتسوري']);
-  assert.equal(ch.active.find(p => p.name === 'منتسوري').perfOnly, true);
+  const ch = programChoices({ names: ['تعليم', 'كمبيوتر', 'رياضة', 'بروك', 'منتسوري'], data: org, performance: perf });
+  assert.deepEqual(ch.active.map(p => p.name), ['تعليم', 'كمبيوتر', 'نشاط', 'بروك']);
+  assert.equal(ch.active.find(p => p.name === 'بروك').perfOnly, true);
   assert.deepEqual(ch.active.map(p => p.days), [WORK.length, compDays + 1, 2, 1]);   // الأيام من الحضور والأداء معاً
   assert.deepEqual(ch.idle.map(p => p.name), ['رياضة']);
 });
@@ -385,4 +385,25 @@ test('Word: كتل التقرير (عناوين فرعية، نقاط، مؤشر
   // الصورة الطولية لا تتجاوز ارتفاعها الأقصى
   const ext = [...doc.matchAll(/<wp:extent cx="(\d+)" cy="(\d+)"\/>/g)].map(m => [+m[1], +m[2]]);
   assert.ok(ext.every(([, cy]) => cy <= 9 * 360000));
+});
+
+test('تقرير البرنامج: التعليم ومحو الأمية والمنتسوري تقرير واحد', async () => {
+  const R = await import('../js/reportlogic.js');
+  assert.equal(R.programGroupOf('محو الأمية'), 'تعليم');
+  assert.equal(R.programGroupOf('تعليم (منتسوري)'), 'تعليم');
+  assert.equal(R.programGroupOf('مونتسوري'), 'تعليم');
+  assert.equal(R.programGroupOf('كمبيوتر'), 'كمبيوتر');
+  const recs = R.programRecords({
+    attendance: [{ date: '2026-12-01', programs: ['تعليم', 'كمبيوتر'] }, { date: '2026-12-02', programs: ['تعليم (منتسوري)'] }, { date: '2026-12-03', programs: ['محو الأمية', 'تعليم'] }, { date: '2026-12-04', programs: ['رياضة'] }],
+    performance: [{ program: 'تعليم (منتسوري)', date: '2026-12-02' }, { program: 'فن', date: '2026-12-02' }],
+    activities: [{ program: 'محو الأمية', keyword: 'حروف' }, { program: 'فن', keyword: 'رسم' }]
+  }, 'تعليم');
+  assert.deepEqual(recs.attendance.map(r => r.date), ['2026-12-01', '2026-12-02', '2026-12-03']);
+  assert.deepEqual(recs.attendance[2].programs, ['تعليم']);
+  assert.deepEqual(recs.performance.map(r => [r.program, r.subProgram]), [['تعليم', 'تعليم (منتسوري)']]);
+  assert.equal(recs.activities[0].program, 'تعليم');
+  const ch = R.programChoices({ names: ['تعليم', 'تعليم (منتسوري)', 'فن'], data: { programs: [{ name: 'تعليم', days: 2, dates: ['2026-12-01', '2026-12-03'] }, { name: 'تعليم (منتسوري)', days: 1, dates: ['2026-12-02'] }] }, performance: [] });
+  assert.deepEqual(ch.active.map(x => [x.name, x.days]), [['تعليم', 3]]);
+  assert.deepEqual(ch.idle.map(x => x.name), ['فن']);
+  assert.equal(R.programLabel('تعليم'), 'تعليم (محو الأمية والمنتسوري)');
 });
