@@ -450,7 +450,8 @@ function recompute() {
       $('tp-leaves').textContent = t.leaveDays || 0;
       tpSheetTeacher = t;
       if (!$('tp-sheet').classList.contains('hidden')) renderTeacherSheet(tpSheetFilter);
-      else renderTeacherLate(t);
+      setLateTile(t);
+      if (!$('tp-late').classList.contains('hidden')) renderTeacherLate(t);
     }
   }
   setReportPeriod(start, end);
@@ -1274,7 +1275,8 @@ function openTeacherProfileModal(t) {
   $('tp-leaves').textContent = t.leaveDays || 0;
   tpSheetTeacher = t;
   $('tp-sheet').classList.add('hidden');
-  renderTeacherLate(t);
+  $('tp-late').classList.add('hidden');
+  setLateTile(t);
   openModal('teacher-profile-modal');
 }
 
@@ -1286,16 +1288,29 @@ const TP_STATUS = {
 };
 const SHIFT_AR = { morning: 'صباحي', evening: 'مسائي' };
 const WD_AR = { 6: 'السبت', 0: 'الأحد', 1: 'الاثنين', 2: 'الثلاثاء', 3: 'الأربعاء', 4: 'الخميس', 5: 'الجمعة' };
+const hmText = (m) => (m >= 60 ? `${Math.floor(m / 60)} س ${m % 60} د` : `${m} د`);
+/** كارت «تأخير»: عدد أيام التأخير وإجماليه */
+function setLateTile(t) {
+  const late = (t.lateness || []).filter(r => r.minutes > 0);
+  const total = late.reduce((s, r) => s + r.minutes, 0);
+  $('tp-late-count').textContent = late.length;
+  $('tp-late-total').textContent = total ? hmText(total) : '';
+}
+/** تقرير مواعيد الحضور والتأخير (يُفتح من كارت «تأخير») */
 function renderTeacherLate(t) {
   const rows = t.lateness || [];
-  $('tp-late').classList.toggle('hidden', !rows.length);
-  if (!rows.length) return;
+  $('tp-late').classList.remove('hidden');
+  if (!rows.length) {
+    $('tp-late-summary').innerHTML = '';
+    $('tp-late-body').innerHTML = '<tr><td colspan="4" class="muted-note" style="padding:16px;">لا توجد أيام مسجّلة بزر «سجّل حضوري» في هذه الفترة.</td></tr>';
+    return;
+  }
   const late = rows.filter(r => r.minutes > 0);
   const total = late.reduce((s, r) => s + r.minutes, 0);
-  const hm = (m) => (m >= 60 ? `${Math.floor(m / 60)} س ${m % 60} د` : `${m} د`);
+  const hm = hmText;
   $('tp-late-summary').innerHTML = `<span>أيام مسجّلة: <b>${rows.length}</b></span><span>في الموعد: <b style="color:var(--success)">${rows.length - late.length}</b></span>
     <span>متأخر: <b style="color:var(--danger)">${late.length}</b></span><span>إجمالي التأخير: <b>${hm(total)}</b></span>${late.length ? `<span>متوسط: <b>${hm(Math.round(total / late.length))}</b></span>` : ''}`;
-  $('tp-late-body').innerHTML = rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(fmtDate(r.date))}</td><td>${SHIFT_AR[r.shift] || ''}</td><td dir="ltr">${esc(r.time)}${r.inside ? '' : ' <small title="بموافقة المدير">✓م</small>'}</td>
+  $('tp-late-body').innerHTML = rows.map((r) => `<tr><td>${esc(shortDate(r.date))}</td><td>${SHIFT_AR[r.shift] || ''}</td><td dir="ltr">${esc(r.time)}${r.inside ? '' : ' <small title="بموافقة المدير">✓م</small>'}</td>
     <td style="font-weight:800; color:${r.minutes ? 'var(--danger)' : 'var(--success)'}">${r.minutes ? hm(r.minutes) : 'في الموعد'}</td></tr>`).join('');
 }
 function renderTeacherSheet(filter = 'all') {
@@ -1324,7 +1339,7 @@ function renderTeacherSheet(filter = 'all') {
       <td style="color:${color}; font-weight:800;"><i class="fas ${icon}"></i> ${label}${r.type ? ` <small>(${esc(r.type)})</small>` : ''}${r.note ? ` <small class="text-muted">— ${esc(r.note)}</small>` : ''}${r.compensatedBy ? ` <small style="color:var(--success)">(عوّضه حضور ${esc(shortDate(r.compensatedBy))})</small>` : ''}${r.compensates ? ` <small>(عوّض غياب ${esc(shortDate(r.compensates))})</small>` : ''}</td></tr>`;
   }).join('') : `<tr><td colspan="4" class="muted-note" style="padding:16px;">لا توجد أيام ${filter === 'all' ? '' : TP_STATUS[filter][0]} في هذه الفترة.</td></tr>`;
   $('tp-sheet').classList.remove('hidden');
-  renderTeacherLate(t);
+  $('tp-late').classList.add('hidden');
 }
 
 function openMyInfo() {
@@ -1531,6 +1546,7 @@ const ACTIONS = {
   'open-student': (el) => openStudentModal(visibleStudents[+el.dataset.idx]),
   'open-absent': (el) => openStudentModal(absenceList[+el.dataset.idx]),
   'open-teacher': (el) => openTeacherProfileModal(dashboardData.data.teachersReport[+el.dataset.idx]),
+  'tp-late': () => { if (!tpSheetTeacher) return; $('tp-sheet').classList.add('hidden'); renderTeacherLate(tpSheetTeacher); $('tp-late').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); },
   'tp-sheet': (el) => { renderTeacherSheet(el.dataset.filter || 'all'); $('tp-sheet').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); },
   'open-teacher-sheet': (el) => { openTeacherProfileModal(dashboardData.data.teachersReport[+el.dataset.idx]); renderTeacherSheet(el.dataset.filter || 'all'); },
   'filter-today': setFilterToToday,

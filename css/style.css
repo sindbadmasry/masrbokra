@@ -1690,3 +1690,12 @@ select.dc-fi { cursor: pointer; }
   .wk-chips { grid-template-columns: repeat(4, 1fr); gap: 6px; }
   .wk-chip span { min-height: 44px; font-size: .85rem; }
 }
+
+/* كروت صفحة المدرس: أربعة كروت أصغر (حضور، غياب، إجازات، تأخير) */
+.stats-grid.tp-stats { grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+.tp-stats .stat-item { padding: 8px 4px; }
+.tp-stats .stat-item .value { font-size: 19px; line-height: 1.2; }
+.tp-stats .stat-item .label { font-size: 11px; }
+.tp-stats .tp-sub { display: block; font-size: 10px; font-weight: 700; color: var(--text-muted); min-height: 12px; }
+.tp-late-tile::before { border-top-color: #c2410c !important; }
+#tp-late td, #tp-late th { white-space: nowrap; padding: 8px 6px; font-size: 13px; }

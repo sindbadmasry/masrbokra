@@ -603,10 +603,11 @@
         </span>
       </div>
     </div>
-    <div class="stats-grid">
+    <div class="stats-grid tp-stats">
       <button type="button" class="stat-item tp-tile" data-action="tp-sheet" data-filter="present" title="كشف أيام الحضور"><span class="value" id="tp-present" style="color: var(--success);">0</span><span class="label">حضور</span></button>
       <button type="button" class="stat-item tp-tile" data-action="tp-sheet" data-filter="absent" title="كشف أيام الغياب"><span class="value" id="tp-absent" style="color: var(--danger);">0</span><span class="label">غياب</span></button>
       <button type="button" class="stat-item tp-tile" data-action="tp-sheet" data-filter="leave" title="كشف الإجازات"><span class="value" id="tp-leaves" style="color: var(--warning);">0</span><span class="label">إجازات</span></button>
+      <button type="button" class="stat-item tp-tile tp-late-tile" data-action="tp-late" title="تقرير مواعيد الحضور والتأخير"><span class="value" id="tp-late-count" style="color: #c2410c;">0</span><span class="label">تأخير</span><small class="tp-sub" id="tp-late-total"></small></button>
     </div>
     <div id="tp-sheet" class="tp-sheet hidden">
       <div class="tp-sheet-head">
@@ -626,7 +627,7 @@
     <div id="tp-late" class="tp-sheet hidden">
       <div class="tp-sheet-head"><b><i class="fas fa-clock"></i> تقرير مواعيد الحضور والتأخير <small class="text-muted">(للعلم بدون خصم)</small></b></div>
       <div id="tp-late-summary" class="tp-sheet-summary"></div>
-      <div class="table-container tp-sheet-table"><table class="report-table"><thead><tr><th>م</th><th>التاريخ</th><th>الفترة</th><th>وقت الحضور</th><th>التأخير</th></tr></thead><tbody id="tp-late-body"></tbody></table></div>
+      <div class="table-container tp-sheet-table"><table class="report-table"><thead><tr><th>التاريخ</th><th>الفترة</th><th>الحضور</th><th>التأخير</th></tr></thead><tbody id="tp-late-body"></tbody></table></div>
     </div>
   </div>
 </div>
