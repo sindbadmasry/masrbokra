@@ -138,6 +138,17 @@ service cloud.firestore {
       allow update: if isAdmin() || (validCheckin(id) && resource.data.status != 'Approved');
       allow delete: if isAdmin();
     }
+    // «حاضر في يوم»: بلا موقع، يقرؤه الأعضاء لاختيار المدرسين المنفذين في كشف الحضور.
+    // لا يوجد إلا مع سجل حضور معتمد لنفس المدرس ونفس اليوم (بعد الكتابة).
+    match /presence/{id} {
+      allow read: if isMember();
+      allow create, update: if isMember()
+        && (isAdmin() || request.resource.data.uid == myUid())
+        && getAfter(/databases/$(database)/documents/checkins/$(id)).data.status == 'Approved'
+        && getAfter(/databases/$(database)/documents/checkins/$(id)).data.uid == request.resource.data.uid
+        && getAfter(/databases/$(database)/documents/checkins/$(id)).data.date == request.resource.data.date;
+      allow delete: if isAdmin();
+    }
 
     // ================= الشؤون الإدارية والمالية =================
 

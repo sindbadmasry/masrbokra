@@ -6,7 +6,7 @@
 import * as DB from './data.js';
 import { buildDashboard, isCadre, parseIds, studentsFromCSV, linkLegacyImport, tempPassword } from './logic.js';
 import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge, openForm, openSharedDoc } from './office.js';
-import { initCheckin, startCheckin, stopCheckin, pendingCheckins } from './checkin.js';
+import { initCheckin, startCheckin, stopCheckin, pendingCheckins, currentWorkplace } from './checkin.js';
 import { initReport, renderReportBuilder, renderProgramFilters, setReportPeriod, reportBusy, openSharedReport, openSavedReport, setSharedList } from './report.js';
 import { setSharedDocs } from './documents.js';
 import { initPerf, refreshPerformance, renderChoicesAdmin } from './perf.js';
@@ -281,6 +281,8 @@ function startApp() {
   fetchDashboard();
   startOffice(currentUser);
   startCheckin(currentUser);
+  presence.date = null;
+  watchPresenceFor($('att-date').value);
   renderReportBuilder();
 }
 
@@ -399,6 +401,8 @@ function stopSubscriptions() {
   unsubs = []; rangeUnsubs = [];
   stopOffice();
   stopCheckin();
+  if (presence.unsub) presence.unsub();
+  presence = { date: null, uids: new Set(), ready: false, unsub: null };
 }
 
 /* ================= تحميل البيانات (لحظي) ================= */
@@ -469,11 +473,34 @@ function populatePrograms() {
   renderProgramFilters();
 }
 
+/* ---------- المدرسون الحاضرون (الحضور بالموقع) ---------- */
+// بعد تحديد مكان العمل: لا يُختار في كشف الحضور كمنفذ إلا مدرس سُجّل حضوره في ذلك اليوم
+// (من داخل المكان أو بموافقة الإدارة). الأيام السابقة لبدء النظام بلا شرط.
+let presence = { date: null, uids: new Set(), ready: false, unsub: null };
+function presenceRequired(date) {
+  const w = currentWorkplace();
+  return !!(w && w.startDate && date && date >= w.startDate);
+}
+function watchPresenceFor(date) {
+  if (presence.date === date && presence.unsub) return;
+  if (presence.unsub) presence.unsub();
+  presence = { date, uids: new Set(), ready: false, unsub: null };
+  if (!date || !currentUser) return populateTeacherLists();
+  presence.unsub = DB.watchPresence(date, rows => {
+    presence.uids = new Set(rows.map(r => r.uid));
+    presence.ready = true;
+    populateTeacherLists();
+  }, (m) => console.warn('presence', m));
+  populateTeacherLists();
+}
+const teacherPresent = (t) => !presenceRequired($('att-date').value) || presence.uids.has(t.uid);
+
 function populateTeacherLists() {
   const users = (raw.users || []).filter(u => u.active !== false)
     .sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
   const list = users.length ? users.map(u => ({ uid: u.uid, name: u.name })) : [{ uid: currentUser.uid, name: currentUser.name }];
-  const signature = list.map(t => t.uid + t.name).join('|');
+  const required = presenceRequired($('att-date').value);
+  const signature = list.map(t => t.uid + t.name).join('|') + `#${required}:${[...presence.uids].sort().join(',')}`;
   if (populateTeacherLists.last === signature) return; // لا تعيد رسم القائمة وتفقد الاختيار
   populateTeacherLists.last = signature;
 
@@ -482,9 +509,12 @@ function populateTeacherLists() {
   const selected = new Set(alreadySelected.length ? alreadySelected : (remembered.length ? remembered : [currentUser.uid]));
   teachersCache = list;
 
-  $('teacher-list-upward').innerHTML = list.map((t, i) =>
-    `<button type="button" class="teacher-option ${selected.has(t.uid) || selected.has(t.name) ? 'selected' : ''}" data-action="select-teacher" data-idx="${i}" role="option"><span class="t-av">${esc(String(t.name || '?').trim().charAt(0))}</span><span class="t-name">${esc(t.name)}</span></button>`
-  ).join('');
+  $('teacher-list-upward').innerHTML = list.map((t, i) => {
+    const ok = teacherPresent(t);
+    const sel = ok && (selected.has(t.uid) || selected.has(t.name));
+    return `<button type="button" class="teacher-option ${sel ? 'selected' : ''} ${ok ? '' : 'locked'}" data-action="select-teacher" data-idx="${i}" role="option" ${ok ? '' : 'aria-disabled="true" title="لم يُسجَّل حضوره في هذا اليوم"'}><span class="t-av">${esc(String(t.name || '?').trim().charAt(0))}</span><span class="t-name">${esc(t.name)}</span>${ok ? '' : '<small class="t-lock"><i class="fas fa-lock"></i> لم يسجل حضوره</small>'}</button>`;
+  }).join('');
+  $('teacher-presence-note').classList.toggle('hidden', !required);
   updateTeacherLabel();
 
   if (isAdmin()) {
@@ -800,6 +830,8 @@ async function submitAttendance() {
   if (!ids.length || !date || !programs.length || !teachers.length) {
     return toast('يرجى إكمال البيانات الأساسية (الطلاب، البرامج، والمدرسين).', 'warning');
   }
+  const absentTeachers = teachers.filter(t => !teacherPresent(t));
+  if (absentTeachers.length) return toast(`لا يمكن اختيار ${absentTeachers.map(t => t.name).join('، ')}: لم يُسجَّل حضوره في ${fmtDate(date)}`, 'warning');
   const known = new Set((raw.students || []).map(s => String(s.id)));
   const unknown = known.size ? ids.filter(id => !known.has(id)) : [];
   if (unknown.length && !confirm(`الأكواد التالية غير مسجلة في قاعدة الطلاب:\n${unknown.join(' ، ')}\n\nهل تريد الإرسال على أي حال؟`)) return;
@@ -1445,9 +1477,12 @@ const ACTIONS = {
   'close-modal': (el) => closeModal(el.closest('.modal').id),
   'my-info': openMyInfo,
   'toggle-chip': (el) => { el.classList.toggle('selected'); updateProgCount(); },
-  'teachers-all': () => { document.querySelectorAll('#teacher-list-upward .teacher-option').forEach(el => el.classList.add('selected')); updateTeacherLabel(); },
+  'teachers-all': () => { document.querySelectorAll('#teacher-list-upward .teacher-option:not(.locked)').forEach(el => el.classList.add('selected')); updateTeacherLabel(); },
   'teachers-none': () => { document.querySelectorAll('#teacher-list-upward .teacher-option').forEach(el => el.classList.remove('selected')); updateTeacherLabel(); },
-  'select-teacher': (el) => { el.classList.toggle('selected'); updateTeacherLabel(); },
+  'select-teacher': (el) => {
+    if (el.classList.contains('locked')) return toast('لا يُختار إلا مدرس سُجّل حضوره في هذا اليوم (من «سجّل حضوري» أو بموافقة الإدارة)', 'warning');
+    el.classList.toggle('selected'); updateTeacherLabel();
+  },
   'pick-student': (el) => {
     const s = searchMatches[+el.dataset.idx];
     if (s) { if (!appendStudentId(s.id)) toast('الطالب مضاف بالفعل'); }
@@ -1541,6 +1576,7 @@ function bindEvents() {
   $('teacher-search').addEventListener('input', () => filterTable('teacher-search', 'table-teachers-report'));
   $('admin-student-search').addEventListener('input', renderAdmin);
   $('absence-threshold').addEventListener('input', renderAbsenceTable);
+  $('att-date').addEventListener('change', () => { if (currentUser) watchPresenceFor($('att-date').value); });
   $('students-csv-input').addEventListener('change', importStudentsFile);
   $('backup-input').addEventListener('change', importBackupFile);
 
@@ -1578,6 +1614,7 @@ function init() {
     esc, toast, openModal, closeModal, fmtDate, getLocalToday, notify, switchView,
     showLoader: (show) => showLoader(show),
     onCheckins: (rows) => { raw.checkins = rows; scheduleRecompute(); },
+    onWorkplace: () => { if (currentUser) watchPresenceFor($('att-date').value); },
     onBadge: (n) => { setOfficeBadge('checkins', n); if (dashboardData && dashboardData.data && isAdmin()) renderLeaves(dashboardData.data); },
     registerActions: (map) => Object.assign(ACTIONS, map)
   });

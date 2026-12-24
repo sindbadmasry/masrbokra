@@ -321,6 +321,20 @@ await t('إرجاع الدخول الأصلي', async () => {
     await assertSucceeds(updateDoc(doc(admin, `checkins/t1_${today}`), { status: 'Rejected', decidedBy: 'a1' }));
     await assertSucceeds(getDocs(collection(admin, 'checkins')));
   });
+  await t('«حاضر» لا يُنشأ بدون حضور معتمد', async () => {
+    const yb = writeBatch(teacher);
+    yb.set(doc(teacher, `checkins/t1_${today}`), rec({ lat: 29.96, distance: 1113, inside: false, status: 'Pending' }));
+    yb.set(doc(teacher, `presence/t1_${today}`), { uid: 't1', name: 'محمد', date: today });
+    await assertFails(yb.commit());
+  });
+  await t('المدير يقبل فيُنشأ «حاضر»، والأعضاء يقرؤونه', async () => {
+    const b = writeBatch(admin);
+    b.update(doc(admin, `checkins/t1_${today}`), { status: 'Approved' });
+    b.set(doc(admin, `presence/t1_${today}`), { uid: 't1', name: 'محمد', date: today });
+    await assertSucceeds(b.commit());
+    await assertSucceeds(getDocs(query(collection(teacher, 'presence'), where('date', '==', today))));
+  });
+  await t('لا «حاضر» باسم مدرس آخر', () => assertFails(setDoc(doc(teacher, `presence/a1_${today}`), { uid: 'a1', name: 'x', date: today })));
   await t('غير المسجل لا يسجل حضوراً', () => assertFails(setDoc(doc(anon, `checkins/t1_${today}`), rec({ status: 'Pending', inside: false }))));
 }
 

@@ -37,8 +37,9 @@ export function startCheckin(user) {
   stopCheckin();
   me = user;
   known = null;
-  unsubs.push(DB.watchWorkplace(w => { workplace = w; render(); }, (m) => console.warn('workplace', m)));
-  unsubs.push(DB.watchCheckins(me, rows => { notifyChanges(rows); checkins = rows; ctx.onCheckins(rows); render(); }, (m) => console.warn('checkins', m)));
+  backfilled = false;
+  unsubs.push(DB.watchWorkplace(w => { workplace = w; render(); ctx.onWorkplace && ctx.onWorkplace(); }, (m) => console.warn('workplace', m)));
+  unsubs.push(DB.watchCheckins(me, rows => { notifyChanges(rows); checkins = rows; ctx.onCheckins(rows); backfillPresence(rows); render(); }, (m) => console.warn('checkins', m)));
   render();
 }
 
@@ -46,6 +47,19 @@ export function stopCheckin() {
   while (unsubs.length) unsubs.pop()();
   checkins = []; workplace = null;
 }
+
+/** المدير: سجلات معتمدة قبل ميزة «الحاضرين» تحتاج سجل «حاضر» (مرة لكل جلسة) */
+let backfilled = false;
+function backfillPresence(rows) {
+  if (backfilled || !isAdmin()) return;
+  backfilled = true;
+  const recent = rows.filter(r => r.status === 'Approved' && r.date >= addDays(ctx.getLocalToday(), -45));
+  if (recent.length) DB.ensurePresence(recent).catch(e => console.warn('presence', e));
+}
+const addDays = (d, n) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+
+/** مكان العمل الحالي (لتفعيل شرط حضور المدرسين في كشف الحضور) */
+export const currentWorkplace = () => (C.validWorkplace(workplace) ? workplace : null);
 
 export const pendingCheckins = () => (isAdmin() ? checkins.filter(c => c.status === 'Pending').length : 0);
 
@@ -151,7 +165,7 @@ async function decide(id, status) {
   const r = checkins.find(c => c._id === id);
   if (!r) return;
   if (status === 'Rejected' && !confirm(`رفض طلب حضور ${r.name} يوم ${ctx.fmtDate(r.date)}؟`)) return;
-  try { await DB.decideCheckin(me, id, status); ctx.toast(status === 'Approved' ? 'تم قبول الحضور' : 'تم رفض الطلب', 'success'); }
+  try { await DB.decideCheckin(me, r, status); ctx.toast(status === 'Approved' ? 'تم قبول الحضور' : 'تم رفض الطلب', 'success'); }
   catch (e) { ctx.toast(e.message, 'error'); }
 }
 
@@ -169,6 +183,8 @@ async function saveWorkplaceForm() {
   const ll = C.parseLatLng($('ci-wp-coords').value);
   if (!ll) return ctx.toast('اكتب الإحداثيات (مثل 29.95123, 31.25456) أو الصق رابط الموقع من خرائط جوجل، أو اضغط «موقعي الحالي»', 'warning');
   const w = C.workplaceData({ lat: ll.lat, lng: ll.lng, radius: +$('ci-wp-radius').value, name: $('ci-wp-name').value });
+  // من هذا اليوم لا يُختار في كشف الحضور إلا المدرس الذي سُجّل حضوره
+  w.startDate = (workplace && workplace.startDate) || ctx.getLocalToday();
   if (!C.validWorkplace(w)) return ctx.toast(`النطاق من ${C.MIN_RADIUS} إلى ${C.MAX_RADIUS} متر`, 'warning');
   try { await DB.saveWorkplace(me, w); ctx.toast('تم حفظ مكان العمل', 'success'); }
   catch (e) { ctx.toast(e.message, 'error'); }

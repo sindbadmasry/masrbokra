@@ -69,6 +69,9 @@ body { background: var(--bg); margin: 0; color: var(--text-dark); line-height: 1
 .teacher-grid .teacher-option { border: 1px solid var(--border); background: var(--card-bg); color: var(--text-dark); font-family: inherit; text-align: right; padding: 7px 9px; gap: 8px; font-size: 13.5px; min-width: 0; }
 .teacher-grid .teacher-option:hover { background: var(--surface-2); }
 .teacher-grid .teacher-option.selected { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); }
+.teacher-grid .teacher-option.locked { opacity: .55; cursor: not-allowed; background: var(--surface-soft); flex-wrap: wrap; }
+.teacher-grid .teacher-option.locked:hover { background: var(--surface-soft); }
+.teacher-option .t-lock { flex-basis: 100%; font-size: 10.5px; color: var(--text-muted); font-weight: 700; }
 .t-av { width: 26px; height: 26px; border-radius: 50%; background: var(--surface-2); color: var(--text-muted); font-size: 12px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
 .teacher-option.selected .t-av { background: var(--primary); color: #fff; font-size: 0; }
 .teacher-option.selected .t-av::before { content: '\f00c'; font-family: 'Font Awesome 6 Free'; font-weight: 900; font-size: 11px; }

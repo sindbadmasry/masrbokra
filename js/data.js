@@ -299,12 +299,39 @@ export function submitCheckin(me, rec) {
     inside: !!rec.inside, status: rec.inside ? 'Approved' : 'Pending', note: rec.note || '',
     createdAt: serverTimestamp()
   };
-  return write(() => setDoc(doc(db, 'checkins', id), data), 'submitCheckin', 10000);
+  return write(() => {
+    const b = writeBatch(db);
+    b.set(doc(db, 'checkins', id), data);
+    // «حاضر اليوم» بدون الموقع: يقرؤه الجميع لاختيار المدرسين المنفذين في كشف الحضور
+    if (data.status === 'Approved') b.set(doc(db, 'presence', id), presenceData(data));
+    return b.commit();
+  }, 'submitCheckin', 10000);
 }
 
-export function decideCheckin(me, id, status) {
-  return write(() => updateDoc(doc(db, 'checkins', id), { status, decidedBy: me.uid, decidedByName: me.name || '', decidedAt: serverTimestamp() }), 'decideCheckin', 8000);
+const presenceData = (r) => ({ uid: r.uid, name: r.name || '', date: r.date, createdAt: serverTimestamp() });
+
+/** قرار المدير على طلب حضور: القبول يجعل المدرس «حاضراً» في ذلك اليوم، والرفض يلغيه */
+export function decideCheckin(me, rec, status) {
+  return write(() => {
+    const b = writeBatch(db);
+    b.update(doc(db, 'checkins', rec._id), { status, decidedBy: me.uid, decidedByName: me.name || '', decidedAt: serverTimestamp() });
+    if (status === 'Approved') b.set(doc(db, 'presence', rec._id), presenceData(rec));
+    else b.delete(doc(db, 'presence', rec._id));
+    return b.commit();
+  }, 'decideCheckin', 8000);
 }
+
+/** المدير: إنشاء «حاضر» لسجلات معتمدة سابقة إن لم يوجد */
+export function ensurePresence(rows) {
+  return write(() => {
+    const b = writeBatch(db);
+    rows.forEach(r => b.set(doc(db, 'presence', r._id), presenceData(r)));
+    return b.commit();
+  }, 'ensurePresence', 8000);
+}
+
+/** المدرسون الحاضرون (حضور معتمد بالموقع) في يوم */
+export const watchPresence = (date, fn, e) => watch(query(collection(db, 'presence'), where('date', '==', date)), fn, e);
 
 function rangeQuery(name, start, end) {
   const c = collection(db, name);
