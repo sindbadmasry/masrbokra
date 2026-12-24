@@ -354,9 +354,25 @@ function renderWork() {
   root.dataset.ready = '1';
   const today = ctx.getLocalToday();
   const users = (ctx.getUsers() || []).filter(u => u.active !== false).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
-  const dayBoxes = (u) => {
+  const dayChips = (u) => {
     const cur = C.scheduleOn(u.workSchedule, today) || [];
-    return C.WORK_WEEKDAYS.map(d => `<label class="wk-day"><input type="checkbox" data-wk-day="${esc(u.uid)}" value="${d}" ${cur.includes(d) ? 'checked' : ''}> ${C.WEEKDAY_NAMES[d]}</label>`).join('');
+    return C.ALL_WEEKDAYS.map(d => `<label class="wk-chip${C.WORK_WEEKDAYS.includes(d) ? '' : ' off-week'}"><input type="checkbox" data-wk-day="${esc(u.uid)}" value="${d}" ${cur.includes(d) ? 'checked' : ''}><span>${C.WEEKDAY_NAMES[d]}</span></label>`).join('');
+  };
+  const card = (u) => {
+    const cur = C.scheduleOn(u.workSchedule, today);
+    const initial = esc(String(u.name || '?').trim().charAt(0));
+    return `<div class="wk-card" data-wk-card="${esc(u.uid)}">
+      <div class="wk-card-head">
+        <span class="wk-avatar">${initial}</span>
+        <div class="wk-who"><b>${esc(u.name)}</b>
+          <small class="wk-state ${cur ? '' : 'text-danger'}" id="wk-state-${esc(u.uid)}">${cur ? `${daysWord(cur.length)}: ${esc(C.scheduleText(cur))}` : 'لم يُحدد جدول'}</small></div>
+      </div>
+      <div class="wk-chips" role="group" aria-label="أيام عمل ${esc(u.name)}">${dayChips(u)}</div>
+      <div class="wk-card-foot">
+        <label class="wk-from">يسري من <input type="date" id="wk-from-${esc(u.uid)}" class="input-field" value="${today}"></label>
+        <button class="btn btn-primary btn-sm" data-action="wk-save-schedule" data-uid="${esc(u.uid)}"><i class="fas fa-save"></i> حفظ</button>
+      </div>
+    </div>`;
   };
   root.innerHTML = `
     <div class="card">
@@ -370,13 +386,9 @@ function renderWork() {
     </div>
 
     <div class="card">
-      <div class="card-title"><i class="fas fa-user-clock"></i> جداول المدرسين <small class="text-muted">(أيام العمل الطبيعية: السبت إلى الثلاثاء)</small></div>
-      <div class="table-container"><table class="wk-table"><thead><tr><th>المدرس</th><th>أيام عمله</th><th>يسري من</th><th></th></tr></thead><tbody>
-        ${users.map(u => `<tr><td style="font-weight:700;">${esc(u.name)}${C.scheduleOn(u.workSchedule, today) ? '' : '<br><small class="text-danger">لم يُحدد جدول</small>'}</td>
-          <td class="wk-days">${dayBoxes(u)}</td>
-          <td><input type="date" id="wk-from-${esc(u.uid)}" class="input-field" value="${today}"></td>
-          <td><button class="btn btn-outline btn-sm" data-action="wk-save-schedule" data-uid="${esc(u.uid)}"><i class="fas fa-save"></i> حفظ</button></td></tr>`).join('')}
-      </tbody></table></div>
+      <div class="card-title"><i class="fas fa-user-clock"></i> جداول المدرسين</div>
+      <p class="muted-note" style="margin-top:0;">اضغط الأيام لاختيارها ثم «حفظ». الأيام المظللة خارج أيام العمل الطبيعية (السبت إلى الثلاثاء) ويمكن اختيارها أيضاً.</p>
+      <div class="wk-cards">${users.map(card).join('')}</div>
       <p class="muted-note">لكل مدرس 3 أيام عادةً واليوم الرابع إجازته الأسبوعية. تغيير الجدول يسري من التاريخ المختار فقط ولا يغيّر حساب ما قبله. المدرس بلا جدول تُحسب له كل أيام عمل الجمعية.</p>
     </div>
 
@@ -394,6 +406,7 @@ function renderWork() {
       <p class="muted-note">العطلة: لا يُطلب فيها أحد. اليوم الإضافي: يُحسب يوم عمل مطلوباً من المختارين (ومن يغيب عنه يُحسب غائباً)، ومن يحضر يوماً غير مطلوب منه يُحسب له يوماً إضافياً يعوّض غياباً، وما زاد يظهر للإدارة.</p>
     </div>`;
   renderCalTable();
+  root.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.wkDay) chipChanged(e.target); });
   ['wk-ms', 'wk-me', 'wk-es', 'wk-ee'].forEach(id => $(id).addEventListener('input', (e) => { e.target.dataset.dirty = '1'; }));
 }
 
@@ -413,3 +426,13 @@ function renderCalTable() {
 
 /** إعادة رسم تبويب نظام العمل عند تغيّر المستخدمين */
 export function refreshWork() { const r = $('work-root'); if (r) r.dataset.ready = ''; renderWork(); }
+
+/** تحديث ملخص بطاقة المدرس فوراً عند اختيار الأيام (قبل الحفظ) */
+function chipChanged(el) {
+  const uid = el.dataset.wkDay;
+  const days = [...document.querySelectorAll(`[data-wk-day="${uid}"]:checked`)].map(x => +x.value);
+  const st = $('wk-state-' + uid);
+  if (st) { st.textContent = days.length ? `${daysWord(days.length)}: ${C.scheduleText(days)} — لم يُحفظ` : 'بدون أيام — لم يُحفظ'; st.classList.add('unsaved'); st.classList.remove('text-danger'); }
+}
+
+const daysWord = (n) => (n === 1 ? 'يوم واحد' : n === 2 ? 'يومان' : `${n} أيام`);

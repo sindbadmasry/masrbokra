@@ -83,6 +83,8 @@ export function sortCheckins(list = []) {
 
 /** أيام العمل الطبيعية للجمعية: السبت إلى الثلاثاء (getUTCDay: السبت 6، الأحد 0، الاثنين 1، الثلاثاء 2) */
 export const WORK_WEEKDAYS = [6, 0, 1, 2];
+/** كل أيام الأسبوع بترتيب العرض (من السبت)؛ يمكن أن يعمل المدرس أي يوم */
+export const ALL_WEEKDAYS = [6, 0, 1, 2, 3, 4, 5];
 export const WEEKDAY_NAMES = { 6: 'السبت', 0: 'الأحد', 1: 'الاثنين', 2: 'الثلاثاء', 3: 'الأربعاء', 4: 'الخميس', 5: 'الجمعة' };
 export const DEFAULT_SHIFTS = { morning: { start: '09:00', end: '14:00' }, evening: { start: '15:00', end: '20:00' } };
 export const SHIFT_LABELS = { morning: 'صباحي', evening: 'مسائي' };
@@ -113,7 +115,7 @@ export function withSchedule(schedules, from, days) {
   return (schedules || []).filter(s => s.from !== from).concat([{ from, days: [...new Set(days)].sort() }]).sort((a, b) => (a.from < b.from ? -1 : 1));
 }
 
-export const scheduleText = (days) => (days && days.length ? WORK_WEEKDAYS.filter(d => days.includes(d)).map(d => WEEKDAY_NAMES[d]).join('، ') : 'غير محدد');
+export const scheduleText = (days) => (days && days.length ? ALL_WEEKDAYS.filter(d => days.includes(d)).map(d => WEEKDAY_NAMES[d]).join('، ') : 'غير محدد');
 
 /** تقويم الجمعية في يوم: عطلة؟ ومن المطلوب في يوم إضافي؟ */
 export function calendarOn(calendar, date) {

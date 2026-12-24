@@ -1313,7 +1313,7 @@ function renderTeacherSheet(filter = 'all') {
   });
   const weekday = (s) => new Date(s + 'T00:00:00').toLocaleDateString('ar-EG', { weekday: 'long' });
   const sum = [];
-  if (t.schedule) sum.push(`<span>جدوله: <b>${t.schedule.length ? [6, 0, 1, 2].filter(x => t.schedule.includes(x)).map(x => WD_AR[x]).join('، ') : 'بدون أيام'}</b></span>`);
+  if (t.schedule) sum.push(`<span>جدوله: <b>${t.schedule.length ? [6, 0, 1, 2, 3, 4, 5].filter(x => t.schedule.includes(x)).map(x => WD_AR[x]).join('، ') : 'بدون أيام'}</b></span>`);
   if (t.compensatedDays) sum.push(`<span>غياب عوّضه حضور إضافي: <b>${t.compensatedDays}</b></span>`);
   if (t.surplusDays) sum.push(`<span class="tp-surplus"><i class="fas fa-star"></i> حضر <b>${t.surplusDays}</b> يوم زيادة عن جدوله</span>`);
   if (t.pendingDays) sum.push(`<span style="color:#8a6d00">طلبات حضور معلّقة: <b>${t.pendingDays}</b></span>`);
