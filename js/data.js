@@ -281,8 +281,16 @@ export function watchWorkplace(fn, e) {
 }
 
 export function saveWorkplace(me, w) {
-  return write(() => setDoc(doc(db, 'meta', 'workplace'), Object.assign({}, w, { updatedBy: me.uid, updatedByName: me.name || '', updatedAt: serverTimestamp() })), 'saveWorkplace', 8000);
+  // merge: حفظ المكان لا يمسح مواعيد الفترات والعكس
+  return write(() => setDoc(doc(db, 'meta', 'workplace'), Object.assign({}, w, { updatedBy: me.uid, updatedByName: me.name || '', updatedAt: serverTimestamp() }), { merge: true }), 'saveWorkplace', 8000);
 }
+
+/* تقويم الجمعية: عطلات وأيام عمل إضافية (اجتماع، حفل...) بمن المطلوب فيها */
+export const watchCalendar = (fn, e) => watch(collection(db, 'calendar'), fn, e);
+export function saveCalendarDay(me, c) {
+  return write(() => addDoc(collection(db, 'calendar'), Object.assign({}, c, { createdBy: me.uid, createdByName: me.name || '', createdAt: serverTimestamp() })), 'saveCalendarDay', 8000);
+}
+export const deleteCalendarDay = (id) => write(() => deleteDoc(doc(db, 'calendar', id)), 'deleteCalendarDay', 8000);
 
 /** المدير يرى كل السجلات، والمدرس سجلاته فقط */
 export function watchCheckins(me, fn, e) {

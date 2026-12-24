@@ -6,7 +6,7 @@
 import * as DB from './data.js';
 import { buildDashboard, isCadre, parseIds, studentsFromCSV, linkLegacyImport, tempPassword } from './logic.js';
 import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge, openForm, openSharedDoc } from './office.js';
-import { initCheckin, startCheckin, stopCheckin, pendingCheckins, currentWorkplace } from './checkin.js';
+import { initCheckin, startCheckin, stopCheckin, pendingCheckins, currentWorkplace, currentShifts, currentCalendar, refreshWork } from './checkin.js';
 import { initReport, renderReportBuilder, renderProgramFilters, setReportPeriod, reportBusy, openSharedReport, openSavedReport, setSharedList } from './report.js';
 import { setSharedDocs } from './documents.js';
 import { initPerf, refreshPerformance, renderChoicesAdmin } from './perf.js';
@@ -272,7 +272,7 @@ function startApp() {
   stopSubscriptions();
   showLoader(true);
   const onErr = (msg) => toast(msg, 'error');
-  unsubs.push(DB.watchUsers(rows => { raw.users = rows; scheduleRecompute(); }, onErr));
+  unsubs.push(DB.watchUsers(rows => { raw.users = rows; scheduleRecompute(); refreshWork(); }, onErr));
   unsubs.push(DB.watchStudents(rows => { raw.students = rows; scheduleRecompute(); }, onErr));
   unsubs.push(DB.watchActivities(rows => { raw.activities = rows; scheduleRecompute(); }, onErr));
   unsubs.push(DB.watchLeaves(currentUser, rows => { raw.leaves = rows; checkLeaveNotifications(rows); scheduleRecompute(); }, onErr));
@@ -431,6 +431,7 @@ function recompute() {
     students: raw.students, users: raw.users, activities: raw.activities, leaves: raw.leaves,
     attendance: raw.attendance, performance: raw.performance, checkins: raw.checkins || [],
     checkinStart: (currentWorkplace() || {}).startDate || null,
+    calendar: currentCalendar(), shifts: currentShifts(),
     start, end, me: currentUser, today: getLocalToday()
   });
   dashboardData = { status: 'success', data };
@@ -449,6 +450,7 @@ function recompute() {
       $('tp-leaves').textContent = t.leaveDays || 0;
       tpSheetTeacher = t;
       if (!$('tp-sheet').classList.contains('hidden')) renderTeacherSheet(tpSheetFilter);
+      else renderTeacherLate(t);
     }
   }
   setReportPeriod(start, end);
@@ -543,7 +545,7 @@ function renderUI(d) {
   if (isAdmin()) {
     $('table-teachers-report').tBodies[0].innerHTML = (d.teachersReport || []).map((t, i) =>
       `<tr class="clickable" data-action="open-teacher" data-idx="${i}">
-        <td style="font-weight:800; color: var(--info);"><i class="fas fa-user-circle"></i> ${esc(t.name)}</td>
+        <td style="font-weight:800; color: var(--info);"><i class="fas fa-user-circle"></i> ${esc(t.name)}${t.surplusDays ? ` <button type="button" class="surplus-badge" data-action="open-teacher-sheet" data-idx="${i}" data-filter="extra" title="حضر أياماً زيادة عن جدوله">+${t.surplusDays} زيادة</button>` : ''}${t.pendingDays ? ` <small style="color:#8a6d00" title="طلبات حضور معلّقة"><i class="fas fa-hourglass-half"></i>${t.pendingDays}</small>` : ''}</td>
         <td><button type="button" class="count-link" style="color:var(--success);" data-action="open-teacher-sheet" data-idx="${i}" data-filter="present" title="كشف أيام الحضور">${esc(t.presentDays || 0)}</button></td>
         <td><button type="button" class="count-link" style="color:var(--danger);" data-action="open-teacher-sheet" data-idx="${i}" data-filter="absent" title="كشف أيام الغياب">${esc(t.absentDays || 0)}</button></td>
         <td><button type="button" class="count-link" style="color:var(--warning);" data-action="open-teacher-sheet" data-idx="${i}" data-filter="leave" title="كشف الإجازات">${esc(t.leaveDays || 0)}</button></td>
@@ -1272,12 +1274,30 @@ function openTeacherProfileModal(t) {
   $('tp-leaves').textContent = t.leaveDays || 0;
   tpSheetTeacher = t;
   $('tp-sheet').classList.add('hidden');
+  renderTeacherLate(t);
   openModal('teacher-profile-modal');
 }
 
 /** كشف أيام المدرس في الفترة: التاريخ واليوم والحالة (حضور / غياب / إجازة بنوعها) */
 let tpSheetTeacher = null, tpSheetFilter = 'all';
-const TP_STATUS = { present: ['حضور', 'var(--success)', 'fa-check'], absent: ['غياب', 'var(--danger)', 'fa-times'], leave: ['إجازة', 'var(--warning)', 'fa-umbrella-beach'] };
+const TP_STATUS = {
+  present: ['حضور', 'var(--success)', 'fa-check'], absent: ['غياب', 'var(--danger)', 'fa-times'], leave: ['إجازة', 'var(--warning)', 'fa-umbrella-beach'],
+  extra: ['إضافي', 'var(--primary)', 'fa-plus'], pending: ['معلّق', '#8a6d00', 'fa-hourglass-half']
+};
+const SHIFT_AR = { morning: 'صباحي', evening: 'مسائي' };
+const WD_AR = { 6: 'السبت', 0: 'الأحد', 1: 'الاثنين', 2: 'الثلاثاء', 3: 'الأربعاء', 4: 'الخميس', 5: 'الجمعة' };
+function renderTeacherLate(t) {
+  const rows = t.lateness || [];
+  $('tp-late').classList.toggle('hidden', !rows.length);
+  if (!rows.length) return;
+  const late = rows.filter(r => r.minutes > 0);
+  const total = late.reduce((s, r) => s + r.minutes, 0);
+  const hm = (m) => (m >= 60 ? `${Math.floor(m / 60)} س ${m % 60} د` : `${m} د`);
+  $('tp-late-summary').innerHTML = `<span>أيام مسجّلة: <b>${rows.length}</b></span><span>في الموعد: <b style="color:var(--success)">${rows.length - late.length}</b></span>
+    <span>متأخر: <b style="color:var(--danger)">${late.length}</b></span><span>إجمالي التأخير: <b>${hm(total)}</b></span>${late.length ? `<span>متوسط: <b>${hm(Math.round(total / late.length))}</b></span>` : ''}`;
+  $('tp-late-body').innerHTML = rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(fmtDate(r.date))}</td><td>${SHIFT_AR[r.shift] || ''}</td><td dir="ltr">${esc(r.time)}${r.inside ? '' : ' <small title="بموافقة المدير">✓م</small>'}</td>
+    <td style="font-weight:800; color:${r.minutes ? 'var(--danger)' : 'var(--success)'}">${r.minutes ? hm(r.minutes) : 'في الموعد'}</td></tr>`).join('');
+}
 function renderTeacherSheet(filter = 'all') {
   const t = tpSheetTeacher;
   if (!t) return;
@@ -1292,12 +1312,19 @@ function renderTeacherSheet(filter = 'all') {
     c.textContent = `${TP_STATUS[c.dataset.filter] ? TP_STATUS[c.dataset.filter][0] : 'الكل'} (${n})`;
   });
   const weekday = (s) => new Date(s + 'T00:00:00').toLocaleDateString('ar-EG', { weekday: 'long' });
+  const sum = [];
+  if (t.schedule) sum.push(`<span>جدوله: <b>${t.schedule.length ? [6, 0, 1, 2].filter(x => t.schedule.includes(x)).map(x => WD_AR[x]).join('، ') : 'بدون أيام'}</b></span>`);
+  if (t.compensatedDays) sum.push(`<span>غياب عوّضه حضور إضافي: <b>${t.compensatedDays}</b></span>`);
+  if (t.surplusDays) sum.push(`<span class="tp-surplus"><i class="fas fa-star"></i> حضر <b>${t.surplusDays}</b> يوم زيادة عن جدوله</span>`);
+  if (t.pendingDays) sum.push(`<span style="color:#8a6d00">طلبات حضور معلّقة: <b>${t.pendingDays}</b></span>`);
+  $('tp-sheet-summary').innerHTML = sum.join('');
   $('tp-sheet-body').innerHTML = rows.length ? rows.map((r, i) => {
     const [label, color, icon] = TP_STATUS[r.status];
     return `<tr><td>${i + 1}</td><td>${esc(fmtDate(r.date))}</td><td>${esc(weekday(r.date))}</td>
-      <td style="color:${color}; font-weight:800;"><i class="fas ${icon}"></i> ${label}${r.type ? ` <small>(${esc(r.type)})</small>` : ''}</td></tr>`;
+      <td style="color:${color}; font-weight:800;"><i class="fas ${icon}"></i> ${label}${r.type ? ` <small>(${esc(r.type)})</small>` : ''}${r.note ? ` <small class="text-muted">— ${esc(r.note)}</small>` : ''}${r.compensatedBy ? ` <small style="color:var(--success)">(عوّضه حضور ${esc(shortDate(r.compensatedBy))})</small>` : ''}${r.compensates ? ` <small>(عوّض غياب ${esc(shortDate(r.compensates))})</small>` : ''}</td></tr>`;
   }).join('') : `<tr><td colspan="4" class="muted-note" style="padding:16px;">لا توجد أيام ${filter === 'all' ? '' : TP_STATUS[filter][0]} في هذه الفترة.</td></tr>`;
   $('tp-sheet').classList.remove('hidden');
+  renderTeacherLate(t);
 }
 
 function openMyInfo() {
@@ -1605,6 +1632,7 @@ function init() {
     getUsers: () => raw.users || [],
     getCheckins: () => raw.checkins || [],
     getCheckinStart: () => (currentWorkplace() || {}).startDate || null,
+    getCalendar: () => currentCalendar(), getShifts: () => currentShifts(),
     getPrograms: () => allProgramNames(),
     getStudents: () => raw.students || [],
     getActivities: () => raw.activities || [],
@@ -1616,6 +1644,8 @@ function init() {
     esc, toast, openModal, closeModal, fmtDate, getLocalToday, notify, switchView,
     showLoader: (show) => showLoader(show),
     onCheckins: (rows) => { raw.checkins = rows; scheduleRecompute(); },
+    onCalendar: () => scheduleRecompute(),
+    getUsers: () => raw.users || [],
     onWorkplace: () => { if (currentUser) { watchPresenceFor($('att-date').value); scheduleRecompute(); } },
     onBadge: (n) => { setOfficeBadge('checkins', n); if (dashboardData && dashboardData.data && isAdmin()) renderLeaves(dashboardData.data); },
     registerActions: (map) => Object.assign(ACTIONS, map)

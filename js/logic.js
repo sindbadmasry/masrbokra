@@ -4,7 +4,7 @@
    من البيانات المحفوظة محلياً في Firestore، لذلك تعمل بدون إنترنت.
    دوال خالصة (بدون اتصال أو واجهة) لتسهيل اختبارها.
    ========================================================= */
-import { approvedDatesByUser } from './checkinlogic.js';
+import { approvedDatesByUser, teacherWorkDays, lateMinutes, shiftOf, scheduleOn, DEFAULT_SHIFTS } from './checkinlogic.js';
 
 /** أنواع الإجازات التي تُخصم من الرصيد السنوي */
 export const DEDUCTIBLE_LEAVES = ['اعتيادي', 'عارضة'];
@@ -135,26 +135,56 @@ export function buildDashboard(p) {
     const mine = (l) => (u.uid && l.teacherUid === u.uid) || l.teacher === u.name;
     const myApproved = approvedInRange.filter(mine);
     const leaveDates = [...new Set(myApproved.map(l => l.date))].sort();
-    const absentDates = [...teacherDays].filter(d => !present.has(d) && !leaveDates.includes(d)).sort();
-    const absentDays = absentDates.length;
-    // كشف أيام المدرس: حضور / غياب / إجازة (بنوعها) لكل يوم عمل أو إجازة في الفترة
     const leaveTypes = new Map();
     myApproved.forEach(l => { if (!leaveTypes.has(l.date)) leaveTypes.set(l.date, l.type || ''); });
-    const dayLog = [...new Set([...teacherDays, ...leaveDates, ...present])].sort().map(date => (
+
+    // قبل بدء الحضور بالموقع: أيام عمل الجمعية من كشوف الحضور (الطريقة السابقة)
+    const oldDays = [...teacherDays].filter(d => !byCheckin(d));
+    const oldLog = [...new Set([...oldDays, ...leaveDates.filter(d => !byCheckin(d)), ...[...present].filter(d => !byCheckin(d))])].sort().map(date => (
       present.has(date) ? { date, status: 'present' }
         : leaveTypes.has(date) ? { date, status: 'leave', type: leaveTypes.get(date) }
           : { date, status: 'absent' }));
+
+    // من بدء الحضور بالموقع: من جدول المدرس وتقويم الجمعية (مع التعويض والحضور الزائد)
+    let work = { log: [], absent: 0, extra: 0, compensated: 0, surplus: 0, pending: 0 };
+    if (checkinStart && (!end || end >= checkinStart)) {
+      const mineCi = (p.checkins || []).filter(c => c.uid === u.uid);
+      const from = start && start > checkinStart ? start : checkinStart;
+      const to = end || today;
+      work = teacherWorkDays({
+        uid: u.uid, schedules: u.workSchedule, from, to: to > today ? today : to, today,
+        approved: checkinDays.get(u.uid) || new Set(),
+        pending: new Set(mineCi.filter(c => c.status === 'Pending').map(c => c.date)),
+        leaves: new Map([...leaveTypes].filter(([d]) => byCheckin(d))),
+        calendar: p.calendar || [],
+        fallbackDays: new Set([...teacherDays].filter(byCheckin))
+      });
+    }
+    const dayLog = oldLog.concat(work.log);
+    // الغياب المحسوب = الغياب الذي لم يعوّضه حضور في يوم إضافي
+    const absentDates = dayLog.filter(r => r.status === 'absent' && !r.compensatedBy).map(r => r.date);
+    const absentDays = absentDates.length;
+    const presentDates = dayLog.filter(r => r.status === 'present' || r.status === 'extra').map(r => r.date);
+
+    // تقرير التأخير (بلا خصم): وقت «سجّل حضوري» مقارنة ببداية الفترة صباحي / مسائي
+    const shifts = p.shifts || DEFAULT_SHIFTS;
+    const lateness = (p.checkins || []).filter(c => c.uid === u.uid && c.status === 'Approved' && c.time && inRange(c.date, start, end))
+      .map(c => ({ date: c.date, time: c.time, shift: shiftOf(c.time, shifts), minutes: lateMinutes(c.time, shifts), inside: !!c.inside }))
+      .sort((a, b) => (a.date < b.date ? -1 : 1));
 
     const usedThisYear = leaves.filter(l => mine(l) && l.status === 'Approved' && String(l.date).startsWith(year) && DEDUCTIBLE_LEAVES.includes(l.type)).length;
     const annual = Number.isFinite(+u.annualBalance) && u.annualBalance !== '' && u.annualBalance != null ? +u.annualBalance : DEFAULT_ANNUAL_BALANCE;
 
     return {
       uid: u.uid, username: u.username, name: u.name, role: u.role, photo: u.photo,
-      presentDays: present.size,
+      presentDays: presentDates.length,
       absentDays,
+      extraDays: work.extra, compensatedDays: work.compensated, surplusDays: work.surplus, pendingDays: work.pending,
+      schedule: checkinStart ? scheduleOn(u.workSchedule, today < checkinStart ? checkinStart : today) : null,
+      lateness,
       leaveDays: leaveDates.length,
       leaveDates,
-      presentDates: [...present].sort(),
+      presentDates,
       absentDates,
       dayLog,
       balance: annual - usedThisYear,

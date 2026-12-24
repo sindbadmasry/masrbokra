@@ -410,6 +410,7 @@
         <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="users"><i class="fas fa-users-gear"></i> المستخدمون</button>
         <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="records"><i class="fas fa-list-check"></i> السجلات</button>
         <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="activities"><i class="fas fa-list-check"></i> اختيارات الأداء</button>
+        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="work"><i class="fas fa-calendar-week"></i> نظام العمل</button>
         <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="backup"><i class="fas fa-database"></i> النسخ</button>
       </div>
 
@@ -489,6 +490,8 @@
           <div id="ch-list" class="ch-list"></div>
         </div>
       </div>
+
+      <div id="admin-view-work" class="admin-view hidden"><div id="work-root"></div></div>
 
       <div id="admin-view-backup" class="admin-view hidden">
         <div class="card">
@@ -613,9 +616,17 @@
           <button type="button" class="chip" data-action="tp-sheet" data-filter="present">حضور</button>
           <button type="button" class="chip" data-action="tp-sheet" data-filter="absent">غياب</button>
           <button type="button" class="chip" data-action="tp-sheet" data-filter="leave">إجازات</button>
+          <button type="button" class="chip" data-action="tp-sheet" data-filter="extra">إضافي</button>
+          <button type="button" class="chip" data-action="tp-sheet" data-filter="pending">معلّق</button>
         </div>
       </div>
+      <div id="tp-sheet-summary" class="tp-sheet-summary"></div>
       <div class="table-container tp-sheet-table"><table class="report-table"><thead><tr><th>م</th><th>التاريخ</th><th>اليوم</th><th>الحالة</th></tr></thead><tbody id="tp-sheet-body"></tbody></table></div>
+    </div>
+    <div id="tp-late" class="tp-sheet hidden">
+      <div class="tp-sheet-head"><b><i class="fas fa-clock"></i> تقرير مواعيد الحضور والتأخير <small class="text-muted">(للعلم بدون خصم)</small></b></div>
+      <div id="tp-late-summary" class="tp-sheet-summary"></div>
+      <div class="table-container tp-sheet-table"><table class="report-table"><thead><tr><th>م</th><th>التاريخ</th><th>الفترة</th><th>وقت الحضور</th><th>التأخير</th></tr></thead><tbody id="tp-late-body"></tbody></table></div>
     </div>
   </div>
 </div>

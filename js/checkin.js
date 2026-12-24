@@ -10,7 +10,7 @@ import * as DB from './data.js';
 import * as C from './checkinlogic.js';
 
 let ctx = null, me = null;
-let workplace = null, checkins = [], known = null;
+let workplace = null, checkins = [], known = null, calendar = [];
 const unsubs = [];
 const UI = { from: '', to: '', search: '' };
 const $ = (id) => document.getElementById(id);
@@ -29,6 +29,11 @@ export function initCheckin(context) {
     'ci-decide': (el) => decide(el.dataset.id, el.dataset.status),
     'ci-wp-here': () => workplaceFromHere(),
     'ci-wp-save': () => saveWorkplaceForm(),
+    'wk-save-shifts': () => saveShifts(),
+    'wk-save-schedule': (el) => saveSchedule(el.dataset.uid),
+    'wk-add-day': () => addCalendarDay(),
+    'wk-del-day': (el) => { if (confirm('حذف هذا اليوم من التقويم؟')) DB.deleteCalendarDay(el.dataset.id).then(() => ctx.toast('تم الحذف', 'success')).catch(e => ctx.toast(e.message, 'error')); },
+    'wk-aud': () => { $('wk-aud-list').classList.toggle('hidden', $('wk-aud').value !== 'some'); },
     'ci-filter': () => { UI.from = $('ci-from').value; UI.to = $('ci-to').value; UI.search = $('ci-search').value.trim(); renderView(); }
   });
 }
@@ -39,14 +44,19 @@ export function startCheckin(user) {
   known = null;
   backfilled = false;
   unsubs.push(DB.watchWorkplace(w => { workplace = w; render(); ctx.onWorkplace && ctx.onWorkplace(); }, (m) => console.warn('workplace', m)));
+  unsubs.push(DB.watchCalendar(rows => { calendar = rows; ctx.onCalendar && ctx.onCalendar(rows); renderWork(); }, (m) => console.warn('calendar', m)));
   unsubs.push(DB.watchCheckins(me, rows => { notifyChanges(rows); checkins = rows; ctx.onCheckins(rows); backfillPresence(rows); render(); }, (m) => console.warn('checkins', m)));
   render();
 }
 
 export function stopCheckin() {
   while (unsubs.length) unsubs.pop()();
-  checkins = []; workplace = null;
+  checkins = []; workplace = null; calendar = [];
 }
+
+/** مواعيد الفترتين (من الإعدادات) والتقويم، لحساب الغياب والتأخير */
+export const currentShifts = () => (workplace && workplace.shifts) || C.DEFAULT_SHIFTS;
+export const currentCalendar = () => calendar;
 
 /** المدير: سجلات معتمدة قبل ميزة «الحاضرين» تحتاج سجل «حاضر» (مرة لكل جلسة) */
 let backfilled = false;
@@ -196,6 +206,7 @@ export function render() {
   if (!me || !ctx) return;
   renderCard();
   renderView();
+  renderWork();
   ctx.onBadge(pendingCheckins());
 }
 
@@ -286,3 +297,119 @@ function renderView() {
         || '<tr><td colspan="6" class="muted-note" style="padding:16px;">لا توجد سجلات</td></tr>'}</tbody></table></div>
     </div>`;
 }
+
+/* ================= الإعدادات ← نظام العمل (المدير) ================= */
+
+async function saveShifts() {
+  const v = (id) => $(id).value;
+  const shifts = { morning: { start: v('wk-ms'), end: v('wk-me') }, evening: { start: v('wk-es'), end: v('wk-ee') } };
+  if (Object.values(shifts).some(s => !s.start || !s.end || s.start >= s.end)) return ctx.toast('راجع المواعيد: البداية قبل النهاية لكل فترة', 'warning');
+  if (shifts.morning.end > shifts.evening.start) return ctx.toast('الفترة المسائية تبدأ بعد نهاية الصباحية', 'warning');
+  if (!C.validWorkplace(workplace)) return ctx.toast('حدد مكان العمل أولاً من الإدارية ← حضور المدرسين', 'warning');
+  try { await DB.saveWorkplace(me, { shifts }); ['wk-ms', 'wk-me', 'wk-es', 'wk-ee'].forEach(id => delete $(id).dataset.dirty); ctx.toast('تم حفظ مواعيد العمل', 'success'); } catch (e) { ctx.toast(e.message, 'error'); }
+}
+
+async function saveSchedule(uid) {
+  const u = (ctx.getUsers() || []).find(x => x.uid === uid);
+  if (!u) return;
+  const days = [...document.querySelectorAll(`[data-wk-day="${uid}"]:checked`)].map(el => +el.value);
+  const from = $('wk-from-' + uid).value || ctx.getLocalToday();
+  if (!days.length && !confirm(`حفظ جدول بدون أيام لـ ${u.name}؟ لن يُطلب منه حضور إلا في الأيام الإضافية.`)) return;
+  try {
+    await DB.updateUserProfile(uid, { workSchedule: C.withSchedule(u.workSchedule, from, days) });
+    ctx.toast(`تم حفظ جدول ${u.name}: ${C.scheduleText(days)} (من ${ctx.fmtDate(from)})`, 'success');
+  } catch (e) { ctx.toast(e.message, 'error'); }
+}
+
+async function addCalendarDay() {
+  const date = $('wk-date').value, type = $('wk-type').value, title = $('wk-title').value.trim();
+  if (!date) return ctx.toast('اختر التاريخ', 'warning');
+  if (!title) return ctx.toast('اكتب الوصف (مثلاً: اجتماع المدرسين، حفل نهاية العام، عطلة عيد)', 'warning');
+  let audience = ['all'];
+  if (type === 'extra' && $('wk-aud').value === 'some') {
+    audience = [...document.querySelectorAll('#wk-aud-list input:checked')].map(el => el.value);
+    if (!audience.length) return ctx.toast('اختر المدرسين المطلوبين', 'warning');
+  }
+  try {
+    await DB.saveCalendarDay(me, { date, type, title, audience: type === 'extra' ? audience : ['all'] });
+    $('wk-title').value = '';
+    ctx.toast('تمت الإضافة للتقويم', 'success');
+  } catch (e) { ctx.toast(e.message, 'error'); }
+}
+
+function renderWork() {
+  const root = $('work-root');
+  if (!root || !isAdmin()) return;
+  const esc = ctx.esc;
+  const sh = currentShifts();
+  // النموذج يُرسم مرة (حتى لا تضيع اختيارات لم تُحفظ)، والتقويم والمواعيد تتحدث دائماً
+  if (root.dataset.ready) {
+    renderCalTable();
+    [['wk-ms', sh.morning.start], ['wk-me', sh.morning.end], ['wk-es', sh.evening.start], ['wk-ee', sh.evening.end]].forEach(([id, v]) => {
+      const el = $(id); if (el && document.activeElement !== el && !el.dataset.dirty) el.value = v;
+    });
+    return;
+  }
+  if (!(ctx.getUsers() || []).length) return;
+  root.dataset.ready = '1';
+  const today = ctx.getLocalToday();
+  const users = (ctx.getUsers() || []).filter(u => u.active !== false).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+  const dayBoxes = (u) => {
+    const cur = C.scheduleOn(u.workSchedule, today) || [];
+    return C.WORK_WEEKDAYS.map(d => `<label class="wk-day"><input type="checkbox" data-wk-day="${esc(u.uid)}" value="${d}" ${cur.includes(d) ? 'checked' : ''}> ${C.WEEKDAY_NAMES[d]}</label>`).join('');
+  };
+  root.innerHTML = `
+    <div class="card">
+      <div class="card-title"><i class="fas fa-clock"></i> مواعيد العمل</div>
+      <div class="wk-shifts">
+        <div><b>الفترة الصباحية</b><div class="input-row"><label>من <input type="time" id="wk-ms" class="input-field" value="${esc(sh.morning.start)}"></label><label>إلى <input type="time" id="wk-me" class="input-field" value="${esc(sh.morning.end)}"></label></div></div>
+        <div><b>الفترة المسائية</b><div class="input-row"><label>من <input type="time" id="wk-es" class="input-field" value="${esc(sh.evening.start)}"></label><label>إلى <input type="time" id="wk-ee" class="input-field" value="${esc(sh.evening.end)}"></label></div></div>
+      </div>
+      <button class="btn btn-primary" data-action="wk-save-shifts"><i class="fas fa-save"></i> حفظ المواعيد</button>
+      <p class="muted-note">يسجّل المدرس حضوره في أي فترة ويُحسب له يوم عمل واحد. التأخير عن بداية الفترة يظهر في تقرير المدرس للعلم فقط بدون خصم.</p>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><i class="fas fa-user-clock"></i> جداول المدرسين <small class="text-muted">(أيام العمل الطبيعية: السبت إلى الثلاثاء)</small></div>
+      <div class="table-container"><table class="wk-table"><thead><tr><th>المدرس</th><th>أيام عمله</th><th>يسري من</th><th></th></tr></thead><tbody>
+        ${users.map(u => `<tr><td style="font-weight:700;">${esc(u.name)}${C.scheduleOn(u.workSchedule, today) ? '' : '<br><small class="text-danger">لم يُحدد جدول</small>'}</td>
+          <td class="wk-days">${dayBoxes(u)}</td>
+          <td><input type="date" id="wk-from-${esc(u.uid)}" class="input-field" value="${today}"></td>
+          <td><button class="btn btn-outline btn-sm" data-action="wk-save-schedule" data-uid="${esc(u.uid)}"><i class="fas fa-save"></i> حفظ</button></td></tr>`).join('')}
+      </tbody></table></div>
+      <p class="muted-note">لكل مدرس 3 أيام عادةً واليوم الرابع إجازته الأسبوعية. تغيير الجدول يسري من التاريخ المختار فقط ولا يغيّر حساب ما قبله. المدرس بلا جدول تُحسب له كل أيام عمل الجمعية.</p>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><i class="fas fa-calendar-days"></i> تقويم الجمعية: عطلات وأيام إضافية</div>
+      <div class="wk-cal-form">
+        <input type="date" id="wk-date" class="input-field" value="${today}" aria-label="التاريخ">
+        <select id="wk-type" class="input-field" aria-label="النوع"><option value="extra">يوم عمل إضافي (اجتماع / حفل...)</option><option value="holiday">عطلة (لا يُحسب غياب)</option></select>
+        <input id="wk-title" class="input-field" placeholder="الوصف: اجتماع المدرسين، حفل..." aria-label="الوصف">
+        <select id="wk-aud" class="input-field" data-action="wk-aud" aria-label="المطلوبون"><option value="all">كل المدرسين</option><option value="some">مدرسون محددون</option></select>
+        <button class="btn btn-success" data-action="wk-add-day"><i class="fas fa-plus"></i> إضافة</button>
+      </div>
+      <div id="wk-aud-list" class="wk-aud-list hidden">${users.map(u => `<label class="wk-day"><input type="checkbox" value="${esc(u.uid)}"> ${esc(u.name)}</label>`).join('')}</div>
+      <div class="table-container"><table><thead><tr><th>التاريخ</th><th>اليوم</th><th>النوع</th><th>الوصف</th><th>المطلوبون</th><th></th></tr></thead><tbody id="wk-cal-body"></tbody></table></div>
+      <p class="muted-note">العطلة: لا يُطلب فيها أحد. اليوم الإضافي: يُحسب يوم عمل مطلوباً من المختارين (ومن يغيب عنه يُحسب غائباً)، ومن يحضر يوماً غير مطلوب منه يُحسب له يوماً إضافياً يعوّض غياباً، وما زاد يظهر للإدارة.</p>
+    </div>`;
+  renderCalTable();
+  ['wk-ms', 'wk-me', 'wk-es', 'wk-ee'].forEach(id => $(id).addEventListener('input', (e) => { e.target.dataset.dirty = '1'; }));
+}
+
+function renderCalTable() {
+  const body = $('wk-cal-body');
+  if (!body) return;
+  const esc = ctx.esc;
+  const users = ctx.getUsers() || [];
+  const audText = (c) => (!c.audience || c.audience.includes('all') ? 'كل المدرسين' : c.audience.map(id => (users.find(u => u.uid === id) || {}).name || '؟').join('، '));
+  const cal = [...calendar].sort((a, b) => (a.date < b.date ? 1 : -1));
+  body.innerHTML = cal.map(c => `<tr><td>${esc(ctx.fmtDate(c.date))}</td><td>${C.WEEKDAY_NAMES[C.weekday(c.date)]}</td>
+      <td>${c.type === 'holiday' ? '<span class="badge bg-rejected">عطلة</span>' : '<span class="badge bg-approved">يوم إضافي</span>'}</td>
+      <td>${esc(c.title || '')}</td><td>${c.type === 'holiday' ? '-' : esc(audText(c))}</td>
+      <td><button class="icon-btn mini" data-action="wk-del-day" data-id="${esc(c._id)}" title="حذف" aria-label="حذف"><i class="fas fa-trash" style="color:var(--danger)"></i></button></td></tr>`).join('')
+    || '<tr><td colspan="6" class="muted-note" style="padding:14px;">لا توجد أيام في التقويم</td></tr>';
+}
+
+/** إعادة رسم تبويب نظام العمل عند تغيّر المستخدمين */
+export function refreshWork() { const r = $('work-root'); if (r) r.dataset.ready = ''; renderWork(); }

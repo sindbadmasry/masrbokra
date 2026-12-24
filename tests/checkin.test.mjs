@@ -75,3 +75,49 @@ test('من بدء الحضور بالموقع يُعتد بـ«سجّل حضور
   const old = buildDashboard(base).teachersReport[0];
   assert.deepEqual(old.absentDates, [], 'بدون مكان عمل: الطريقة القديمة');
 });
+
+import { teacherWorkDays, scheduleOn, withSchedule, shiftOf, lateMinutes, weekday } from '../js/checkinlogic.js';
+
+test('الجدول الساري في تاريخ', () => {
+  const s = withSchedule(withSchedule([], '2026-12-01', [6, 0, 1]), '2027-01-01', [0, 1, 2]);
+  assert.deepEqual(scheduleOn(s, '2026-12-15'), [0, 1, 6]);
+  assert.deepEqual(scheduleOn(s, '2027-01-05'), [0, 1, 2]);
+  assert.equal(scheduleOn(s, '2026-11-30'), null);
+  assert.equal(weekday('2026-12-26'), 6, '26 ديسمبر 2026 سبت');
+});
+
+test('الغياب من الجدول: إجازة أسبوعية، عطلة، يوم إضافي مطلوب، تعويض وحضور زائد', () => {
+  // أسبوع 26 ديسمبر (سبت) .. 1 يناير؛ جدوله سبت وأحد واثنين، وإجازته الثلاثاء
+  const calendar = [
+    { date: '2026-12-28', type: 'holiday', title: 'عطلة' },
+    { date: '2026-12-30', type: 'extra', title: 'اجتماع', audience: ['all'] },
+    { date: '2026-12-31', type: 'extra', title: 'حفل', audience: ['t2'] }
+  ];
+  const r = teacherWorkDays({
+    uid: 't1', schedules: [{ from: '2026-12-01', days: [6, 0, 1] }], from: '2026-12-26', to: '2027-01-01', today: '2027-01-10',
+    approved: new Set(['2026-12-26', '2026-12-29', '2026-12-31']), leaves: new Map(), calendar
+  });
+  const st = Object.fromEntries(r.log.map(x => [x.date, x.status]));
+  assert.deepEqual(st, { '2026-12-26': 'present', '2026-12-27': 'absent', '2026-12-29': 'extra', '2026-12-30': 'absent', '2026-12-31': 'extra' });
+  assert.equal(r.log.find(x => x.date === '2026-12-30').note, 'اجتماع');
+  assert.deepEqual([r.present, r.absent, r.compensated, r.surplus], [3, 0, 2, 0], 'يوما الحضور الإضافيان عوّضا غيابين');
+  const r2 = teacherWorkDays({ uid: 't1', schedules: [{ from: '2026-12-01', days: [6] }], from: '2026-12-26', to: '2026-12-29', today: '2027-01-10', approved: new Set(['2026-12-26', '2026-12-27', '2026-12-29']) });
+  assert.deepEqual([r2.absent, r2.surplus, r2.extra], [0, 2, 2], 'حضور زائد عن جدوله');
+});
+
+test('اليوم الحالي والمعلّق والإجازة وبدون جدول', () => {
+  const r = teacherWorkDays({ uid: 't1', schedules: [{ from: '2026-12-01', days: [6, 0, 1, 2] }], from: '2026-12-26', to: '2026-12-29', today: '2026-12-29',
+    pending: new Set(['2026-12-26']), leaves: new Map([['2026-12-27', 'عارضة']]) });
+  assert.deepEqual(r.log.map(x => x.status), ['pending', 'leave', 'absent'], 'اليوم (29) لا يُحسب غياباً قبل انتهائه');
+  const f = teacherWorkDays({ uid: 't1', from: '2026-12-26', to: '2026-12-28', today: '2027-01-01', fallbackDays: new Set(['2026-12-27']) });
+  assert.deepEqual(f.log.map(x => x.date + x.status), ['2026-12-27absent'], 'بدون جدول: أيام عمل الجمعية');
+});
+
+test('الفترة والتأخير', () => {
+  const sh = { morning: { start: '09:00', end: '14:00' }, evening: { start: '16:00', end: '20:00' } };
+  assert.equal(shiftOf('08:40', sh), 'morning');
+  assert.equal(shiftOf('15:50', sh), 'evening');
+  assert.equal(lateMinutes('09:20', sh), 20);
+  assert.equal(lateMinutes('08:50', sh), 0);
+  assert.equal(lateMinutes('16:45', sh), 45);
+});

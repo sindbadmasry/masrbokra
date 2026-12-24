@@ -568,7 +568,7 @@ function computeMonthPayroll(month) {
   ensureMonthAttendance(month);
   const { start, end } = F.monthRange(month);
   const users = ctx.getUsers();
-  const dash = buildDashboard({ users, students: [], attendance: S.monthAttendance, performance: [], leaves: S.leaves, activities: [], checkins: ctx.getCheckins ? ctx.getCheckins() : [], checkinStart: ctx.getCheckinStart ? ctx.getCheckinStart() : null, start, end, me, today: today() });
+  const dash = buildDashboard({ users, students: [], attendance: S.monthAttendance, performance: [], leaves: S.leaves, activities: [], checkins: ctx.getCheckins ? ctx.getCheckins() : [], checkinStart: ctx.getCheckinStart ? ctx.getCheckinStart() : null, calendar: ctx.getCalendar ? ctx.getCalendar() : [], shifts: ctx.getShifts ? ctx.getShifts() : undefined, start, end, me, today: today() });
   const absences = new Map();
   dash.teachersReport.forEach(t => absences.set(t.uid, { absentDays: t.absentDays, absentDates: t.absentDates || [], unpaidLeaveDays: 0 }));
   S.leaves.filter(l => l.status === 'Approved' && l.type === 'بدون أجر' && l.date >= start && l.date <= end).forEach(l => {
@@ -1038,6 +1038,8 @@ const ACTIONS = {
     const data = computeMonthPayroll(month);
     if (!data.lines.length) return ctx.toast('لا يوجد موظفون في الكشف', 'warning');
     const unapplied = absenceLines(data).filter(l => !l.absence.applied);
+    const pendingCi = (ctx.getCheckins ? ctx.getCheckins() : []).filter(c => c.status === 'Pending' && String(c.date).startsWith(month));
+    if (pendingCi.length && !confirm(`يوجد ${pendingCi.length} طلب حضور معلّق في ${F.monthLabel(month)} (${[...new Set(pendingCi.map(c => c.name))].join('، ')}).\nيُفضّل الموافقة عليها أو رفضها أولاً من الإدارية ← حضور المدرسين، لأنها لا تُحسب حضوراً ولا غياباً حتى يُبت فيها. متابعة الاعتماد؟`)) return;
     if (unapplied.length && !confirm(`تنبيه غياب:\n${unapplied.map(l => `• ${l.name}: غاب ${l.absence.days} يوم ويستحق خصم ${moneyText(l.absence.amount)}`).join('\n')}\n\nهذه الخصومات غير مطبقة في الكشف (اضغط «خصم» بجانب كل موظف لتطبيقها). اعتماد الكشف بدونها؟`)) return;
     if (!navigator.onLine && !confirm('أنت غير متصل. سيُعتمد الكشف على الجهاز ويُرفع لاحقاً. تأكد أن بيانات الغياب محدثة. متابعة؟')) return;
     if (!confirm(`اعتماد كشف مرتبات ${F.monthLabel(month)}؟\nعدد الموظفين: ${data.totals.employees}\nصافي الإجمالي: ${moneyText(data.totals.net)}`)) return;

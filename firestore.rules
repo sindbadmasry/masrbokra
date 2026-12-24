@@ -108,6 +108,14 @@ service cloud.firestore {
         && request.resource.data.cosLat is number && request.resource.data.cosLat > 0 && request.resource.data.cosLat <= 1;
     }
 
+    // تقويم الجمعية: عطلات وأيام عمل إضافية
+    match /calendar/{id} {
+      allow read: if isMember();
+      allow create, update: if isAdmin() && validDate(request.resource.data.date)
+        && request.resource.data.type in ['holiday', 'extra'];
+      allow delete: if isAdmin();
+    }
+
     function workplaceDoc() { return /databases/$(database)/documents/meta/workplace; }
     // نفس معادلة المسافة في التطبيق (js/checkinlogic.js): بالمتر، تقريبية ودقيقة لمئات الأمتار
     function insideWorkplace(d) {

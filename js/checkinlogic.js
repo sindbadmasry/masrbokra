@@ -78,3 +78,103 @@ export function sortCheckins(list = []) {
   return [...list].sort((a, b) => (a.status !== 'Pending') - (b.status !== 'Pending')
     || String(b.date).localeCompare(String(a.date)) || String(b.time || '').localeCompare(String(a.time || '')));
 }
+
+/* ================= نظام العمل: الجدول والتقويم والغياب والتأخير ================= */
+
+/** أيام العمل الطبيعية للجمعية: السبت إلى الثلاثاء (getUTCDay: السبت 6، الأحد 0، الاثنين 1، الثلاثاء 2) */
+export const WORK_WEEKDAYS = [6, 0, 1, 2];
+export const WEEKDAY_NAMES = { 6: 'السبت', 0: 'الأحد', 1: 'الاثنين', 2: 'الثلاثاء', 3: 'الأربعاء', 4: 'الخميس', 5: 'الجمعة' };
+export const DEFAULT_SHIFTS = { morning: { start: '09:00', end: '14:00' }, evening: { start: '15:00', end: '20:00' } };
+export const SHIFT_LABELS = { morning: 'صباحي', evening: 'مسائي' };
+
+export const weekday = (date) => new Date(date + 'T00:00:00Z').getUTCDay();
+
+export function addDays(date, n) {
+  const d = new Date(date + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+export function dateRange(from, to) {
+  const out = [];
+  for (let d = from; d <= to && out.length < 1200; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+
+/** أيام جدول المدرس السارية في تاريخ: آخر جدول يبدأ في هذا التاريخ أو قبله، أو null */
+export function scheduleOn(schedules, date) {
+  let best = null;
+  (schedules || []).forEach(s => { if (s && Array.isArray(s.days) && s.from <= date && (!best || s.from >= best.from)) best = s; });
+  return best ? best.days : null;
+}
+
+/** إضافة جدول جديد يسري من تاريخ (ويحل محل جدول بنفس التاريخ) */
+export function withSchedule(schedules, from, days) {
+  return (schedules || []).filter(s => s.from !== from).concat([{ from, days: [...new Set(days)].sort() }]).sort((a, b) => (a.from < b.from ? -1 : 1));
+}
+
+export const scheduleText = (days) => (days && days.length ? WORK_WEEKDAYS.filter(d => days.includes(d)).map(d => WEEKDAY_NAMES[d]).join('، ') : 'غير محدد');
+
+/** تقويم الجمعية في يوم: عطلة؟ ومن المطلوب في يوم إضافي؟ */
+export function calendarOn(calendar, date) {
+  const rows = (calendar || []).filter(c => c.date === date);
+  return {
+    holiday: rows.find(c => c.type === 'holiday') || null,
+    extra: rows.filter(c => c.type === 'extra')
+  };
+}
+const requiredInExtra = (extra, uid) => extra.some(c => !Array.isArray(c.audience) || !c.audience.length || c.audience.includes('all') || c.audience.includes(uid));
+
+/** الفترة (صباحي / مسائي) لوقت حضور، ودقائق التأخير عن بدايتها */
+const mins = (t) => { const m = String(t || '').match(/^(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : null; };
+export function shiftOf(time, shifts = DEFAULT_SHIFTS) {
+  const t = mins(time);
+  const ev = mins((shifts.evening || DEFAULT_SHIFTS.evening).start);
+  const mEnd = mins((shifts.morning || DEFAULT_SHIFTS.morning).end);
+  if (t == null) return 'morning';
+  // بعد نهاية الصباحي أو قرب بداية المسائي يُحسب على المسائي
+  return t >= Math.min(ev, mEnd ?? ev) ? 'evening' : 'morning';
+}
+export function lateMinutes(time, shifts = DEFAULT_SHIFTS) {
+  const t = mins(time);
+  if (t == null) return 0;
+  const s = shifts[shiftOf(time, shifts)] || DEFAULT_SHIFTS[shiftOf(time, shifts)];
+  return Math.max(0, t - mins(s.start));
+}
+
+/**
+ * أيام مدرس من بدء الحضور بالموقع:
+ * المطلوب = أيام جدوله + الأيام الإضافية المطلوب فيها − العطلات (بدون جدول: أيام عمل الجمعية fallbackDays).
+ * الحالة: حضور (معتمد) / إجازة / معلّق / غياب، والحضور في غير المطلوب «يوم إضافي» يعوّض غياباً بالترتيب،
+ * وما زاد عن الغياب «حضور زائد» يظهر للإدارة. اليوم الحالي لا يُحسب غياباً قبل انتهائه.
+ */
+export function teacherWorkDays({ uid, schedules, from, to, today, approved = new Set(), pending = new Set(), leaves = new Map(), calendar = [], fallbackDays = new Set() }) {
+  const log = [];
+  if (!from || !to || from > to) return { log, present: 0, absent: 0, extra: 0, compensated: 0, surplus: 0, pending: 0, required: 0 };
+  for (const date of dateRange(from, to)) {
+    const cal = calendarOn(calendar, date);
+    const sched = scheduleOn(schedules, date);
+    const required = !cal.holiday && (sched ? sched.includes(weekday(date)) : fallbackDays.has(date)) || (!cal.holiday && requiredInExtra(cal.extra, uid));
+    const why = cal.extra.length && requiredInExtra(cal.extra, uid) ? cal.extra.map(c => c.title).filter(Boolean).join('، ') : '';
+    if (approved.has(date)) log.push({ date, status: required ? 'present' : 'extra', note: why });
+    else if (!required) { if (leaves.has(date) && !cal.holiday) log.push({ date, status: 'leave', type: leaves.get(date) }); }
+    else if (leaves.has(date)) log.push({ date, status: 'leave', type: leaves.get(date), note: why });
+    else if (pending.has(date)) log.push({ date, status: 'pending', note: why });
+    else if (date < today) log.push({ date, status: 'absent', note: why });
+  }
+  // تعويض الغياب بأيام الحضور الإضافية بالترتيب
+  const absents = log.filter(r => r.status === 'absent');
+  const extras = log.filter(r => r.status === 'extra');
+  absents.slice(0, extras.length).forEach((a, i) => { a.compensatedBy = extras[i].date; extras[i].compensates = a.date; });
+  const compensated = Math.min(absents.length, extras.length);
+  return {
+    log,
+    present: log.filter(r => r.status === 'present' || r.status === 'extra').length,
+    absent: absents.length - compensated,
+    extra: extras.length,
+    compensated,
+    surplus: Math.max(0, extras.length - absents.length),
+    pending: log.filter(r => r.status === 'pending').length,
+    required: log.filter(r => r.status !== 'extra').length
+  };
+}

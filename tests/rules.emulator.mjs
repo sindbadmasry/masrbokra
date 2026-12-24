@@ -335,6 +335,15 @@ await t('إرجاع الدخول الأصلي', async () => {
     await assertSucceeds(getDocs(query(collection(teacher, 'presence'), where('date', '==', today))));
   });
   await t('لا «حاضر» باسم مدرس آخر', () => assertFails(setDoc(doc(teacher, `presence/a1_${today}`), { uid: 'a1', name: 'x', date: today })));
+  await t("تقويم الجمعية: المدير يضيف والجميع يقرأ", async () => {
+    await assertSucceeds(setDoc(doc(admin, "calendar/c1"), { date: today, type: "extra", title: "اجتماع", audience: ["all"] }));
+    await assertSucceeds(getDocs(collection(teacher, "calendar")));
+  });
+  await t("المدرس لا يضيف للتقويم، ولا نوع غير معروف", async () => {
+    await assertFails(setDoc(doc(teacher, "calendar/c2"), { date: today, type: "holiday", title: "x" }));
+    await assertFails(setDoc(doc(admin, "calendar/c3"), { date: today, type: "party", title: "x" }));
+  });
+  await t("مواعيد الفترات مع مكان العمل (دمج)", () => assertSucceeds(setDoc(doc(admin, "meta/workplace"), { shifts: { morning: { start: "09:00", end: "14:00" } } }, { merge: true })));
   await t('غير المسجل لا يسجل حضوراً', () => assertFails(setDoc(doc(anon, `checkins/t1_${today}`), rec({ status: 'Pending', inside: false }))));
 }
 

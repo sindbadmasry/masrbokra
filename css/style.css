@@ -1648,3 +1648,19 @@ select.dc-fi { cursor: pointer; }
 .ci-decide { display: flex; justify-content: center; gap: 8px; }
 .ci-decide button { border: none; background: none; font-size: 22px; cursor: pointer; }
 @media (max-width: 720px) { .ci-wp-form { grid-template-columns: 1fr; } .checkin-card .ci-actions { width: 100%; } .checkin-card .ci-actions .btn { flex: 1; } }
+
+/* نظام العمل وتقرير التأخير */
+.tp-sheet-summary { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .85rem; margin: 6px 0 8px; color: var(--text-muted, #555); }
+.tp-sheet-summary:empty { display: none; }
+.tp-surplus { color: var(--primary); font-weight: 700; }
+#tp-late { margin-top: 12px; }
+.wk-shifts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 10px; }
+.wk-shifts .input-row { display: flex; gap: 8px; margin-top: 6px; }
+.wk-shifts label { display: flex; align-items: center; gap: 6px; flex: 1; }
+.wk-days { white-space: nowrap; }
+.wk-day { display: inline-flex; align-items: center; gap: 4px; margin: 2px 6px 2px 0; font-size: .88rem; cursor: pointer; }
+.wk-table input[type=date] { min-width: 130px; }
+.wk-cal-form { display: grid; grid-template-columns: 150px 1fr 1.4fr 150px auto; gap: 8px; margin-bottom: 8px; }
+@media (max-width: 760px) { .wk-cal-form { grid-template-columns: 1fr 1fr; } .wk-cal-form button { grid-column: 1 / -1; } }
+.wk-aud-list { padding: 8px; border: 1px dashed var(--border, #ddd); border-radius: 10px; margin-bottom: 10px; }
+.surplus-badge { border: 0; background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); font-weight: 800; font-size: .72rem; padding: 2px 8px; border-radius: 99px; cursor: pointer; margin-inline-start: 4px; }
