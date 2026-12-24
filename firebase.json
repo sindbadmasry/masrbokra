@@ -13,7 +13,9 @@
       "tests/**",
       "docs/**",
       "package*.json",
-      "README.md"
+      "README.md",
+      "*.log",
+      ".github/**"
     ],
     "headers": [
       {

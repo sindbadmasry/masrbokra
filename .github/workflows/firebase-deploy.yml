@@ -1,0 +1,56 @@
+# النشر على Firebase Hosting (masrbokrafordevelopment.web.app)
+# - تلقائياً مع كل تحديث على main
+# - يدوياً من الهاتف: تطبيق GitHub أو المتصفح ← Actions ← «النشر على فايربيس» ← Run workflow
+# يحتاج سراً واحداً في المستودع: FIREBASE_SERVICE_ACCOUNT (محتوى ملف مفتاح حساب الخدمة JSON)
+name: النشر على فايربيس
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rules:
+        description: 'نشر قواعد الأمان (firestore.rules) أيضاً'
+        type: boolean
+        default: false
+
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: التحقق من وجود المفتاح
+        id: key
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::warning::لم يُنشر شيء: أضف السر FIREBASE_SERVICE_ACCOUNT من Settings ← Secrets and variables ← Actions"
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then exit 1; fi
+            exit 0
+          fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        if: steps.key.outputs.ok == 'true'
+        with:
+          node-version: 20
+
+      - name: نشر الموقع
+        if: steps.key.outputs.ok == 'true'
+        run: npx --yes firebase-tools@13 deploy --only hosting --project masrbokrafordevelopment --non-interactive
+
+      - name: نشر قواعد الأمان
+        if: ${{ steps.key.outputs.ok == 'true' && github.event_name == 'workflow_dispatch' && inputs.rules }}
+        run: npx --yes firebase-tools@13 deploy --only firestore:rules --project masrbokrafordevelopment --non-interactive
+
+      - name: حذف المفتاح
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"

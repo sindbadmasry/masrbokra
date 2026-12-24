@@ -302,3 +302,12 @@ npm run build:firebase   # إعادة بناء مكتبة Firebase بعد تحد
 1. ضع في `js/firebase-config.js` قيماً تجريبية: `apiKey: "demo-key"` و `projectId: "demo-masrbokra"`.
 2. شغّل `npx firebase emulators:start --project demo-masrbokra`.
 3. افتح التطبيق على `localhost` مع إضافة `?emulator=1` للرابط.
+
+## النشر على Firebase Hosting من الهاتف
+
+الموقع على https://masrbokrafordevelopment.web.app يُنشر بـ GitHub Actions (`.github/workflows/firebase-deploy.yml`):
+تلقائياً مع كل تحديث على `main`، أو يدوياً من تطبيق GitHub/المتصفح: **Actions ← النشر على فايربيس ← Run workflow** (مع خيار نشر قواعد الأمان أيضاً).
+
+الإعداد مرة واحدة:
+1. Firebase Console ← ⚙️ Project settings ← **Service accounts** ← **Generate new private key** (يُنزَّل ملف JSON).
+2. GitHub ← المستودع ← **Settings ← Secrets and variables ← Actions ← New repository secret**: الاسم `FIREBASE_SERVICE_ACCOUNT` والقيمة محتوى ملف JSON كاملاً. ثم احذف الملف من الهاتف.
