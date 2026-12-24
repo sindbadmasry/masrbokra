@@ -161,6 +161,7 @@ function checkNotifications(col, prev, rows) {
 
 const TILES = [
   { id: 'leaves', icon: 'fa-calendar-alt', title: 'الإجازات', color: '#ea580c', staff: true, view: 'leaves', desc: 'طلب إجازة ومتابعة الرصيد' },
+  { id: 'checkins', icon: 'fa-fingerprint', title: 'حضور المدرسين', color: '#16a34a', staff: true, view: 'checkins', desc: 'الحضور بالموقع وطلبات الموافقة' },
   { id: 'my-requests', icon: 'fa-file-signature', title: 'طلباتي', color: '#2563eb', staff: true, desc: 'طلبات إدارية وسلف' },
   { id: 'my-claims', icon: 'fa-receipt', title: 'مطالباتي المالية', color: '#0d9488', staff: true, desc: 'مصروفات دفعتها للجمعية' },
   { id: 'my-salary', icon: 'fa-wallet', title: 'مرتباتي', color: '#7c3aed', staff: true, desc: 'قسائم المرتب والخصومات' },
@@ -567,7 +568,7 @@ function computeMonthPayroll(month) {
   ensureMonthAttendance(month);
   const { start, end } = F.monthRange(month);
   const users = ctx.getUsers();
-  const dash = buildDashboard({ users, students: [], attendance: S.monthAttendance, performance: [], leaves: S.leaves, activities: [], start, end, me, today: today() });
+  const dash = buildDashboard({ users, students: [], attendance: S.monthAttendance, performance: [], leaves: S.leaves, activities: [], checkins: ctx.getCheckins ? ctx.getCheckins() : [], start, end, me, today: today() });
   const absences = new Map();
   dash.teachersReport.forEach(t => absences.set(t.uid, { absentDays: t.absentDays, absentDates: t.absentDates || [], unpaidLeaveDays: 0 }));
   S.leaves.filter(l => l.status === 'Approved' && l.type === 'بدون أجر' && l.date >= start && l.date <= end).forEach(l => {

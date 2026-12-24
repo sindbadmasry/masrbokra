@@ -1622,3 +1622,26 @@ select.dc-fi { cursor: pointer; }
 .aud-list.off { opacity: .5; }
 .sh-aud { white-space: nowrap; color: var(--primary); font-weight: 700; }
 .sh-aud i { font-size: 10px; }
+
+/* ================= الحضور بالموقع (بديل البصمة) ================= */
+.checkin-card { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; border-right: 4px solid var(--success); }
+.checkin-card .ci-main { display: flex; gap: 12px; align-items: center; }
+.checkin-card .ci-icon { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; background: rgba(22, 163, 74, .12); color: var(--success); font-size: 22px; flex-shrink: 0; }
+.checkin-card .ci-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.checkin-card .ci-actions .btn { width: auto; margin: 0; }
+.ci-state { font-size: 13px; font-weight: 700; color: var(--text-muted); }
+.ci-state.ok { color: var(--success); }
+.ci-state.wait { color: var(--warning); }
+.ci-state.no { color: var(--danger); }
+.ci-warn, .ci-info { border-radius: 10px; padding: 10px 12px; font-size: 14px; line-height: 1.8; }
+.ci-warn { background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; }
+.ci-info { background: var(--surface-soft); border: 1px solid var(--border); }
+[data-theme="dark"] .ci-warn { background: rgba(234, 88, 12, .12); color: #fdba74; }
+.ci-wp-form { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 10px; }
+.ci-wp-form .input-row { display: flex; gap: 8px; }
+.ci-wp-form .input-row .btn { width: auto; margin: 0; white-space: nowrap; }
+.ci-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.ci-filters .input-field { width: auto; flex: 1 1 140px; }
+.ci-decide { display: flex; justify-content: center; gap: 8px; }
+.ci-decide button { border: none; background: none; font-size: 22px; cursor: pointer; }
+@media (max-width: 720px) { .ci-wp-form { grid-template-columns: 1fr; } .checkin-card .ci-actions { width: 100%; } .checkin-card .ci-actions .btn { flex: 1; } }

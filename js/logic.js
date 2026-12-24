@@ -4,6 +4,7 @@
    من البيانات المحفوظة محلياً في Firestore، لذلك تعمل بدون إنترنت.
    دوال خالصة (بدون اتصال أو واجهة) لتسهيل اختبارها.
    ========================================================= */
+import { approvedDatesByUser } from './checkinlogic.js';
 
 /** أنواع الإجازات التي تُخصم من الرصيد السنوي */
 export const DEDUCTIBLE_LEAVES = ['اعتيادي', 'عارضة'];
@@ -57,6 +58,8 @@ export function buildDashboard(p) {
   const attendance = (p.attendance || []).filter(r => inRange(r.date, start, end));
   const performance = (p.performance || []).filter(r => inRange(r.date, start, end));
   const leaves = p.leaves || [];
+  // الحضور بالموقع (بديل البصمة) المعتمد يُحسب يوم حضور للمدرس
+  const checkinDays = approvedDatesByUser(p.checkins || [], start, end);
 
   /* ---------- الطلاب ---------- */
   const studentMap = new Map((p.students || []).map(s => [String(s.id), s]));
@@ -118,6 +121,7 @@ export function buildDashboard(p) {
       present.add(rec.date);
       recordPrograms(rec).forEach(pr => { progCount[pr] = (progCount[pr] || 0) + 1; });
     });
+    (checkinDays.get(u.uid) || []).forEach(d => present.add(d));
     performance.filter(r => (u.uid && r.teacherUid === u.uid) || r.teacher === u.name)
       .forEach(r => { progCount[r.program] = progCount[r.program] || 0; });
 

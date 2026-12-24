@@ -1,6 +1,6 @@
 // اختبار قواعد الأمان على Firebase Emulator: npm run test:rules
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, setDoc, getDoc, updateDoc, deleteDoc, addDoc, collection, getDocs, query, where, writeBatch } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, deleteDoc, addDoc, collection, getDocs, query, where, writeBatch, serverTimestamp } from 'firebase/firestore';
 import fs from 'fs';
 
 const env = await initializeTestEnvironment({
@@ -293,6 +293,36 @@ await t('إرجاع الدخول الأصلي', async () => {
   await assertSucceeds(getDocs(collection(teacher, 'students')));
   await assertFails(getDocs(collection(alias, 'students')));
 });
+
+// ---- الحضور بالموقع (بديل البصمة) ----
+{
+  const W = { lat: 29.95, lng: 31.25, radius: 150, cosLat: Math.cos(29.95 * Math.PI / 180) };
+  const now = new Date(Date.now() + 2 * 3600e3); // تاريخ اليوم بتوقيت مصر
+  const today = now.toISOString().slice(0, 10);
+  const old = '2026-01-01';
+  const rec = (o = {}) => Object.assign({ uid: 't1', name: 'محمد', date: today, time: '08:00', lat: 29.9505, lng: 31.2502, accuracy: 20, distance: 60, inside: true, status: 'Approved', note: '', createdAt: serverTimestamp() }, o);
+  await t('المدرس لا يحدد مكان العمل', () => assertFails(setDoc(doc(teacher, 'meta/workplace'), W)));
+  await t('المدير يحدد مكان العمل بنطاق صحيح فقط', async () => {
+    await assertFails(setDoc(doc(admin, 'meta/workplace'), Object.assign({}, W, { radius: 5000 })));
+    await assertSucceeds(setDoc(doc(admin, 'meta/workplace'), W));
+  });
+  await t('المدرس يقرأ مكان العمل', () => assertSucceeds(getDoc(doc(teacher, 'meta/workplace'))));
+  await t('حضور معتمد من خارج النطاق مرفوض', () => assertFails(setDoc(doc(teacher, `checkins/t1_${today}`), rec({ lat: 29.96, distance: 1113 }))));
+  await t('حضور لتاريخ سابق مرفوض', () => assertFails(setDoc(doc(teacher, `checkins/t1_${old}`), rec({ date: old }))));
+  await t('حضور باسم مدرس آخر مرفوض', () => assertFails(setDoc(doc(teacher, `checkins/x9_${today}`), rec({ uid: 'x9' }))));
+  await t('طلب حضور من خارج المكان (معلق) مسموح', () => assertSucceeds(setDoc(doc(teacher, `checkins/t1_${today}`), rec({ lat: 29.96, distance: 1113, inside: false, status: 'Pending', note: 'مأمورية' }))));
+  await t('المدرس يعيد المحاولة من داخل المكان فيُعتمد', () => assertSucceeds(setDoc(doc(teacher, `checkins/t1_${today}`), rec())));
+  await t('بعد الاعتماد لا يعدل المدرس سجله', () => assertFails(setDoc(doc(teacher, `checkins/t1_${today}`), rec({ time: '07:00' }))));
+  await t('المدرس يقرأ سجلاته فقط', async () => {
+    await assertSucceeds(getDocs(query(collection(teacher, 'checkins'), where('uid', '==', 't1'))));
+    await assertFails(getDocs(collection(teacher, 'checkins')));
+  });
+  await t('المدير يقبل أو يرفض ويقرأ الكل', async () => {
+    await assertSucceeds(updateDoc(doc(admin, `checkins/t1_${today}`), { status: 'Rejected', decidedBy: 'a1' }));
+    await assertSucceeds(getDocs(collection(admin, 'checkins')));
+  });
+  await t('غير المسجل لا يسجل حضوراً', () => assertFails(setDoc(doc(anon, `checkins/t1_${today}`), rec({ status: 'Pending', inside: false }))));
+}
 
 // ---- إيقاف الحساب ----
 await t('الحساب الموقوف يفقد الوصول', async () => {

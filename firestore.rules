@@ -97,6 +97,48 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
+    // ================= الحضور بالموقع (بديل البصمة) =================
+
+    // مكان العمل يحدده المدير، ويقرأه الأعضاء ليعرف التطبيق هل المدرس داخله
+    match /meta/workplace {
+      allow read: if isMember();
+      allow write: if isAdmin()
+        && request.resource.data.lat is number && request.resource.data.lng is number
+        && request.resource.data.radius is number && request.resource.data.radius >= 30 && request.resource.data.radius <= 2000
+        && request.resource.data.cosLat is number && request.resource.data.cosLat > 0 && request.resource.data.cosLat <= 1;
+    }
+
+    function workplaceDoc() { return /databases/$(database)/documents/meta/workplace; }
+    // نفس معادلة المسافة في التطبيق (js/checkinlogic.js): بالمتر، تقريبية ودقيقة لمئات الأمتار
+    function insideWorkplace(d) {
+      let w = get(workplaceDoc()).data;
+      let dy = (d.lat - w.lat) * 111320.0;
+      let dx = (d.lng - w.lng) * 111320.0 * w.cosLat;
+      return dx * dx + dy * dy <= w.radius * w.radius;
+    }
+    // تاريخ اليوم المحلي (مصر UTC+2/+3) قريب من وقت الخادم: لا تسجيل لأيام سابقة أو قادمة
+    function aroundNow(date) {
+      let parts = date.split('-');
+      let day = timestamp.date(int(parts[0]), int(parts[1]), int(parts[2]));
+      return request.time > day - duration.value(4, 'h') && request.time < day + duration.value(24, 'h');
+    }
+    // حضور داخل المكان يُعتمد فوراً فقط إذا كان الموقع داخل النطاق، وغيره طلب معلق للمدير
+    function validCheckin(id) {
+      let d = request.resource.data;
+      return isMember() && d.uid == myUid() && validDate(d.date) && id == myUid() + '_' + d.date
+        && d.createdAt == request.time && aroundNow(d.date)
+        && d.keys().hasOnly(['uid', 'name', 'date', 'time', 'lat', 'lng', 'accuracy', 'distance', 'inside', 'status', 'note', 'createdAt'])
+        && (d.status == 'Pending'
+            || (d.status == 'Approved' && d.lat is number && d.lng is number && exists(workplaceDoc()) && insideWorkplace(d)));
+    }
+    match /checkins/{id} {
+      allow read: if isAdmin() || (isMember() && resource.data.uid == myUid());
+      allow create: if validCheckin(id);
+      // المدرس يعيد المحاولة في نفس اليوم ما لم يُعتمد حضوره، والمدير يقبل أو يرفض
+      allow update: if isAdmin() || (validCheckin(id) && resource.data.status != 'Approved');
+      allow delete: if isAdmin();
+    }
+
     // ================= الشؤون الإدارية والمالية =================
 
     match /meta/finance {

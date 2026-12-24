@@ -1,5 +1,5 @@
 // غيّر رقم الإصدار عند أي تحديث للملفات ليتم مسح الكاش القديم
-const CACHE_NAME = 'masrbokra-v9.11';
+const CACHE_NAME = 'masrbokra-v9.12';
 const RUNTIME_CACHE = 'masrbokra-runtime-v1';
 
 // ملفات التطبيق الأساسية ليعمل بدون إنترنت
@@ -19,6 +19,8 @@ const APP_SHELL = [
   './js/ooxml.js',
   './js/report.js',
   './js/reportlogic.js',
+  './js/checkinlogic.js',
+  './js/checkin.js',
   './js/perf.js',
   './js/sharedlogic.js',
   './js/perflogic.js',

@@ -99,6 +99,8 @@
         </div>
       </div>
 
+      <div id="checkin-card" class="card checkin-card"></div>
+
       <div id="shared-home" class="hidden"></div>
 
       <div class="card">
@@ -340,6 +342,16 @@
     </section>
 
     <!-- ===== الإجازات ===== -->
+    <section id="view-checkins" class="view hidden" data-parent="office">
+      <div class="page-head">
+        <div class="page-title-row">
+          <button class="icon-btn" data-action="switch-view" data-view="office" aria-label="رجوع"><i class="fas fa-arrow-right"></i></button>
+          <h2>حضور المدرسين بالموقع</h2>
+        </div>
+      </div>
+      <div id="checkins-root"></div>
+    </section>
+
     <section id="view-leaves" class="view hidden" data-parent="office">
       <div class="page-head">
         <div class="page-title-row">
@@ -604,6 +616,16 @@
       </div>
       <div class="table-container tp-sheet-table"><table class="report-table"><thead><tr><th>م</th><th>التاريخ</th><th>اليوم</th><th>الحالة</th></tr></thead><tbody id="tp-sheet-body"></tbody></table></div>
     </div>
+  </div>
+</div>
+
+<div class="modal" id="checkin-modal" role="dialog" aria-modal="true" aria-labelledby="ci-req-title">
+  <div class="modal-content">
+    <button class="close-modal" data-action="close-modal" aria-label="إغلاق"><i class="fas fa-times"></i></button>
+    <h3 id="ci-req-title" style="margin-top: 0; border-bottom: 2px solid var(--bg); padding-bottom: 15px;"><i class="fas fa-location-dot text-warning"></i> طلب تسجيل حضور</h3>
+    <div id="ci-req-msg"></div>
+    <div class="input-group" style="margin-top: 15px;"><label for="ci-req-note">سبب الطلب</label><textarea id="ci-req-note" class="input-field" rows="3"></textarea></div>
+    <button class="btn btn-warning" data-action="ci-send-request">إرسال الطلب للمدير <i class="fas fa-paper-plane"></i></button>
   </div>
 </div>
 

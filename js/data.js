@@ -264,6 +264,48 @@ export function watchLeaves(me, fn, e) {
   return watch(q, rows => fn(rows.map(r => Object.assign({ id: r._id }, r))), e);
 }
 
+/* ---------------- الحضور بالموقع (بديل البصمة) ---------------- */
+
+/** مكان العمل: { lat, lng, radius, cosLat, name } أو null */
+export function watchWorkplace(fn, e) {
+  let unsub = null, timer = null, stopped = false, tries = 0;
+  const start = () => {
+    unsub = onSnapshot(doc(db, 'meta', 'workplace'), (snap) => { tries = 0; fn(snap.exists() ? snap.data() : null); }, (err) => {
+      if (stopped) return;
+      if (++tries <= 4) timer = setTimeout(start, 1000 * tries);
+      else { console.error(err); e && e(translateError(err)); }
+    });
+  };
+  start();
+  return () => { stopped = true; clearTimeout(timer); if (unsub) unsub(); };
+}
+
+export function saveWorkplace(me, w) {
+  return write(() => setDoc(doc(db, 'meta', 'workplace'), Object.assign({}, w, { updatedBy: me.uid, updatedByName: me.name || '', updatedAt: serverTimestamp() })), 'saveWorkplace', 8000);
+}
+
+/** المدير يرى كل السجلات، والمدرس سجلاته فقط */
+export function watchCheckins(me, fn, e) {
+  const q = me.role === 'Admin' ? collection(db, 'checkins') : query(collection(db, 'checkins'), where('uid', '==', me.uid));
+  return watch(q, fn, e);
+}
+
+/** تسجيل حضور اليوم أو طلبه: سجل واحد لكل مستخدم في اليوم (uid_date) */
+export function submitCheckin(me, rec) {
+  const id = `${me.uid}_${rec.date}`;
+  const data = {
+    uid: me.uid, name: me.name || '', date: rec.date, time: rec.time,
+    lat: rec.lat ?? null, lng: rec.lng ?? null, accuracy: rec.accuracy ?? null, distance: rec.distance ?? null,
+    inside: !!rec.inside, status: rec.inside ? 'Approved' : 'Pending', note: rec.note || '',
+    createdAt: serverTimestamp()
+  };
+  return write(() => setDoc(doc(db, 'checkins', id), data), 'submitCheckin', 10000);
+}
+
+export function decideCheckin(me, id, status) {
+  return write(() => updateDoc(doc(db, 'checkins', id), { status, decidedBy: me.uid, decidedByName: me.name || '', decidedAt: serverTimestamp() }), 'decideCheckin', 8000);
+}
+
 function rangeQuery(name, start, end) {
   const c = collection(db, name);
   const conds = [];

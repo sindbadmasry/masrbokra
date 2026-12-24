@@ -6,6 +6,7 @@
 import * as DB from './data.js';
 import { buildDashboard, isCadre, parseIds, studentsFromCSV, linkLegacyImport, tempPassword } from './logic.js';
 import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge, openForm, openSharedDoc } from './office.js';
+import { initCheckin, startCheckin, stopCheckin, pendingCheckins } from './checkin.js';
 import { initReport, renderReportBuilder, renderProgramFilters, setReportPeriod, reportBusy, openSharedReport, openSavedReport, setSharedList } from './report.js';
 import { setSharedDocs } from './documents.js';
 import { initPerf, refreshPerformance, renderChoicesAdmin } from './perf.js';
@@ -279,6 +280,7 @@ function startApp() {
   unsubs.push(DB.watchShared(currentUser, onSharedList, (m) => console.warn('shared', m)));
   fetchDashboard();
   startOffice(currentUser);
+  startCheckin(currentUser);
   renderReportBuilder();
 }
 
@@ -396,6 +398,7 @@ function stopSubscriptions() {
   unsubs.concat(rangeUnsubs).forEach(fn => { try { fn(); } catch (e) { /* */ } });
   unsubs = []; rangeUnsubs = [];
   stopOffice();
+  stopCheckin();
 }
 
 /* ================= تحميل البيانات (لحظي) ================= */
@@ -422,7 +425,7 @@ function recompute() {
   const start = $('report-start-date').value, end = $('report-end-date').value;
   const data = buildDashboard({
     students: raw.students, users: raw.users, activities: raw.activities, leaves: raw.leaves,
-    attendance: raw.attendance, performance: raw.performance,
+    attendance: raw.attendance, performance: raw.performance, checkins: raw.checkins || [],
     start, end, me: currentUser, today: getLocalToday()
   });
   dashboardData = { status: 'success', data };
@@ -539,7 +542,7 @@ function renderLeaves(d) {
   const history = leaves.filter(l => l.status !== 'Pending');
 
   if (isAdmin()) {
-    const count = d.pendingLeavesCount ?? pending.length;
+    const count = (d.pendingLeavesCount ?? pending.length) + pendingCheckins();
     $('header-pending-count').textContent = count;
     $('header-pending-count').classList.toggle('hidden', !count);
     $('admin-pending-badge').classList.toggle('hidden', false);
@@ -1432,7 +1435,8 @@ const ACTIONS = {
   'toggle-theme': toggleTheme,
   'show-setup': () => { $('login-form').classList.add('hidden'); $('setup-form').classList.remove('hidden'); },
   'hide-setup': () => { $('setup-form').classList.add('hidden'); $('login-form').classList.remove('hidden'); },
-  'go-leaves': () => switchView('leaves'),
+  // الجرس: طلبات الحضور المعلقة أولاً إن لم توجد إجازات معلقة
+  'go-leaves': () => switchView(pendingCheckins() && !(raw.leaves || []).some(l => l.status === 'Pending') ? 'checkins' : 'leaves'),
   'switch-view': (el) => switchView(el.dataset.view),
   'sub-tab': (el) => switchSubTab(el.dataset.tab),
   'open-shared': (el) => openShared(el),
@@ -1562,11 +1566,19 @@ function init() {
   initOffice({
     esc, toast, showLoader, openModal, closeModal, fmtDate, getLocalToday, downloadCSV, loadScript, notify, LIBS, switchView,
     getUsers: () => raw.users || [],
+    getCheckins: () => raw.checkins || [],
     getPrograms: () => allProgramNames(),
     getStudents: () => raw.students || [],
     getActivities: () => raw.activities || [],
     openSavedReport: (r) => openSavedReport(r),
     chooseAudience, audienceText,
+    registerActions: (map) => Object.assign(ACTIONS, map)
+  });
+  initCheckin({
+    esc, toast, openModal, closeModal, fmtDate, getLocalToday, notify, switchView,
+    showLoader: (show) => showLoader(show),
+    onCheckins: (rows) => { raw.checkins = rows; scheduleRecompute(); },
+    onBadge: (n) => { setOfficeBadge('checkins', n); if (dashboardData && dashboardData.data && isAdmin()) renderLeaves(dashboardData.data); },
     registerActions: (map) => Object.assign(ACTIONS, map)
   });
   initPerf({
