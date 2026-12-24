@@ -98,7 +98,7 @@ export function buildDashboard(p) {
   const allStudents = (p.students || []).filter(s => s.active !== false);
 
   /* ---------- البرامج ---------- */
-  const programs = [...programDays.entries()].map(([name, days]) => ({ name, days: days.size }))
+  const programs = [...programDays.entries()].map(([name, days]) => ({ name, days: days.size, dates: [...days].sort() }))
     .sort((a, b) => b.days - a.days);
 
   /* ---------- الإجازات ---------- */
@@ -173,7 +173,8 @@ export function buildDashboard(p) {
     myLeaves: leaves.filter(l => me && ((me.uid && l.teacherUid === me.uid) || l.teacher === me.name)),
     pendingLeavesCount: pendingLeaves.length,
     notes,
-    workingDays: workingDays.size
+    workingDays: workingDays.size,
+    workingDates: [...workingDays].sort()
   };
 }
 

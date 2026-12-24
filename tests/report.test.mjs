@@ -234,7 +234,7 @@ test('تقرير برنامج واحد: سجلاته ونصيبه من الجم�
     const r = programRecords({ attendance: nov, performance: perf }, program);
     const prev = prevAtt ? previousPeriod(start, end) : null;
     const prevData = prevAtt ? dash(prev.start, prev.end, programRecords({ attendance: prevAtt }, program).attendance) : null;
-    return buildProgramAnalytics({ program, data: dash(start, end, r.attendance, r.performance), orgData: org, prevData, prev, start, end, activities, performance: perf, isCadre });
+    return buildProgramAnalytics({ program, data: dash(start, end, r.attendance, r.performance), orgData: org, prevData, prev, start, end, activities, performance: perf, orgPerformance: perf, isCadre });
   };
 
   const compDays = WORK.filter((_, i) => i % 3 === 0).length;
@@ -245,8 +245,11 @@ test('تقرير برنامج واحد: سجلاته ونصيبه من الجم�
   assert.equal(C.program, 'كمبيوتر');
   assert.equal(C.kpis.workingDays, compDays);
   assert.equal(C.kpis.beneficiaries, 1);
-  assert.equal(C.org.workingDays, WORK.length);
-  assert.equal(C.share.days, pct(compDays, WORK.length));
+  // أيام التنفيذ = أيام كشف الحضور + يوم الخميس 5 نوفمبر المسجل في الأداء اليومي فقط
+  assert.deepEqual([C.exec.days, C.exec.attendanceDays, C.exec.perfDays], [compDays + 1, compDays, 1]);
+  // أيام عمل الجمعية: أيام الحضور + أيام الأداء اليومي لكل البرامج (5 و6 نوفمبر)
+  assert.equal(C.org.workingDays, WORK.length + 2);
+  assert.equal(C.share.days, pct(compDays + 1, WORK.length + 2));
   assert.equal(C.share.beneficiaries, pct(1, 6));
   assert.deepEqual([C.curriculum.done, C.curriculum.defined, C.curriculum.coverage], [1, 2, 50]);
   assert.deepEqual(C.remaining.map(a => a.keyword), ['الرسم']);
@@ -255,21 +258,27 @@ test('تقرير برنامج واحد: سجلاته ونصيبه من الجم�
   assert.deepEqual(C.issues.map(x => x.label), ['أعطال الأجهزة']);   // معوقات البرنامج وحده
   assert.equal(C.programPerf.avgKids, 8);
   const cs = programSummary(C);
-  assert.ok(cs.includes(`نُفّذ برنامج كمبيوتر على مدار ${count(compDays, 'day', 'gen')} من أصل ${count(WORK.length, 'workday', 'gen')}`), cs);
+  assert.ok(cs.includes(`نُفّذ برنامج كمبيوتر على مدار ${count(compDays + 1, 'day', 'gen')} (سُجّل كشف الحضور في ${count(compDays, 'day', 'gen')} منها) من أصل ${count(WORK.length + 2, 'workday', 'gen')} في الجمعية`), cs);
+  assert.match(cs, /طالباً في يوم الحضور/);
   assert.match(cs, /واستفاد منه طالب واحد/);
   assert.match(cs, /ونُفّذ نشاط واحد من منهج البرنامج، بنسبة 50%/);
   assert.ok(!/جلس/.test(cs));
   const ci = programInsights(C);
   assert.ok(ci.some(x => x.includes('ويتبقى نشاط واحد')), ci.join('\n'));
+  assert.ok(ci.some(x => x.includes(`منها ${count(compDays, 'day', 'gen')} بكشف حضور`)), ci.join('\n'));
+  assert.ok(ci.some(x => x.includes('نصف أيام الحضور المسجلة للبرنامج')), ci.join('\n'));
   assert.ok(ci.some(x => x.includes('التطبيق العملي')));
   const cr = programRecommendations(C);
   assert.ok(cr[0].includes('«أعطال الأجهزة»'), cr[0]);
   assert.ok(cr.some(x => x.includes('جدولة أنشطة المنهج المتبقية') && x.includes('الرسم')));
+  assert.ok(cr.some(x => x.includes('تسجيل كشف الحضور في كل أيام البرنامج')), cr.join('\n'));
   assert.ok(cr.length <= 8);
 
   // تعليم: المنقطع عن البرنامج والمقارنة بسجلات البرنامج في الفترة السابقة فقط
   const T = build('تعليم', oct);
   assert.equal(T.kpis.beneficiaries, 4);                  // 1،2،4،99
+  assert.equal(T.exec.days, WORK.length);                  // أداء 3 نوفمبر في يوم حضور فلا يزيد الأيام
+  assert.ok(!/كشف الحضور في/.test(programSummary(T)));
   assert.deepEqual(T.followUp.map(s => s.id), ['4']);
   assert.equal(T.comparison.beneficiaries.prev, 3);
   assert.deepEqual(T.programTeam.map(t => t.name), ['أحمد']);
@@ -278,8 +287,9 @@ test('تقرير برنامج واحد: سجلاته ونصيبه من الجم�
   // برنامج له أداء يومي فقط (بدون حضور)
   const M = build('منتسوري');
   assert.equal(M.kpis.workingDays, 0);
+  assert.equal(M.exec.days, 1);
   assert.equal(M.programPerf.avgKids, 20);
-  assert.match(programSummary(M), /سُجّل أداء برنامج منتسوري في «الأداء اليومي»، وبلغ عدد الأولاد 20\./);
+  assert.match(programSummary(M), /نُفّذ برنامج منتسوري على مدار يوم واحد من أصل 20 يوم عمل في الجمعية حسب سجلات «الأداء اليومي»، وبلغ عدد الأولاد 20\./);
   assert.ok(programInsights(M).some(x => x.includes('20 ولداً')));
   assert.ok(programRecommendations(M).length >= 2);
 
@@ -293,7 +303,26 @@ test('تقرير برنامج واحد: سجلاته ونصيبه من الجم�
   const ch = programChoices({ names: ['تعليم', 'كمبيوتر', 'رياضة', 'منتسوري'], data: org, performance: perf });
   assert.deepEqual(ch.active.map(p => p.name), ['تعليم', 'كمبيوتر', 'نشاط', 'منتسوري']);
   assert.equal(ch.active.find(p => p.name === 'منتسوري').perfOnly, true);
+  assert.deepEqual(ch.active.map(p => p.days), [WORK.length, compDays + 1, 2, 1]);   // الأيام من الحضور والأداء معاً
   assert.deepEqual(ch.idle.map(p => p.name), ['رياضة']);
+});
+
+test('أيام تنفيذ البرامج في التقرير الشامل تشمل أيام الأداء اليومي، وبداية الفترة من أول تسجيل', () => {
+  const perf = [
+    ...performance,                                                                            // 3 نوفمبر: يوم حضور
+    { date: '2026-11-05', program: 'كمبيوتر', items: [{ keyword: 'الكتابة', level: 'أساسيات' }], teacher: 'سارة', teacherUid: 'u2' },
+    { date: '2026-11-06', program: 'رياضة', items: [{ keyword: 'تمارين', level: '' }], teacher: 'أحمد', teacherUid: 'u1' }
+  ];
+  const A = buildReportAnalytics({ data: dash('2026-11-01', '2026-11-30', nov, perf), start: '2026-11-01', end: '2026-11-30', activities, performance: perf, isCadre });
+  const days = Object.fromEntries(A.programs.map(p => [p.name, [p.days, p.attendanceDays]]));
+  const compDays = WORK.filter((_, i) => i % 3 === 0).length;
+  assert.deepEqual(days['تعليم'], [WORK.length, WORK.length]);
+  assert.deepEqual(days['كمبيوتر'], [compDays + 1, compDays]);
+  assert.equal(A.kpis.workingDays, WORK.length);               // أيام العمل ومتوسط الحضور من كشوف الحضور كما هي
+  // فترة تبدأ قبل البيانات بأكثر من شهر: تظهر بداية أول تسجيل، حضوراً كان أو أداءً يومياً
+  const wide = (p) => buildReportAnalytics({ data: dash('2026-09-01', '2026-11-30', nov, p), start: '2026-09-01', end: '2026-11-30', activities, performance: p, isCadre });
+  assert.equal(wide([]).period.label, 'من 1 نوفمبر 2026 إلى 30 نوفمبر 2026');
+  assert.equal(wide([{ date: '2026-10-20', program: 'رياضة', items: [{ keyword: 'تمارين' }] }]).period.label, 'من 20 أكتوبر 2026 إلى 30 نوفمبر 2026');
 });
 
 test('فترة بلا بيانات وفترة "منذ البداية"', () => {

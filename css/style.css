@@ -1272,6 +1272,10 @@ select.dc-fi { cursor: pointer; }
 .report-doc .rd-stories { border: 1px solid #fbcfe8; background: #fdf2f8; border-radius: 10px; padding: 4px 12px 2px; margin: 6px 0 12px; break-inside: avoid; }
 .report-doc .rd-stories h4.rd-mini { margin: 6px 0 4px; font-size: 13px; color: #9d174d; }
 .report-doc .rd-stories h4.rd-mini i { margin-left: 4px; }
+.report-doc .rd-achlog { border: 1px solid #fde68a; background: #fffbeb; border-radius: 10px; padding: 4px 12px 2px; margin: 6px 0 12px; }
+.report-doc .rd-achlog h4.rd-mini { margin: 6px 0 4px; font-size: 13px; color: #92400e; }
+.report-doc .rd-achlog h4.rd-mini i { margin-left: 4px; }
+.report-doc .rd-achlog li b { color: #92400e; font-weight: 700; }
 .report-doc .formatted-content .rd-stories .rd-list li { font-size: 13.5px; margin-bottom: 3px; }
 .report-doc .formatted-content .rd-stories .rd-list li::before { background: #db2777; }
 .report-doc .formatted-content ol.rd-recs { counter-reset: rec; }

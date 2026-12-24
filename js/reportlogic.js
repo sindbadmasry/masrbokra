@@ -210,7 +210,29 @@ export function definedActivities(activities = [], executed = []) {
   return [...seen.values()];
 }
 
-export function programStats({ programs = [], students = [], teachersReport = [], settings = [], activities = [] }) {
+/** تواريخ «الأداء اليومي» لكل برنامج داخل الفترة: Map(البرنامج ← Set(التواريخ)) */
+export function perfDatesByProgram(performance = [], start = '', end = '') {
+  const map = new Map();
+  (performance || []).forEach(r => {
+    if (!r || !r.program || !r.date || (start && r.date < start) || (end && r.date > end)) return;
+    if (!map.has(r.program)) map.set(r.program, new Set());
+    map.get(r.program).add(r.date);
+  });
+  return map;
+}
+
+/**
+ * أيام تنفيذ البرنامج: أيام كشف الحضور مع أيام «الأداء اليومي» (جلسة سُجّل أداؤها بدون كشف حضور تُحسب يوم تنفيذ).
+ * attDates: تواريخ الحضور (أو عددها فقط في البيانات القديمة)
+ */
+export function execDays(attDates, perfDates) {
+  if (!Array.isArray(attDates)) return (attDates || 0) + 0;
+  const all = new Set(attDates);
+  (perfDates || []).forEach(d => all.add(d));
+  return all.size;
+}
+
+export function programStats({ programs = [], students = [], teachersReport = [], settings = [], activities = [], perfDates = new Map() }) {
   const benef = new Map(), teachers = new Map();
   students.forEach(s => (s.programs || []).forEach(p => { if (!benef.has(p)) benef.set(p, new Set()); benef.get(p).add(String(s.id)); }));
   teachersReport.forEach(t => Object.keys(t.programs || {}).forEach(p => { if (!teachers.has(p)) teachers.set(p, []); teachers.get(p).push(t.name); }));
@@ -220,8 +242,9 @@ export function programStats({ programs = [], students = [], teachersReport = []
   definedActivities(activities, executed).forEach(a => defined.set(a.program, (defined.get(a.program) || 0) + 1));
   return programs.map(p => {
     const d = done.get(p.name) || 0, def = defined.get(p.name) || 0;
+    const pd = perfDates.get(p.name);
     return {
-      name: p.name, days: p.days,
+      name: p.name, days: Array.isArray(p.dates) && pd ? execDays(p.dates, pd) : p.days, attendanceDays: p.days,
       beneficiaries: benef.has(p.name) ? benef.get(p.name).size : 0,
       teachers: teachers.get(p.name) || [],
       done: d, defined: def, coverage: def ? Math.min(100, pct(d, def)) : null
@@ -302,7 +325,8 @@ export function buildReportAnalytics({ data, prevData, prev, start, end, activit
   });
 
   const segments = segmentStudents(students, workingDays);
-  const programs = programStats({ programs: data.programs, students, teachersReport: data.teachersReport, settings: data.settings, activities });
+  const perfRecords = (performance || []).filter(r => r && r.date && (!start || r.date >= start) && (!end || r.date <= end));
+  const programs = programStats({ programs: data.programs, students, teachersReport: data.teachersReport, settings: data.settings, activities, perfDates: perfDatesByProgram(perfRecords) });
   const curriculum = {
     done: executedActivities(data.settings, activities).length,
     defined: definedActivities(activities, executedActivities(data.settings, activities)).length,
@@ -310,11 +334,11 @@ export function buildReportAnalytics({ data, prevData, prev, start, end, activit
   };
   curriculum.coverage = curriculum.defined ? Math.min(100, pct(curriculum.done, curriculum.defined)) : null;
 
-  const perfRecords = (performance || []).filter(r => r && r.date && (!start || r.date >= start) && (!end || r.date <= end));
   const perfInRange = aggregatePerformance(perfRecords);
 
-  // إذا بدأت الفترة قبل أول تسجيل بأكثر من شهر (مثل "منذ البداية") نعرض بداية البيانات الفعلية
-  const shownStart = workingDays && start && dayCount(start, workingDates[0]) > 31 ? workingDates[0] : start;
+  // إذا بدأت الفترة قبل أول تسجيل (حضور أو أداء يومي) بأكثر من شهر (مثل "منذ البداية") نعرض بداية البيانات الفعلية
+  const firstDate = [workingDates[0], ...perfRecords.map(r => r.date)].filter(Boolean).sort()[0];
+  const shownStart = firstDate && start && dayCount(start, firstDate) > 31 ? firstDate : start;
   return {
     period: { start, end, days: dayCount(start, end), shownStart, label: `من ${arDate(shownStart)} إلى ${arDate(end)}` },
     kpis, comparison,
@@ -453,11 +477,15 @@ export function programRecords({ attendance = [], performance = [] }, program) {
 }
 
 /** البرامج المتاحة للتقرير: المسجلة في الفترة أولاً (الأكثر أياماً)، ثم بقية البرامج المعرّفة */
-export function programChoices({ names = [], data = null, performance = [] }) {
-  const days = new Map(((data && data.programs) || []).map(p => [p.name, p.days]));
-  const perf = new Set((performance || []).filter(r => r && r.program).map(r => r.program));
-  const all = [...new Set([...days.keys(), ...perf, ...names].filter(Boolean))];
-  const rows = all.map(name => ({ name, days: days.get(name) || 0, perfOnly: !days.has(name) && perf.has(name) }));
+export function programChoices({ names = [], data = null, performance = [], start = '', end = '' }) {
+  const att = new Map(((data && data.programs) || []).map(p => [p.name, p]));
+  const perf = perfDatesByProgram(performance, start, end);
+  const all = [...new Set([...att.keys(), ...perf.keys(), ...names].filter(Boolean))];
+  const rows = all.map(name => {
+    const a = att.get(name), pd = perf.get(name);
+    const days = a ? (pd && Array.isArray(a.dates) ? execDays(a.dates, pd) : a.days) : (pd ? pd.size : 0);
+    return { name, days, perfOnly: !a && !!pd };
+  });
   const active = rows.filter(r => r.days || r.perfOnly).sort((a, b) => b.days - a.days || a.name.localeCompare(b.name, 'ar'));
   const idle = rows.filter(r => !r.days && !r.perfOnly);
   return { active, idle };
@@ -470,10 +498,19 @@ export function programChoices({ names = [], data = null, performance = [] }) {
  * @param {object} p.orgData  buildDashboard للجمعية كلها في الفترة (للنسب)
  * @param {object} [p.prevData] buildDashboard لسجلات البرنامج في الفترة السابقة
  */
-export function buildProgramAnalytics({ program, data, orgData = null, prevData = null, prev = null, start, end, activities = [], performance = [], isCadre = () => false }) {
+export function buildProgramAnalytics({ program, data, orgData = null, prevData = null, prev = null, start, end, activities = [], performance = [], orgPerformance = null, isCadre = () => false }) {
   const perfRecords = (performance || []).filter(r => r && r.program === program);
   const A = buildReportAnalytics({ data, prevData, prev, start, end, activities, performance: perfRecords, isCadre });
   const g = A.perf.find(x => x.program === program) || null;
+
+  // أيام التنفيذ: أيام كشف الحضور مع أيام «الأداء اليومي» للبرنامج
+  const perfDates = [...(perfDatesByProgram(perfRecords, start, end).get(program) || [])];
+  const execDates = [...new Set([...A.workingDates, ...perfDates])].sort();
+  const exec = { days: execDates.length, attendanceDays: A.kpis.workingDays, perfDays: perfDates.length, first: execDates[0] || null, last: execDates[execDates.length - 1] || null };
+  // أيام عمل الجمعية بنفس المعنى: أيام الحضور مع أيام الأداء اليومي لكل البرامج
+  const orgDates = new Set((orgData && orgData.workingDates) || []);
+  perfDatesByProgram(orgPerformance || perfRecords, start, end).forEach(set => set.forEach(d => orgDates.add(d)));
+  const orgExecDays = Math.max(orgDates.size, (orgData && orgData.workingDays) || 0, exec.days);
 
   // الأنشطة المنفذة (مع الأنشطة الحرة غير المعرّفة) وعدد مرات تنفيذ كل منها
   const executedAll = (data.settings || []).filter(s => s.program === program && s.count > 0);
@@ -482,7 +519,7 @@ export function buildProgramAnalytics({ program, data, orgData = null, prevData 
   const done = new Set(executed.map(a => a.keyword));
   const remaining = defined.filter(a => !done.has(a.keyword));
 
-  const orgDays = (orgData && orgData.workingDays) || 0;
+  const orgDays = orgData ? orgExecDays : 0;
   const orgBenef = ((orgData && orgData.students) || []).length;
   const k = A.kpis;
   const team = (data.teachersReport || [])
@@ -492,8 +529,9 @@ export function buildProgramAnalytics({ program, data, orgData = null, prevData 
 
   return Object.assign(A, {
     program,
+    exec,
     org: { workingDays: orgDays, beneficiaries: orgBenef },
-    share: { days: pct(k.workingDays, orgDays), beneficiaries: pct(k.beneficiaries, orgBenef) },
+    share: { days: pct(exec.days, orgDays), beneficiaries: pct(k.beneficiaries, orgBenef) },
     programPerf: g,
     executed: executedAll,
     remaining,
@@ -508,13 +546,20 @@ export function buildProgramAnalytics({ program, data, orgData = null, prevData 
 /** فقرة الملخص التنفيذي لتقرير البرنامج */
 export function programSummary(A, org = 'الجمعية') {
   const k = A.kpis, g = A.programPerf, cu = A.curriculum, name = A.program;
-  if (!k.workingDays && !g) return `لم تُسجل أي بيانات لبرنامج ${name} خلال الفترة ${A.period.label}.`;
+  const ex = A.exec || { days: k.workingDays, attendanceDays: k.workingDays };
+  if (!ex.days && !g) return `لم تُسجل أي بيانات لبرنامج ${name} خلال الفترة ${A.period.label}.`;
+  const ofOrg = A.org.workingDays > ex.days ? ` من أصل ${count(A.org.workingDays, 'workday', 'gen')} في ${org}` : '';
   let s;
   if (k.workingDays) {
-    s = `خلال الفترة ${A.period.label} نُفّذ برنامج ${name} على مدار ${count(k.workingDays, 'day', 'gen')}`;
-    if (A.org.workingDays > k.workingDays) s += ` من أصل ${count(A.org.workingDays, 'workday', 'gen')} في ${org}`;
-    s += `، واستفاد منه ${count(k.beneficiaries, 'student')} بإجمالي ${count(k.attendances, 'time', 'gen')} حضور، وبمتوسط حضور ${k.avgDaily} طالباً في اليوم`;
+    s = `خلال الفترة ${A.period.label} نُفّذ برنامج ${name} على مدار ${count(ex.days, 'day', 'gen')}`;
+    if (ex.days > k.workingDays) s += ` (سُجّل كشف الحضور في ${count(k.workingDays, 'day', 'gen')} منها)`;
+    s += ofOrg;
+    s += `، واستفاد منه ${count(k.beneficiaries, 'student')} بإجمالي ${count(k.attendances, 'time', 'gen')} حضور، وبمتوسط حضور ${k.avgDaily} طالباً في ${ex.days > k.workingDays ? 'يوم الحضور' : 'اليوم'}`;
     if (A.org.beneficiaries && A.share.beneficiaries < 100) s += `، أي ${A.share.beneficiaries}% من مستفيدي الجمعية خلال الفترة`;
+    s += '.';
+  } else if (ex.days) {
+    s = `خلال الفترة ${A.period.label} نُفّذ برنامج ${name} على مدار ${count(ex.days, 'day', 'gen')}${ofOrg} حسب سجلات «الأداء اليومي»`;
+    if (g && g.avgKids) s += `، وبلغ عدد الأولاد ${g.maxKids > g.avgKids ? `${g.avgKids} في المتوسط (أعلاه ${g.maxKids})` : g.avgKids}`;
     s += '.';
   } else {
     s = `خلال الفترة ${A.period.label} سُجّل أداء برنامج ${name} في «الأداء اليومي»`;
@@ -535,11 +580,12 @@ export function programSummary(A, org = 'الجمعية') {
 /** أبرز النتائج في تقرير البرنامج */
 export function programInsights(A) {
   const k = A.kpis, out = [], g = A.programPerf, n = k.beneficiaries;
+  const ex = A.exec || { days: k.workingDays }, attUnit = ex.days > k.workingDays ? 'أيام الحضور المسجلة للبرنامج' : 'أيام تنفيذ البرنامج';
+  if (ex.days && A.org.workingDays) out.push(`نُفّذ البرنامج في ${count(ex.days, 'day', 'gen')} من أصل ${count(A.org.workingDays, 'workday', 'gen')} (${A.share.days}%)${ex.days > k.workingDays && k.workingDays ? `، منها ${count(k.workingDays, 'day', 'gen')} بكشف حضور` : ''}.`);
   if (k.workingDays) {
-    if (A.org.workingDays) out.push(`نُفّذ البرنامج في ${count(k.workingDays, 'day', 'gen')} من أصل ${count(A.org.workingDays, 'workday', 'gen')} (${A.share.days}%).`);
     if (A.org.beneficiaries && n) out.push(`يخدم البرنامج ${count(n, 'student', 'acc')}، أي ${A.share.beneficiaries}% من مستفيدي الجمعية خلال الفترة، وبمتوسط ${k.avgDays} يوم حضور للطالب.`);
     const seg = A.segments;
-    if (n) out.push(`${count(seg.regular.length, 'student')} (${pct(seg.regular.length, n)}%) حضروا نصف أيام تنفيذ البرنامج أو أكثر، و${count(seg.irregular.length, 'student')} (${pct(seg.irregular.length, n)}%) حضروا أقل من ربعها.`);
+    if (n) out.push(`${count(seg.regular.length, 'student')} (${pct(seg.regular.length, n)}%) حضروا نصف ${attUnit} أو أكثر، و${count(seg.irregular.length, 'student')} (${pct(seg.irregular.length, n)}%) حضروا أقل من ربعها.`);
     const wds = regularWeekdays(A.weekdays);
     if (wds.length > 1) {
       const sorted = [...wds].sort((a, b) => b.avg - a.avg);
@@ -566,7 +612,8 @@ export function programInsights(A) {
 /** توصيات مقترحة لتقرير البرنامج (قابلة للتعديل قبل الطباعة) */
 export function programRecommendations(A) {
   const k = A.kpis, out = [], g = A.programPerf, name = A.program;
-  if (!k.workingDays && !g) return [`انتظام تسجيل حضور برنامج ${name} وأدائه اليومي في النظام حتى تعكس التقارير القادمة أداءه.`];
+  const ex = A.exec || { days: k.workingDays };
+  if (!ex.days && !g) return [`انتظام تسجيل حضور برنامج ${name} وأدائه اليومي في النظام حتى تعكس التقارير القادمة أداءه.`];
   (A.issues || []).slice(0, 2).forEach(x => {
     out.push(`وضع خطة لمعالجة «${x.label}»؛ إذ سُجّل في الأداء اليومي للبرنامج ${count(x.count, 'time', 'acc')}.`);
   });
@@ -580,9 +627,10 @@ export function programRecommendations(A) {
   if (A.remaining.length && cu.coverage != null && cu.coverage < 100) {
     out.push(`جدولة أنشطة المنهج المتبقية (${count(A.remaining.length, 'activity')}) ${cu.coverage < 50 ? `لرفع نسبة التنفيذ البالغة ${cu.coverage}%` : 'لاستكمال المنهج'}، ومنها: ${A.remaining.slice(0, 3).map(a => a.keyword).join('، ')}.`);
   }
-  if (k.workingDays && A.org.workingDays >= 8 && A.share.days < 25 && !EVENT_PROGRAMS.test(name)) {
-    out.push(`زيادة أيام تنفيذ البرنامج؛ إذ نُفّذ في ${count(k.workingDays, 'day', 'gen')} فقط من ${count(A.org.workingDays, 'workday', 'gen')}.`);
+  if (ex.days && A.org.workingDays >= 8 && A.share.days < 25 && !EVENT_PROGRAMS.test(name)) {
+    out.push(`زيادة أيام تنفيذ البرنامج؛ إذ نُفّذ في ${count(ex.days, 'day', 'gen')} فقط من ${count(A.org.workingDays, 'workday', 'gen')}.`);
   }
+  if (ex.days > k.workingDays && k.workingDays) out.push(`تسجيل كشف الحضور في كل أيام البرنامج؛ إذ سُجّل في ${count(k.workingDays, 'day', 'gen')} فقط من ${count(ex.days, 'day', 'gen')} نُفّذ فيها.`);
   const wds = regularWeekdays(A.weekdays);
   if (wds.length > 1) {
     const sorted = [...wds].sort((a, b) => b.avg - a.avg);

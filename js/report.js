@@ -197,7 +197,7 @@ function renderProgramSelect(data) {
   const raw = ctx.getRaw() || {};
   const { active, idle } = R.programChoices({ names: ctx.programNames ? ctx.programNames() : [], data, performance: raw.performance || [] });
   const want = sel.value || prefs('program').program;
-  const opt = (p) => `<option value="${esc(p.name)}">${esc(p.name)}${p.days ? ` — ${esc(R.count(p.days, 'day'))}` : p.perfOnly ? ' — أداء يومي فقط' : ''}</option>`;
+  const opt = (p) => `<option value="${esc(p.name)}">${esc(p.name)}${p.days ? ` — ${esc(R.count(p.days, 'day'))}` : ''}${p.perfOnly ? `${p.days ? ' (أداء يومي فقط)' : ' — أداء يومي فقط'}` : ''}</option>`;
   const html = '<option value="">اختر البرنامج...</option>'
     + (active.length ? `<optgroup label="نُفّذت في الفترة">${active.map(opt).join('')}</optgroup>` : '')
     + (idle.length ? `<optgroup label="لم تُسجل في الفترة">${idle.map(opt).join('')}</optgroup>` : '');
@@ -288,7 +288,7 @@ async function generate(kind = state.kind) {
       students: raw.students, users: raw.users, activities: raw.activities, leaves: [],
       attendance: recs.attendance, performance: recs.performance, start, end, me: ctx.me(), today: ctx.getLocalToday()
     });
-    state.A = R.buildProgramAnalytics({ program, data: pdata, orgData: data, prevData, prev, start, end, activities: raw.activities || [], performance: recs.performance, isCadre });
+    state.A = R.buildProgramAnalytics({ program, data: pdata, orgData: data, prevData, prev, start, end, activities: raw.activities || [], performance: recs.performance, orgPerformance: raw.performance || [], isCadre });
     state.data = pdata;
     state.fin = null;
   } else {
@@ -478,7 +478,7 @@ function bodyTrends(A) {
         <ul class="rd-list compact">
           <li>أعلى حضور في يوم واحد: <b>${R.count(peak.count, 'student')}</b> (${esc(dayAr(peak.date))} ${esc(R.arDate(peak.date))}).</li>
           <li>أقل حضور في يوم واحد: <b>${R.count(low.count, 'student')}</b> (${esc(dayAr(low.date))} ${esc(R.arDate(low.date))}).</li>
-          <li>متوسط أيام الحضور للطالب: <b>${fmt(A.kpis.avgDays)}</b> من ${R.count(A.kpis.workingDays, dk, 'gen')}${A.program ? ' للبرنامج' : ''}.</li>
+          <li>متوسط أيام الحضور للطالب: <b>${fmt(A.kpis.avgDays)}</b> من ${R.count(A.kpis.workingDays, dk, 'gen')}${!A.program ? '' : A.exec && A.exec.days > A.kpis.workingDays ? ' سُجّل فيها حضور البرنامج' : ' للبرنامج'}.</li>
           ${w ? `<li>متوسط الحضور في النصف الأول من الفترة <b>${fmt(w.first)}</b> مقابل <b>${fmt(w.second)}</b> في النصف الثاني (${w.change > 0 ? '+' : ''}${w.change}%).</li>` : ''}
         </ul>
       </div>
@@ -570,10 +570,20 @@ function byChoiceOrder(acts, prog) {
 
 const kidsText = (g) => !g.avgKids ? '' : g.maxKids > g.avgKids ? `${R.count(g.avgKids, 'child')} في المتوسط (أعلاه ${g.maxKids})` : R.count(g.avgKids, 'child');
 
-/** حقائق الأداء اليومي لبرنامج: الجلسات، الأساليب، الإنجازات، المعوقات، قصص النجاح */
-function perfFacts(g) {
+/** سجل الإنجازات كاملاً بتواريخه (تقرير البرنامج) */
+function achievementsLog(g) {
+  if (!g || !g.achievements.length) return '';
+  return `<div class="rd-achlog"><h4 class="rd-mini"><i class="fas fa-trophy" data-docx="skip"></i> سجل الإنجازات</h4>
+      <ul class="rd-list">${g.achievements.map(a => `<li><b>${esc(R.arDate(a.date))}:</b> ${esc(a.text)}</li>`).join('')}</ul></div>`;
+}
+
+/**
+ * حقائق الأداء اليومي لبرنامج: الجلسات، الأساليب، الإنجازات، المعوقات، قصص النجاح.
+ * التقرير الشامل يقتبس آخر 3 إنجازات، وتقرير البرنامج (fullLog) يعرض سجل الإنجازات كاملاً.
+ */
+function perfFacts(g, { fullLog = false } = {}) {
   const li = (label, list) => list.length ? `<li><b>${label}:</b> ${esc(rankedText(list, { max: 8 }))}</li>` : '';
-  const ach = g.achievements.slice(-3);
+  const ach = fullLog ? [] : g.achievements.slice(-3);
   return `<ul class="rd-list rd-pfacts">
       ${kidsText(g) ? `<li><b>عدد الأولاد:</b> ${esc(kidsText(g))}</li>` : ''}
       ${li('الأساليب والوسائل', g.methods)}
@@ -581,6 +591,7 @@ function perfFacts(g) {
       ${li('المعوقات والاحتياجات', g.issues)}
     </ul>
     ${ach.length ? `<p class="rd-quote"><b>من سجل الإنجازات:</b> ${ach.map(a => `${esc(a.text)} <small>(${esc(R.arDate(a.date))})</small>`).join(' — ')}</p>` : ''}
+    ${fullLog ? achievementsLog(g) : ''}
     ${g.stories.length ? `<div class="rd-stories"><h4 class="rd-mini"><i class="fas fa-arrow-trend-up" data-docx="skip"></i> قصص النجاح</h4>
       <ul class="rd-list">${g.stories.map(s => `<li><b>${esc(s.name)}</b>${s.progress ? `: ${esc(s.progress)}` : ''}${s.text ? `${s.progress ? ' — ' : ': '}${esc(s.text)}` : ''}</li>`).join('')}</ul></div>` : ''}`;
 }
@@ -604,11 +615,12 @@ function bodyStudents(A) {
   const n = A.kpis.beneficiaries;
   if (!n) return muted(A.program ? 'لم يُسجل حضور لطلاب البرنامج خلال هذه الفترة.' : 'لم يحضر أي طالب خلال هذه الفترة.');
   const W = A.kpis.workingDays;
-  const unit = A.program ? 'أيام التنفيذ' : 'أيام العمل';
+  const attOnly = A.program && A.exec && A.exec.days > A.kpis.workingDays;
+  const unit = !A.program ? 'أيام العمل' : attOnly ? 'أيام الحضور المسجلة' : 'أيام التنفيذ';
   const seg = VIZ.commitment.map(c => Object.assign({}, c, { hint: c.hint.replace('أيام العمل', unit), count: A.segments[c.key].length }));
   const shifts = A.shifts.map(s => ({ name: s.name, count: s.count, bg: (VIZ.shifts[s.name] || VIZ.shifts['غير محدد'])[0], fg: (VIZ.shifts[s.name] || VIZ.shifts['غير محدد'])[1] }));
   let html = `<div class="rd-two">
-      <div><h3>مستوى الانتظام <small>نسبة أيام الحضور من ${A.program ? 'أيام تنفيذ البرنامج' : 'أيام العمل'}</small></h3>${segBar(seg, 'مستوى الانتظام')}</div>
+      <div><h3>مستوى الانتظام <small>نسبة أيام الحضور من ${!A.program ? 'أيام العمل' : attOnly ? 'أيام الحضور المسجلة للبرنامج' : 'أيام تنفيذ البرنامج'}</small></h3>${segBar(seg, 'مستوى الانتظام')}</div>
       <div><h3>التوزيع حسب الفترة</h3>${segBar(shifts, 'التوزيع حسب الفترة')}</div>
     </div>
     <h3>لوحة الشرف: الأكثر التزاماً</h3>
@@ -709,13 +721,16 @@ function bodyRecs(A) {
 function pSummary(A) {
   const k = A.kpis, c = A.comparison, g = A.programPerf, cu = A.curriculum;
   const tiles = [];
+  const ex = A.exec || { days: k.workingDays, attendanceDays: k.workingDays };
+  const daysSub = [A.org.workingDays ? `من ${R.count(A.org.workingDays, 'workday', 'gen')}` : '', ex.days > k.workingDays && k.workingDays ? `الحضور مسجل في ${R.count(k.workingDays, 'day', 'gen')}` : ''].filter(Boolean).join(' · ');
   if (k.workingDays) {
     tiles.push(kpiTile('المستفيدون', fmt(k.beneficiaries), c && c.beneficiaries, A.org.beneficiaries ? `${A.share.beneficiaries}% من مستفيدي الجمعية` : ''));
-    tiles.push(kpiTile('أيام التنفيذ', fmt(k.workingDays), c && c.workingDays, A.org.workingDays ? `من ${R.count(A.org.workingDays, 'workday', 'gen')}` : ''));
+    tiles.push(kpiTile('أيام التنفيذ', fmt(ex.days), ex.days > k.workingDays ? null : c && c.workingDays, daysSub));
     tiles.push(kpiTile('إجمالي مرات الحضور', fmt(k.attendances), c && c.attendances));
     tiles.push(kpiTile('متوسط الحضور اليومي', fmt(k.avgDaily), c && c.avgDaily));
-  } else if (g && g.avgKids) {
-    tiles.push(kpiTile('عدد الأولاد', fmt(g.avgKids), null, g.maxKids > g.avgKids ? `في المتوسط · أعلاه ${g.maxKids}` : ''));
+  } else {
+    if (ex.days) tiles.push(kpiTile('أيام التنفيذ', fmt(ex.days), null, daysSub || 'من «الأداء اليومي»'));
+    if (g && g.avgKids) tiles.push(kpiTile('عدد الأولاد', fmt(g.avgKids), null, g.maxKids > g.avgKids ? `في المتوسط · أعلاه ${g.maxKids}` : ''));
   }
   if (cu.defined) tiles.push(kpiTile('أنشطة المنهج المنفذة', `${fmt(cu.done)} من ${fmt(cu.defined)}`, null, `نسبة التنفيذ ${cu.coverage}%`));
   else if (cu.free) tiles.push(kpiTile('الأنشطة المسجلة', fmt(cu.free)));
@@ -737,11 +752,11 @@ function pActivities(A) {
   const levels = levelsOf(acts);
   let html;
   if (!acts.length && !g) html = muted('لم تُسجل أنشطة للبرنامج في «الأداء اليومي» خلال الفترة.');
-  else if (prefs().narrative) html = programNarrative(prog, k.workingDays ? { days: k.workingDays, beneficiaries: k.beneficiaries } : null, levels, acts.length, g);
+  else if (prefs().narrative) html = programNarrative(prog, k.workingDays ? { days: (A.exec || {}).days || k.workingDays, beneficiaries: k.beneficiaries } : null, levels, acts.length, g) + achievementsLog(g);
   else {
     const cu = A.curriculum;
     const intro = `نُفّذ خلال الفترة ${R.count(acts.length, 'activity')}${cu.done && cu.free ? ` (منها ${cu.done} من المنهج المعرّف)` : ''}، حسب المستوى / الوحدة:`;
-    html = `${acts.length ? `<p>${esc(intro)}</p>${activitiesTable(levels)}` : ''}${g ? perfFacts(g) : ''}`;
+    html = `${acts.length ? `<p>${esc(intro)}</p>${activitiesTable(levels)}` : ''}${g ? perfFacts(g, { fullLog: true }) : ''}`;
   }
   if (A.remaining.length) {
     const MAX = 60;
@@ -1555,7 +1570,7 @@ async function exportExcel() {
 function programExcelBlocks(A, students, T) {
   const W = A.kpis.workingDays, cu = A.curriculum;
   return [
-    { kind: 'meta', items: [['البرنامج', A.program], ['الفترة', A.period.label], ['أيام التنفيذ', W], ['المستفيدون', A.kpis.beneficiaries], ['متوسط الحضور اليومي', A.kpis.avgDaily], ['أنشطة المنهج المنفذة', cu.defined ? `${cu.done} من ${cu.defined}` : cu.done]] },
+    { kind: 'meta', items: [['البرنامج', A.program], ['الفترة', A.period.label], ['أيام التنفيذ', (A.exec && A.exec.days) || W], ...(A.exec && A.exec.days > W ? [['أيام تسجيل الحضور', W]] : []), ['المستفيدون', A.kpis.beneficiaries], ['متوسط الحضور اليومي', A.kpis.avgDaily], ['أنشطة المنهج المنفذة', cu.defined ? `${cu.done} من ${cu.defined}` : cu.done]] },
     { kind: 'heading', text: 'سجل حضور طلاب البرنامج' },
     T([{ label: 'م', width: 0.5, num: true }, { label: 'الكود', width: 0.8, center: true }, { label: 'الاسم', width: 2.6 }, { label: 'الفترة', width: 1, center: true },
       { label: 'أيام الحضور', width: 1, num: true }, { label: 'نسبة الحضور %', width: 1.1, num: true }, { label: 'مستوى الانتظام', width: 1.1, center: true }, { label: 'آخر حضور', width: 1.2, center: true }],
