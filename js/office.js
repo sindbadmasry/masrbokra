@@ -63,7 +63,8 @@ export function initOffice(context) {
     registerActions: ctx.registerActions, openForm,
     isAdmin: () => !!me && me.role === 'Admin', isFinance: () => isFinance(),
     goHome: () => { UI.panel = 'home'; lastPanel = null; renderOffice(); window.scrollTo({ top: 0 }); },
-    openSavedReport: (r) => ctx.openSavedReport(r)
+    openSavedReport: (r) => ctx.openSavedReport(r),
+    chooseAudience: (o) => ctx.chooseAudience(o), audienceText: (a) => ctx.audienceText(a)
   });
   document.addEventListener('change', (e) => {
     const el = e.target.closest('[data-of-change]');

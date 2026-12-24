@@ -1,6 +1,7 @@
 /* =========================================================
-   التقرير الشامل: الإعداد، العرض، الرسوم، الصور، الطباعة،
+   التقرير الشامل وتقرير البرنامج: الإعداد، العرض، الرسوم، الصور، الطباعة،
    والتصدير إلى Word و Excel (يعمل بالكامل بدون إنترنت).
+   ورقة واحدة تعرض تقريراً واحداً في كل مرة (state.kind: general أو program).
    التحليلات نفسها في reportlogic.js (دوال نقية مختبرة).
    ========================================================= */
 import { buildDashboard, isCadre } from './logic.js';
@@ -31,6 +32,18 @@ const SECTIONS = [
   { key: 'recs', title: 'التوصيات والملاحظات', icon: 'fa-lightbulb' }
 ];
 
+/** أقسام تقرير البرنامج الواحد */
+const PSECTIONS = [
+  { key: 'summary', title: 'الملخص التنفيذي', icon: 'fa-clipboard-list' },
+  { key: 'trends', title: 'اتجاهات الحضور', icon: 'fa-chart-line' },
+  { key: 'activities', title: 'المنهج والأنشطة المنفذة', icon: 'fa-list-check' },
+  { key: 'students', title: 'الطلاب المستفيدون', icon: 'fa-user-graduate' },
+  { key: 'followup', title: 'طلاب يحتاجون متابعة', icon: 'fa-user-clock' },
+  { key: 'cadres', title: 'الكوادر (قادة المستقبل)', icon: 'fa-star' },
+  { key: 'team', title: 'فريق العمل', icon: 'fa-chalkboard-user' },
+  { key: 'recs', title: 'التوصيات والملاحظات', icon: 'fa-lightbulb' }
+];
+
 /* ألوان الرسوم (لوحة معتمدة ومفحوصة لعمى الألوان؛ الورقة بيضاء دائماً) */
 const VIZ = {
   series: '#257de0', grid: '#e2e8f0', axis: '#64748b', text: '#0f172a', surface: '#ffffff',
@@ -42,8 +55,9 @@ const VIZ = {
   shifts: { 'صباحي': ['#257de0', '#ffffff'], 'مسائي': ['#f47230', '#191919'], 'كوادر': ['#00b894', '#191919'], 'غير محدد': ['#cbd5e1', '#191919'] }
 };
 
-const PREFS_KEY = 'mb_report_prefs';
+const PREFS_KEYS = { general: 'mb_report_prefs', program: 'mb_program_report_prefs' };
 const state = {
+  kind: 'general',       // نوع التقرير المعروض على الورقة
   A: null, data: null, fin: null, generatedAt: null, dirty: false, prevNote: '', prevCache: new Map(), photoTarget: null,
   // تقرير محمّل من الملفات المحفوظة أو نسخة مشتركة للتعديل (بدل تقرير مُنشأ من البيانات)
   loaded: null,          // { title, subtitle, docId }
@@ -53,28 +67,39 @@ const state = {
 
 /* ---------------- التفضيلات ---------------- */
 
-function prefs() {
+function prefs(kind = state.kind) {
   let p = {};
-  try { p = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {}; } catch (e) { p = {}; }
+  try { p = JSON.parse(localStorage.getItem(PREFS_KEYS[kind]) || '{}') || {}; } catch (e) { p = {}; }
   return {
-    off: Array.isArray(p.off) ? p.off : [],
+    // فريق العمل في تقرير البرنامج غير مختار مبدئياً (أسماء المدرسين لا تُنسب للبرامج إلا باختيار المدير)
+    off: Array.isArray(p.off) ? p.off : (kind === 'program' ? ['team'] : []),
     progOff: Array.isArray(p.progOff) ? p.progOff : [],
     compare: p.compare !== false,
-    narrative: !!p.narrative
+    narrative: !!p.narrative,
+    program: p.program || ''
   };
 }
-function savePrefs(patch) {
-  const p = Object.assign(prefs(), patch);
-  try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch (e) { /* وضع التصفح الخاص */ }
+function savePrefs(patch, kind = state.kind) {
+  const p = Object.assign(prefs(kind), patch);
+  try { localStorage.setItem(PREFS_KEYS[kind], JSON.stringify(p)); } catch (e) { /* وضع التصفح الخاص */ }
   return p;
 }
+
+/** خصائص كل نوع: أقسامه، والتبويب الذي تظهر فيه ورقته، وأسماؤه */
+const KINDS = {
+  general: { sections: () => SECTIONS, bodies: () => BODIES, tab: 'general', name: 'التقرير الشامل', sheet: 'التقرير الشامل', chip: 'rb' },
+  program: { sections: () => PSECTIONS, bodies: () => PBODIES, tab: 'programs', name: 'تقرير البرنامج', sheet: 'تقرير البرنامج', chip: 'prb' }
+};
+const K = (kind = state.kind) => KINDS[kind] || KINDS.general;
+const kindOf = (rec) => (rec && rec.reportType === 'program' ? 'program' : 'general');
 
 /* ---------------- التهيئة ---------------- */
 
 export function initReport(context) {
   ctx = context;
   ctx.registerActions({
-    'generate-report': () => generate(),
+    'generate-report': (el) => generate((el && el.dataset.kind) || state.kind),
+    'report-audience': changeAudience,
     'print-report': printReport,
     'toggle-edit': toggleEdit,
     'report-word': exportWord,
@@ -92,22 +117,30 @@ export function initReport(context) {
     'rb-progs': (el) => {
       const all = el.dataset.mode === 'all';
       const names = [...document.querySelectorAll('.report-prog-checkbox')].map(cb => { cb.checked = all; return cb.value; });
-      savePrefs({ progOff: all ? [] : names });
-      refreshSection('programs');
+      savePrefs({ progOff: all ? [] : names }, 'general');
+      if (state.kind === 'general') refreshSection('programs');
     }
   });
 
   document.addEventListener('change', (e) => {
     const t = e.target;
-    if (t.matches('[data-rb-sec]')) setSection(t.dataset.rbSec, t.checked);
+    if (t.matches('[data-rb-sec]')) setSection(t.dataset.rbSec, t.checked, 'general');
+    else if (t.matches('[data-prb-sec]')) setSection(t.dataset.prbSec, t.checked, 'program');
     else if (t.matches('.report-prog-checkbox')) {
-      const off = new Set(prefs().progOff);
+      const off = new Set(prefs('general').progOff);
       if (t.checked) off.delete(t.value); else off.add(t.value);
-      savePrefs({ progOff: [...off] });
-      refreshSection('programs');
-    } else if (t.id === 'narrative-toggle') { savePrefs({ narrative: t.checked }); refreshSection('programs'); }
-    else if (t.id === 'rb-compare') { savePrefs({ compare: t.checked }); if (isShown()) generate(); }
-    else if (t.id === 'report-image-input') onPhotosChosen(t);
+      savePrefs({ progOff: [...off] }, 'general');
+      if (state.kind === 'general') refreshSection('programs');
+    } else if (t.id === 'narrative-toggle') { savePrefs({ narrative: t.checked }, 'general'); if (state.kind === 'general') refreshSection('programs'); }
+    else if (t.id === 'prb-narrative') { savePrefs({ narrative: t.checked }, 'program'); if (state.kind === 'program') refreshSection('activities'); }
+    else if (t.id === 'rb-compare' || t.id === 'prb-compare') {
+      const kind = t.id === 'rb-compare' ? 'general' : 'program';
+      savePrefs({ compare: t.checked }, kind);
+      if (isShown() && state.A && state.kind === kind) generate(kind);
+    } else if (t.id === 'prb-program') {
+      savePrefs({ program: t.value }, 'program');
+      if (isShown() && state.A && state.kind === 'program' && state.A.program !== t.value) markStale('تغيّر البرنامج — اضغط «تحديث» لإنشاء تقرير البرنامج المختار');
+    } else if (t.id === 'report-image-input') onPhotosChosen(t);
   });
 
   document.addEventListener('input', (e) => {
@@ -130,32 +163,67 @@ const isShown = () => !$('smart-report-container').classList.contains('hidden') 
 
 /** لوحة إعداد التقرير (الأقسام والخيارات) */
 export function renderReportBuilder() {
-  const p = prefs();
   const fin = canSeeFinance();
-  $('rb-sections').innerHTML = SECTIONS.filter(s => !s.finance || fin).map(s => `
-    <label class="rb-chip"><input type="checkbox" data-rb-sec="${s.key}" ${p.off.includes(s.key) ? '' : 'checked'}>
+  const chips = (list, kind) => {
+    const p = prefs(kind);
+    return list.filter(s => !s.finance || fin).map(s => `
+    <label class="rb-chip"><input type="checkbox" data-${K(kind).chip}-sec="${s.key}" ${p.off.includes(s.key) ? '' : 'checked'}>
       <span><i class="fas ${s.icon}"></i>${s.title}</span></label>`).join('');
-  $('rb-compare').checked = p.compare;
-  $('narrative-toggle').checked = p.narrative;
+  };
+  $('rb-sections').innerHTML = chips(SECTIONS, 'general');
+  $('prb-sections').innerHTML = chips(PSECTIONS, 'program');
+  const g = prefs('general'), pr = prefs('program');
+  $('rb-compare').checked = g.compare;
+  $('narrative-toggle').checked = g.narrative;
+  $('prb-compare').checked = pr.compare;
+  $('prb-narrative').checked = pr.narrative;
 }
 
 /** أزرار البرامج: البرامج التي نُفذت في الفترة الحالية */
 export function renderProgramFilters() {
   const data = ctx && ctx.getData();
+  renderProgramSelect(data);
   const names = ((data && data.programs) || []).map(p => p.name);
-  const p = prefs();
+  const p = prefs('general');
   $('report-program-filters').innerHTML = names.length
     ? names.map(n => `<label class="rb-chip sm"><input type="checkbox" class="report-prog-checkbox" value="${esc(n)}" ${p.progOff.includes(n) ? '' : 'checked'}><span>${esc(n)}</span></label>`).join('')
     : '<span class="muted-note">لا توجد برامج مسجلة في هذه الفترة.</span>';
 }
 
+/** قائمة البرامج المنسدلة: ما نُفّذ في الفترة أولاً (مع أيامه)، ثم بقية البرامج */
+function renderProgramSelect(data) {
+  const sel = $('prb-program');
+  if (!sel || !ctx) return;
+  const raw = ctx.getRaw() || {};
+  const { active, idle } = R.programChoices({ names: ctx.programNames ? ctx.programNames() : [], data, performance: raw.performance || [] });
+  const want = sel.value || prefs('program').program;
+  const opt = (p) => `<option value="${esc(p.name)}">${esc(p.name)}${p.days ? ` — ${esc(R.count(p.days, 'day'))}` : p.perfOnly ? ' — أداء يومي فقط' : ''}</option>`;
+  const html = '<option value="">اختر البرنامج...</option>'
+    + (active.length ? `<optgroup label="نُفّذت في الفترة">${active.map(opt).join('')}</optgroup>` : '')
+    + (idle.length ? `<optgroup label="لم تُسجل في الفترة">${idle.map(opt).join('')}</optgroup>` : '');
+  if (sel.dataset.sig !== html) { sel.innerHTML = html; sel.dataset.sig = html; }
+  const names = [...active, ...idle].map(p => p.name);
+  sel.value = names.includes(want) ? want : (active[0] ? active[0].name : '');
+}
+
+function markStale(text) {
+  $('report-stamp').innerHTML = `<i class="fas fa-triangle-exclamation"></i> ${esc(text)}`;
+  $('report-stamp').className = 'rt-status';
+  $('report-controls').classList.add('stale');
+}
+
 export function setReportPeriod(start, end) {
-  const el = $('rb-period');
-  if (el) el.textContent = start === end ? R.arDate(start) : `${R.arDate(start)} — ${R.arDate(end)}`;
+  const text = start === end ? R.arDate(start) : `${R.arDate(start)} — ${R.arDate(end)}`;
+  ['rb-period', 'prb-period'].forEach(id => { const el = $(id); if (el) el.textContent = text; });
   if (isShown() && state.A && (state.A.period.start !== start || state.A.period.end !== end)) {
-    $('report-stamp').innerHTML = '<i class="fas fa-triangle-exclamation"></i> تغيّرت الفترة — اضغط «تحديث» لإعادة إنشاء التقرير';
-    $('report-controls').classList.add('stale');
+    markStale('تغيّرت الفترة — اضغط «تحديث» لإعادة إنشاء التقرير');
   }
+}
+
+/** ورقة التقرير تظهر في تبويب نوعها (التقرير الشامل أو تقرير البرنامج) */
+function placePaper(kind = state.kind) {
+  const area = $('report-paper-area'), host = $(`sub-view-${K(kind).tab}`);
+  if (area && host && area.parentElement !== host) host.appendChild(area);
 }
 
 /* ---------------- الإنشاء ---------------- */
@@ -169,18 +237,28 @@ async function prevAttendance(prev) {
   return res;
 }
 
-async function generate() {
+async function generate(kind = state.kind) {
   const data = ctx.getData();
   if (!data) return ctx.toast('الرجاء الانتظار حتى يتم تحميل البيانات.', 'warning');
+  const program = kind === 'program' ? $('prb-program').value : '';
+  if (kind === 'program' && !program) {
+    ctx.openTab(K(kind).tab);
+    $('prb-program').focus();
+    return ctx.toast('اختر البرنامج المطلوب تقريره أولاً', 'warning');
+  }
   if (state.loaded) {
     if (state.shared && (state.dirtyParts.size || state.orderDirty)) await saveShared();
     if (state.shared && !confirm('سيُنشأ تقرير جديد من البيانات. النسخة المثبتة للمدرسين تبقى مفتوحة ويمكن فتحها من الشاشة الرئيسية أو الملفات المحفوظة. متابعة؟')) return;
     leaveLoaded();
   } else if (isShown() && state.dirty && !confirm('إعادة إنشاء التقرير ستلغي التعديلات اليدوية والصور المضافة. متابعة؟')) return;
   const { start, end } = ctx.getRange();
+  stopEditing();
+  state.kind = kind;
   const p = prefs();
   const raw = ctx.getRaw();
-  stopEditing();
+  // تقرير البرنامج: سجلات البرنامج وحده (حضوره وأداؤه اليومي) بنفس التحليلات
+  const only = (att, perf) => (kind === 'program' ? R.programRecords({ attendance: att, performance: perf }, program) : { attendance: att, performance: perf });
+  placePaper();
   $('smart-report-container').classList.add('hidden');
   $('report-controls').classList.add('hidden');
   $('ai-loading').style.display = 'block';
@@ -192,10 +270,11 @@ async function generate() {
     if (prev && prev.end >= '2013-01-01') {
       try {
         const res = await prevAttendance(prev);
-        if (res.rows.length) {
+        const rows = only(res.rows, []).attendance;
+        if (rows.length) {
           prevData = buildDashboard({
             students: raw.students, users: raw.users, activities: raw.activities, leaves: [],
-            attendance: res.rows, performance: [], start: prev.start, end: prev.end, me: ctx.me(), today: ctx.getLocalToday()
+            attendance: rows, performance: [], start: prev.start, end: prev.end, me: ctx.me(), today: ctx.getLocalToday()
           });
         }
         if (res.fromCache) state.prevNote = 'cache';
@@ -203,9 +282,20 @@ async function generate() {
     }
   }
 
-  state.A = R.buildReportAnalytics({ data, prevData, prev, start, end, activities: raw.activities || [], performance: raw.performance || [], isCadre });
-  state.data = data;
-  state.fin = financeSnapshot(start, end);
+  if (kind === 'program') {
+    const recs = only(raw.attendance || [], raw.performance || []);
+    const pdata = buildDashboard({
+      students: raw.students, users: raw.users, activities: raw.activities, leaves: [],
+      attendance: recs.attendance, performance: recs.performance, start, end, me: ctx.me(), today: ctx.getLocalToday()
+    });
+    state.A = R.buildProgramAnalytics({ program, data: pdata, orgData: data, prevData, prev, start, end, activities: raw.activities || [], performance: recs.performance, isCadre });
+    state.data = pdata;
+    state.fin = null;
+  } else {
+    state.A = R.buildReportAnalytics({ data, prevData, prev, start, end, activities: raw.activities || [], performance: raw.performance || [], isCadre });
+    state.data = data;
+    state.fin = financeSnapshot(start, end);
+  }
   state.generatedAt = new Date();
   renderPaper();
   state.dirty = false;
@@ -222,10 +312,11 @@ async function generate() {
 
 function renderPaper() {
   const A = state.A, st = officeSettings();
+  const title = state.kind === 'program' ? `تقرير برنامج ${A.program}` : 'التقرير الفني والإداري الشامل';
   $('smart-report-container').innerHTML = `
     ${letterheadHTML({ header: ORG })}
     <div class="rd-title">
-      <h1>التقرير الفني والإداري الشامل</h1>
+      <h1>${esc(title)}</h1>
       <p class="rd-period" id="report-period-text">عن الفترة ${esc(A.period.label)}</p>
       <div class="rd-meta">
         <span><i class="far fa-calendar"></i> تاريخ الإصدار: ${esc(R.arDate(ctx.getLocalToday()))}</span>
@@ -233,7 +324,7 @@ function renderPaper() {
     </div>
     <nav class="rd-toc" id="rd-toc" aria-label="محتويات التقرير"></nav>
     <div id="smart-report-content" class="formatted-content rd-body">
-      ${SECTIONS.filter(s => !s.finance || (state.fin && state.fin.used)).map(s => sectionHTML(s.key)).join('')}
+      ${K().sections().filter(s => !s.finance || (state.fin && state.fin.used)).map(s => sectionHTML(s.key)).join('')}
     </div>
     <div class="rd-signs">
       <div><b>مدير الجمعية</b><span class="line"></span><span></span></div>
@@ -248,11 +339,11 @@ const BODIES = {
 };
 
 function sectionHTML(key, photos = '') {
-  const s = SECTIONS.find(x => x.key === key);
+  const s = K().sections().find(x => x.key === key);
   return `<section class="rd-sec" id="sec-${key}" data-sec="${key}">
     <h2 class="section-head"><span class="sec-no"></span><i class="fas ${s.icon}"></i><span class="sec-title">${s.title}</span>
       <button class="btn-remove no-print" data-action="remove-section" data-sec="${key}" title="إخفاء القسم من التقرير" aria-label="إخفاء القسم"><i class="fas fa-eye-slash"></i></button></h2>
-    ${BODIES[key](state.A)}
+    ${K().bodies()[key](state.A)}
     <div class="rd-photos" id="photos-${key}">${photos}</div>
     <button class="rd-add-photo no-print" data-action="report-add-photos" data-target="photos-${key}"><i class="fas fa-camera"></i> إضافة صور</button>
   </section>`;
@@ -269,12 +360,13 @@ function refreshSection(key) {
   if (key === 'trends') drawCharts();
 }
 
-function setSection(key, on) {
-  const off = new Set(prefs().off);
+function setSection(key, on, kind = state.kind) {
+  const off = new Set(prefs(kind).off);
   if (on) off.delete(key); else off.add(key);
-  savePrefs({ off: [...off] });
-  const cb = document.querySelector(`[data-rb-sec="${key}"]`);
+  savePrefs({ off: [...off] }, kind);
+  const cb = document.querySelector(`[data-${K(kind).chip}-sec="${key}"]`);
   if (cb) cb.checked = on;
+  if (kind !== state.kind) return;
   applySections();
   if (on && key === 'trends') drawCharts();
 }
@@ -361,9 +453,10 @@ function trendTitle(p, unit) {
 }
 
 function bodyTrends(A) {
-  if (!A.trend.points.length) return muted('لا توجد أيام عمل مسجلة في هذه الفترة.');
+  if (!A.trend.points.length) return muted(A.program ? 'لم يُسجل حضور لطلاب البرنامج في هذه الفترة.' : 'لا توجد أيام عمل مسجلة في هذه الفترة.');
   const unit = A.trend.unit;
-  const caption = { day: 'عدد الطلاب الحاضرين في كل يوم عمل', week: 'متوسط الحضور اليومي في كل أسبوع', month: 'متوسط الحضور اليومي في كل شهر' }[unit];
+  const dk = A.program ? 'day' : 'workday';
+  const caption = { day: `عدد الطلاب الحاضرين في كل ${A.program ? 'يوم تنفيذ للبرنامج' : 'يوم عمل'}`, week: 'متوسط الحضور اليومي في كل أسبوع', month: 'متوسط الحضور اليومي في كل شهر' }[unit];
   const peak = A.perDay.reduce((m, d) => d.count > m.count ? d : m, A.perDay[0]);
   const low = A.perDay.reduce((m, d) => d.count < m.count ? d : m, A.perDay[0]);
   const w = A.within;
@@ -371,21 +464,21 @@ function bodyTrends(A) {
       <figcaption>${caption}</figcaption>
       <div class="rd-chart" data-chart="trend"><canvas role="img" aria-label="${esc(caption)}"></canvas><span class="rd-cross" hidden></span><span class="rd-tip" hidden></span></div>
       <details class="rd-data no-print"><summary>عرض بيانات الرسم</summary>
-        <table class="report-table rd-table"><thead><tr><th>${unit === 'day' ? 'اليوم' : unit === 'week' ? 'الأسبوع' : 'الشهر'}</th><th>${unit === 'day' ? 'عدد الطلاب' : 'متوسط الحضور اليومي'}</th>${unit === 'day' ? '' : '<th>أيام العمل</th>'}</tr></thead>
+        <table class="report-table rd-table"><thead><tr><th>${unit === 'day' ? 'اليوم' : unit === 'week' ? 'الأسبوع' : 'الشهر'}</th><th>${unit === 'day' ? 'عدد الطلاب' : 'متوسط الحضور اليومي'}</th>${unit === 'day' ? '' : `<th>${A.program ? 'أيام التنفيذ' : 'أيام العمل'}</th>`}</tr></thead>
         <tbody>${A.trend.points.map(p => `<tr><td>${esc(trendTitle(p, unit))}</td><td>${fmt(p.value)}</td>${unit === 'day' ? '' : `<td>${p.days}</td>`}</tr>`).join('')}</tbody></table>
       </details>
     </figure>
     <div class="rd-two">
       <div>
         <h3>الحضور حسب أيام الأسبوع</h3>
-        ${barTable(A.weekdays.map(d => ({ label: d.name, value: d.avg, extra: `(${R.count(d.days, 'workday')})` })), ['اليوم', 'متوسط الحضور'])}
+        ${barTable(A.weekdays.map(d => ({ label: d.name, value: d.avg, extra: `(${R.count(d.days, dk)})` })), ['اليوم', 'متوسط الحضور'])}
       </div>
       <div>
         <h3>مؤشرات الحضور</h3>
         <ul class="rd-list compact">
           <li>أعلى حضور في يوم واحد: <b>${R.count(peak.count, 'student')}</b> (${esc(dayAr(peak.date))} ${esc(R.arDate(peak.date))}).</li>
           <li>أقل حضور في يوم واحد: <b>${R.count(low.count, 'student')}</b> (${esc(dayAr(low.date))} ${esc(R.arDate(low.date))}).</li>
-          <li>متوسط أيام الحضور للطالب: <b>${fmt(A.kpis.avgDays)}</b> من ${R.count(A.kpis.workingDays, 'workday', 'gen')}.</li>
+          <li>متوسط أيام الحضور للطالب: <b>${fmt(A.kpis.avgDays)}</b> من ${R.count(A.kpis.workingDays, dk, 'gen')}${A.program ? ' للبرنامج' : ''}.</li>
           ${w ? `<li>متوسط الحضور في النصف الأول من الفترة <b>${fmt(w.first)}</b> مقابل <b>${fmt(w.second)}</b> في النصف الثاني (${w.change > 0 ? '+' : ''}${w.change}%).</li>` : ''}
         </ul>
       </div>
@@ -424,28 +517,39 @@ function programDetails(progs, narrative, A) {
     const g = perf.find(x => x.program === prog);
     if (!acts.length && !g) continue;
     const info = progs.find(x => x.name === prog);
-    const levels = new Map();
-    acts.forEach(a => {
-      const level = a.level || 'عام';
-      if (!levels.has(level)) levels.set(level, []);
-      levels.get(level).push(a);
-    });
+    const levels = levelsOf(acts);
     if (narrative) blocks.push(programNarrative(prog, info, levels, acts.length, g));
     else {
-      let rows = '';
-      for (const [lvl, list] of levels) {
-        list.forEach((a, i) => {
-          rows += `<tr>${i === 0 ? `<td rowspan="${list.length}" class="strong">${esc(lvl)}</td>` : ''}<td class="txt">${esc(a.keyword)}</td><td>${a.count}</td></tr>`;
-        });
-      }
       const meta = acts.length ? R.count(acts.length, 'activity') : '';
       blocks.push(`<div class="rd-prog"><h4>${esc(prog)} <small>${esc(meta)}</small></h4>
-        ${rows ? `<div class="table-container"><table class="report-table rd-table"><thead><tr><th style="width:26%">المستوى / الوحدة</th><th>النشاط المنفذ</th><th style="width:16%">مرات التنفيذ</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+        ${activitiesTable(levels)}
         ${g ? perfFacts(g) : ''}</div>`);
     }
   }
   if (!blocks.length) return '<p class="rd-note">لم تُسجل أنشطة تفصيلية في «الأداء اليومي» للبرامج المختارة خلال الفترة.</p>';
   return '<h3>تفاصيل الأنشطة المنفذة</h3>' + blocks.join('');
+}
+
+/** الأنشطة مجمعة حسب المستوى / الوحدة (بترتيبها) */
+function levelsOf(acts) {
+  const levels = new Map();
+  acts.forEach(a => {
+    const level = a.level || 'عام';
+    if (!levels.has(level)) levels.set(level, []);
+    levels.get(level).push(a);
+  });
+  return levels;
+}
+
+/** جدول الأنشطة المنفذة حسب المستوى مع مرات التنفيذ */
+function activitiesTable(levels) {
+  let rows = '';
+  for (const [lvl, list] of levels) {
+    list.forEach((a, i) => {
+      rows += `<tr>${i === 0 ? `<td rowspan="${list.length}" class="strong">${esc(lvl)}</td>` : ''}<td class="txt">${esc(a.keyword)}</td><td>${a.count}</td></tr>`;
+    });
+  }
+  return rows ? `<div class="table-container"><table class="report-table rd-table"><thead><tr><th style="width:26%">المستوى / الوحدة</th><th>النشاط المنفذ</th><th style="width:16%">مرات التنفيذ</th></tr></thead><tbody>${rows}</tbody></table></div>` : '';
 }
 
 /** ترتيب الأنشطة المنفذة (ومستوياتها) بترتيب قائمة الاختيارات: الوحدة الأولى قبل الثانية وهكذا */
@@ -498,12 +602,13 @@ function programNarrative(prog, info, levels, total, g) {
 
 function bodyStudents(A) {
   const n = A.kpis.beneficiaries;
-  if (!n) return muted('لم يحضر أي طالب خلال هذه الفترة.');
+  if (!n) return muted(A.program ? 'لم يُسجل حضور لطلاب البرنامج خلال هذه الفترة.' : 'لم يحضر أي طالب خلال هذه الفترة.');
   const W = A.kpis.workingDays;
-  const seg = VIZ.commitment.map(c => Object.assign({}, c, { count: A.segments[c.key].length }));
+  const unit = A.program ? 'أيام التنفيذ' : 'أيام العمل';
+  const seg = VIZ.commitment.map(c => Object.assign({}, c, { hint: c.hint.replace('أيام العمل', unit), count: A.segments[c.key].length }));
   const shifts = A.shifts.map(s => ({ name: s.name, count: s.count, bg: (VIZ.shifts[s.name] || VIZ.shifts['غير محدد'])[0], fg: (VIZ.shifts[s.name] || VIZ.shifts['غير محدد'])[1] }));
   let html = `<div class="rd-two">
-      <div><h3>مستوى الانتظام <small>نسبة أيام الحضور من أيام العمل</small></h3>${segBar(seg, 'مستوى الانتظام')}</div>
+      <div><h3>مستوى الانتظام <small>نسبة أيام الحضور من ${A.program ? 'أيام تنفيذ البرنامج' : 'أيام العمل'}</small></h3>${segBar(seg, 'مستوى الانتظام')}</div>
       <div><h3>التوزيع حسب الفترة</h3>${segBar(shifts, 'التوزيع حسب الفترة')}</div>
     </div>
     <h3>لوحة الشرف: الأكثر التزاماً</h3>
@@ -511,7 +616,7 @@ function bodyStudents(A) {
       <thead><tr><th style="width:9%">الترتيب</th><th>اسم الطالب</th><th style="width:14%">الفترة</th><th style="width:15%">أيام الحضور</th><th style="width:15%">نسبة الحضور</th></tr></thead>
       <tbody>${A.top.map((s, i) => `<tr class="${i < 3 ? 'honor-row' : ''}"><td>${rankCell(i)}</td><td class="strong">${esc(s.name)}</td><td>${esc(isCadre(s) ? 'كادر' : (s.shift || '—'))}</td><td>${s.days}</td><td>${R.pct(s.days, W)}%</td></tr>`).join('')}</tbody>
     </table></div>`;
-  if (A.upgrades.length) {
+  if (A.upgrades.length && !A.program) {
     html += `<h3>ترقيات المستويات</h3>
       <div class="table-container"><table class="report-table rd-table"><thead><tr><th style="width:14%">الكود</th><th>اسم الطالب</th><th style="width:22%">المستوى السابق</th><th style="width:22%">المستوى الجديد</th></tr></thead>
       <tbody>${A.upgrades.map(s => `<tr><td>${esc(s.id)}</td><td class="strong">${esc(s.name)}</td><td>${esc(s.currentLevel)}</td><td class="good"><i class="fas fa-arrow-up" aria-hidden="true"></i> ${esc(s.newLevel)}</td></tr>`).join('')}</tbody></table></div>`;
@@ -522,22 +627,32 @@ function bodyStudents(A) {
 
 function bodyFollowup(A) {
   const list = A.followUp;
-  let html = `<p>الطلاب الذين حضروا ${R.FOLLOW_UP.minDays} أيام أو أكثر ثم غابوا ${R.FOLLOW_UP.missed} أيام عمل متتالية أو أكثر حتى آخر يوم عمل في الفترة. يُقترح التواصل مع أسرهم لمعرفة أسباب الانقطاع.</p>`;
+  let html = A.program
+    ? `<p>الطلاب الذين حضروا البرنامج ${R.FOLLOW_UP.minDays} أيام أو أكثر ثم غابوا عن آخر ${R.FOLLOW_UP.missed} أيام تنفيذ متتالية أو أكثر في الفترة. يُقترح التواصل مع أسرهم لمعرفة أسباب الانقطاع.</p>`
+    : `<p>الطلاب الذين حضروا ${R.FOLLOW_UP.minDays} أيام أو أكثر ثم غابوا ${R.FOLLOW_UP.missed} أيام عمل متتالية أو أكثر حتى آخر يوم عمل في الفترة. يُقترح التواصل مع أسرهم لمعرفة أسباب الانقطاع.</p>`;
   if (list.length) {
     const shown = list.slice(0, 30);
     html += `<div class="table-container"><table class="report-table rd-table">
-      <thead><tr><th style="width:7%">م</th><th>اسم الطالب</th><th style="width:11%">الكود</th><th style="width:12%">الفترة</th><th style="width:13%">أيام الحضور</th><th style="width:16%">آخر حضور</th><th style="width:15%">أيام عمل فائتة</th></tr></thead>
+      <thead><tr><th style="width:7%">م</th><th>اسم الطالب</th><th style="width:11%">الكود</th><th style="width:12%">الفترة</th><th style="width:13%">أيام الحضور</th><th style="width:16%">آخر حضور</th><th style="width:15%">${A.program ? 'أيام تنفيذ فائتة' : 'أيام عمل فائتة'}</th></tr></thead>
       <tbody>${shown.map((s, i) => `<tr><td>${i + 1}</td><td class="strong">${esc(s.name)}</td><td>${esc(s.id)}</td><td>${esc(isCadre(s) ? 'كادر' : (s.shift || '—'))}</td><td>${s.days}</td><td>${esc(shortAr(s.lastDate))}</td><td class="bad">${s.missed}</td></tr>`).join('')}</tbody>
     </table></div>`;
     if (list.length > shown.length) html += `<p class="rd-note">و${esc(R.count(list.length - shown.length, 'student'))} آخرون (القائمة الكاملة في ملف Excel).</p>`;
   } else {
     html += muted('لا يوجد طلاب منقطعون وفق هذا المعيار خلال الفترة.');
   }
-  if (A.absentRegistered.length) html += `<p class="rd-note">كما لم يحضر ${fmt(A.absentRegistered.length)} من الطلاب المسجلين في الكشف أي يوم خلال الفترة.</p>`;
+  if (A.absentRegistered.length && !A.program) html += `<p class="rd-note">كما لم يحضر ${fmt(A.absentRegistered.length)} من الطلاب المسجلين في الكشف أي يوم خلال الفترة.</p>`;
   return html;
 }
 
 function bodyCadres(A) {
+  if (A.program) {
+    if (!A.cadres.length) return muted('لم يشارك كوادر في البرنامج خلال هذه الفترة.');
+    return `<p>شارك ${esc(R.count(A.cadres.length, 'cadre'))} في البرنامج، مرتبين حسب أيام الحضور:</p>
+      <div class="table-container"><table class="report-table rd-table">
+        <thead><tr><th style="width:10%">الترتيب</th><th>اسم الكادر</th><th style="width:18%">أيام الحضور</th><th style="width:18%">نسبة الحضور</th></tr></thead>
+        <tbody>${A.cadres.map((c, i) => `<tr class="${i < 3 ? 'honor-row' : ''}"><td>${rankCell(i)}</td><td class="strong">${esc(c.name)}</td><td>${c.days || 0}</td><td>${R.pct(c.days || 0, A.kpis.workingDays)}%</td></tr>`).join('')}</tbody>
+      </table></div>`;
+  }
   if (!A.cadres.length) return muted('لم يشارك كوادر في الأنشطة خلال هذه الفترة.');
   return `<p>شارك ${esc(R.count(A.cadres.length, 'cadre'))} في أنشطة الفترة، مرتبين حسب أيام الحضور:</p>
     <div class="table-container"><table class="report-table rd-table">
@@ -588,6 +703,79 @@ function bodyRecs(A) {
     <h3>ملاحظات فريق العمل</h3>
     ${A.notes.length ? `<ul class="rd-list">${A.notes.slice(0, 20).map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : muted('لم تُدوّن ملاحظات في سجل المتابعة خلال الفترة.')}`;
 }
+
+/* ---------------- أقسام تقرير البرنامج ---------------- */
+
+function pSummary(A) {
+  const k = A.kpis, c = A.comparison, g = A.programPerf, cu = A.curriculum;
+  const tiles = [];
+  if (k.workingDays) {
+    tiles.push(kpiTile('المستفيدون', fmt(k.beneficiaries), c && c.beneficiaries, A.org.beneficiaries ? `${A.share.beneficiaries}% من مستفيدي الجمعية` : ''));
+    tiles.push(kpiTile('أيام التنفيذ', fmt(k.workingDays), c && c.workingDays, A.org.workingDays ? `من ${R.count(A.org.workingDays, 'workday', 'gen')}` : ''));
+    tiles.push(kpiTile('إجمالي مرات الحضور', fmt(k.attendances), c && c.attendances));
+    tiles.push(kpiTile('متوسط الحضور اليومي', fmt(k.avgDaily), c && c.avgDaily));
+  } else if (g && g.avgKids) {
+    tiles.push(kpiTile('عدد الأولاد', fmt(g.avgKids), null, g.maxKids > g.avgKids ? `في المتوسط · أعلاه ${g.maxKids}` : ''));
+  }
+  if (cu.defined) tiles.push(kpiTile('أنشطة المنهج المنفذة', `${fmt(cu.done)} من ${fmt(cu.defined)}`, null, `نسبة التنفيذ ${cu.coverage}%`));
+  else if (cu.free) tiles.push(kpiTile('الأنشطة المسجلة', fmt(cu.free)));
+  if (A.stories.length) tiles.push(kpiTile('قصص النجاح', fmt(A.stories.length)));
+  let note = '';
+  if (c) note = `<p class="rd-note">المقارنة بحضور البرنامج في الفترة السابقة من ${esc(R.arDate(c.period.start))} إلى ${esc(R.arDate(c.period.end))}${state.prevNote ? ' (من البيانات المحفوظة على هذا الجهاز)' : ''}.</p>`;
+  else if (prefs().compare && k.workingDays) note = '<p class="rd-note">لا توجد بيانات حضور للبرنامج في الفترة السابقة للمقارنة بها.</p>';
+  const insights = R.programInsights(A);
+  return `<p class="rd-lead">${esc(R.programSummary(A, ORG.org))}</p>
+    ${tiles.length ? `<div class="rd-kpis">${tiles.join('')}</div>` : ''}
+    ${note}
+    ${insights.length ? `<h3>أبرز النتائج</h3><ul class="rd-list">${insights.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
+}
+
+/** الأنشطة المنفذة حسب المستوى + حقائق الأداء اليومي + ما تبقى من المنهج */
+function pActivities(A) {
+  const prog = A.program, g = A.programPerf, k = A.kpis;
+  const acts = byChoiceOrder(A.executed, prog);
+  const levels = levelsOf(acts);
+  let html;
+  if (!acts.length && !g) html = muted('لم تُسجل أنشطة للبرنامج في «الأداء اليومي» خلال الفترة.');
+  else if (prefs().narrative) html = programNarrative(prog, k.workingDays ? { days: k.workingDays, beneficiaries: k.beneficiaries } : null, levels, acts.length, g);
+  else {
+    const cu = A.curriculum;
+    const intro = `نُفّذ خلال الفترة ${R.count(acts.length, 'activity')}${cu.done && cu.free ? ` (منها ${cu.done} من المنهج المعرّف)` : ''}، حسب المستوى / الوحدة:`;
+    html = `${acts.length ? `<p>${esc(intro)}</p>${activitiesTable(levels)}` : ''}${g ? perfFacts(g) : ''}`;
+  }
+  if (A.remaining.length) {
+    const MAX = 60;
+    const rem = byChoiceOrder(A.remaining, prog);
+    html += `<h3>أنشطة من المنهج لم تُنفذ خلال الفترة <small>${esc(R.count(rem.length, 'activity'))}</small></h3>
+      <ul class="rd-list compact">${[...levelsOf(rem.slice(0, MAX))].map(([lvl, list]) => `<li><b>${esc(lvl)}:</b> ${esc(list.map(a => a.keyword).join('، '))}</li>`).join('')}</ul>
+      ${rem.length > MAX ? `<p class="rd-note">و${esc(R.count(rem.length - MAX, 'activity'))} أخرى (القائمة الكاملة في ملف Excel).</p>` : ''}`;
+  }
+  return html;
+}
+
+function pTeam(A) {
+  const team = A.programTeam;
+  if (!team.length) return muted('لم يُسجَّل مدرسون لهذا البرنامج في هذه الفترة.');
+  return `<div class="table-container"><table class="report-table rd-table">
+      <thead><tr><th>الاسم</th><th style="width:20%">أيام التنفيذ</th><th style="width:34%">المشاركة في أيام البرنامج</th></tr></thead>
+      <tbody>${team.map(t => `<tr><td class="strong">${esc(t.name)}</td><td>${t.days}</td>
+        <td><span class="cell-bar" data-docx="skip"><span style="width:${t.share}%"></span></span><b>${t.share}%</b></td></tr>`).join('')}</tbody>
+    </table></div>`;
+}
+
+function pRecs(A) {
+  const recs = R.programRecommendations(A);
+  return `<h3>التوصيات المقترحة</h3>
+    <ol class="rd-recs">${recs.map(r => `<li>${esc(r)}</li>`).join('')}</ol>
+    <p class="rd-note no-print">التوصيات مقترحة تلقائياً من بيانات البرنامج؛ يمكن تعديلها أو حذفها من «تعديل يدوي» قبل الطباعة.</p>
+    <h3>ملاحظات المدرسين على البرنامج</h3>
+    ${A.notes.length ? `<ul class="rd-list">${A.notes.slice(0, 20).map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : muted('لم تُدوّن ملاحظات في الأداء اليومي للبرنامج خلال الفترة.')}`;
+}
+
+const PBODIES = {
+  summary: pSummary, trends: bodyTrends, activities: pActivities, students: bodyStudents,
+  followup: bodyFollowup, cadres: bodyCadres, team: pTeam, recs: pRecs
+};
 
 /* ---------------- الرسم البياني للاتجاه (Canvas بدون مكتبات) ---------------- */
 
@@ -892,7 +1080,7 @@ function setStamp() {
     const pending = state.dirtyParts.size || state.orderDirty;
     st.innerHTML = state.saving ? '<i class="fas fa-circle-notch fa-spin"></i> جارٍ حفظ التعديلات ودمجها...'
       : pending ? '<i class="fas fa-pen"></i> تعديلات لم تُحفظ بعد'
-        : `<i class="fas fa-users"></i> نسخة مشتركة للتعديل — يعدّلها المدرسون${sh.by ? ` · آخر حفظ: ${esc(sh.by)} ${hhmm(sh.at)}` : ''}`;
+        : `<i class="fas fa-users"></i> نسخة مشتركة للتعديل — يعدّلها ${ctx.isAdmin() && ctx.audienceText ? esc(ctx.audienceText(sh.audience)) : 'المدرسون'}${sh.by ? ` · آخر حفظ: ${esc(sh.by)} ${hhmm(sh.at)}` : ''}`;
     st.className = 'rt-status shared';
   } else if (state.loaded) {
     st.innerHTML = `<i class="fas fa-folder-open"></i> نسخة محفوظة: ${esc(state.loaded.title || '')}`;
@@ -911,6 +1099,7 @@ function updateToolbar() {
     share.title = state.shared ? 'حفظ النسخة بكل تعديلات المدرسين في الملفات المحفوظة وإنهاء التعديل' : 'تثبيت نسخة من هذا التقرير على الشاشة الرئيسية للمدرسين لتعديلها';
   }
   show('rpt-share-btn', admin && isShown());
+  show('rpt-audience-btn', admin && !!state.shared);
   // حذف الأقسام من النسخة المشتركة للمدير فقط
   $('smart-report-container').classList.toggle('no-remove', !!state.loaded && !admin);
   show('rpt-save-btn', !!state.shared);
@@ -919,14 +1108,15 @@ function updateToolbar() {
   if (regen) regen.innerHTML = state.loaded ? '<i class="fas fa-wand-magic-sparkles"></i> تقرير جديد' : '<i class="fas fa-rotate"></i> تحديث';
   const canBuild = !ctx.canViewReport || ctx.canViewReport();
   show('rpt-regen-btn', canBuild);
-  const builder = document.querySelector('#sub-view-general .report-builder');
-  if (builder) builder.classList.toggle('hidden', !!state.loaded && !canBuild);
+  // من لا يملك صلاحية إنشاء التقارير يرى النسخة المفتوحة فقط
+  document.querySelectorAll('#view-reports .report-builder').forEach(b => b.classList.toggle('hidden', !canBuild));
   const excel = document.querySelector('#report-controls [data-action="report-excel"]');
   if (excel) excel.classList.toggle('hidden', !state.A);
 }
 
 function showLoaded() {
-  ctx.openGeneral();
+  placePaper();
+  ctx.openTab(K().tab);
   $('ai-loading').style.display = 'none';
   $('smart-report-container').classList.remove('hidden');
   $('report-controls').classList.remove('hidden', 'stale');
@@ -946,8 +1136,9 @@ export function openSharedReport(rec) {
   if (state.shared && (state.dirtyParts.size || state.orderDirty)) saveShared();
   stopEditing();
   state.A = null; state.dirty = false;
-  state.loaded = { title: rec.title, subtitle: rec.subtitle, docId: rec.docId };
-  state.shared = { id: rec._id, docId: rec.docId, rev: rec.rev || 0, base: rec.content, by: rec.updatedByName, at: toDate(rec.updatedAt) };
+  state.kind = kindOf(rec);
+  state.loaded = { title: rec.title, subtitle: rec.subtitle, docId: rec.docId, program: rec.program || '' };
+  state.shared = { id: rec._id, docId: rec.docId, rev: rec.rev || 0, base: rec.content, by: rec.updatedByName, at: toDate(rec.updatedAt), audience: rec.audience };
   state.dirtyParts.clear(); state.orderDirty = false;
   showLoaded();
   renderContent(rec.content);
@@ -962,7 +1153,8 @@ export function openSavedReport(row) {
   if (state.shared && (state.dirtyParts.size || state.orderDirty)) saveShared();
   stopEditing();
   state.A = null; state.dirty = false;
-  state.loaded = { title: row.title, subtitle: row.subtitle, docId: row._id, privateParts: {}, fullOrder: (row.content && row.content.order) || [] };
+  state.kind = kindOf(row);
+  state.loaded = { title: row.title, subtitle: row.subtitle, docId: row._id, program: row.program || '', privateParts: {}, fullOrder: (row.content && row.content.order) || [] };
   state.shared = null;
   state.dirtyParts.clear(); state.orderDirty = false;
   showLoaded();
@@ -978,6 +1170,7 @@ export function setSharedList(list) {
   if (!sh) return;
   const rec = list.find(r => r._id === sh.id);
   if (!rec) { if (!state.finishing) onClosed(); return; }
+  if (JSON.stringify(rec.audience || null) !== JSON.stringify(sh.audience || null)) { sh.audience = rec.audience; setStamp(); }
   if ((rec.rev || 0) > sh.rev && !state.saving) {
     if (state.dirtyParts.size || state.orderDirty) { saveShared(); return; }
     sh.base = rec.content; sh.rev = rec.rev; sh.by = rec.updatedByName; sh.at = toDate(rec.updatedAt);
@@ -991,7 +1184,7 @@ function onClosed() {
   state.shared = null;
   setEditable(false);
   updateToolbar(); setStamp();
-  ctx.toast('أنهى المدير التعديل على هذا التقرير وحُفظت النسخة النهائية', 'warning');
+  ctx.toast('أنهى المدير التعديل على هذا التقرير', 'warning');
 }
 
 async function saveShared(explicit = false) {
@@ -1033,18 +1226,24 @@ async function pinReport() {
   stopEditing();
   const content = captureContent();
   const { shared, privateParts, fullOrder } = splitReport(content);
-  const title = clean((document.querySelector('#smart-report-container .rd-title h1') || {}).textContent) || 'التقرير الشامل';
+  const title = paperTitle();
   const subtitle = clean(($('report-period-text') || {}).textContent);
-  const fin = Object.keys(privateParts).length ? '\nالقسم المالي لا يظهر للمدرسين ويُعاد إلى التقرير عند إنهاء التعديل.' : '';
-  if (!confirm(`تثبيت نسخة من هذا التقرير على الشاشة الرئيسية للمدرسين ليعدّلوها؟\nتُحفظ النسخة الآن في «الملفات المحفوظة».${fin}`)) return;
+  const fin = Object.keys(privateParts).length ? ' القسم المالي لا يظهر للمدرسين ويُعاد إلى التقرير عند إنهاء التعديل.' : '';
+  const audience = await ctx.chooseAudience({
+    title: 'تثبيت للمدرسين',
+    note: `تظهر نسخة من «${title}» في الشاشة الرئيسية للمدرسين الذين تختارهم ليعدّلوها، وتُحفظ الآن في «الملفات المحفوظة».${fin}`
+  });
+  if (!audience) return;
   const btn = $('rpt-share-btn'); if (btn) btn.disabled = true;
   try {
     const existing = state.loaded && state.loaded.docId;
-    const docData = { type: 'smart-report', title, subtitle, tables: {}, content: shared, privateParts, fullOrder };
-    const res = await DB.pinShared(ctx.me(), { kind: 'report', title, subtitle, content: shared, docId: existing || null, docData, isNewDoc: !existing });
+    const program = (state.A && state.A.program) || (state.loaded && state.loaded.program) || '';
+    const meta = { reportType: state.kind, program };
+    const docData = Object.assign({ type: 'smart-report', title, subtitle, tables: {}, content: shared, privateParts, fullOrder }, meta);
+    const res = await DB.pinShared(ctx.me(), { kind: 'report', title, subtitle, content: shared, docId: existing || null, docData, isNewDoc: !existing, audience, extra: meta });
     state.A = null; state.dirty = false;
-    state.loaded = { title, subtitle, docId: res.docId, privateParts, fullOrder };
-    state.shared = { id: res.id, docId: res.docId, rev: 1, base: shared, by: (ctx.me() || {}).name, at: new Date() };
+    state.loaded = { title, subtitle, docId: res.docId, program, privateParts, fullOrder };
+    state.shared = { id: res.id, docId: res.docId, rev: 1, base: shared, by: (ctx.me() || {}).name, at: new Date(), audience };
     state.dirtyParts.clear(); state.orderDirty = false;
     renderContent(shared);
     updateToolbar(); setStamp();
@@ -1052,6 +1251,19 @@ async function pinReport() {
   } catch (e) {
     ctx.toast('تعذر التثبيت: ' + (e.message || e), 'error');
   } finally { if (btn) btn.disabled = false; }
+}
+
+/** المدير: تغيير المدرسين الذين تظهر لهم النسخة المثبتة */
+async function changeAudience() {
+  const sh = state.shared;
+  if (!sh || !ctx.isAdmin()) return;
+  const audience = await ctx.chooseAudience({ title: 'المدرسون الذين تظهر لهم النسخة', note: `«${paperTitle()}» مثبتة للتعديل. اختر من تظهر في شاشته الرئيسية.`, current: sh.audience, confirm: 'حفظ' });
+  if (!audience) return;
+  try {
+    const res = await DB.setSharedAudience(sh.id, audience);
+    sh.audience = audience; setStamp();
+    ctx.toast(res === 'local' ? 'حُفظ الاختيار على الجهاز ويُطبّق عند الاتصال' : `تظهر النسخة الآن لـ: ${ctx.audienceText(audience)}`, 'success');
+  } catch (e) { ctx.toast('تعذر الحفظ: ' + (e.code ? DB.translateError(e) : (e.message || e)), 'error'); }
 }
 
 /** المدير: إنهاء التعديل وحفظ النسخة النهائية في الملفات المحفوظة */
@@ -1103,7 +1315,9 @@ function download(bytes, name, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-const fileBase = () => state.loaded ? String(state.loaded.title || 'التقرير الشامل').replace(/[\\/:*?"<>|]+/g, '-') : `التقرير الشامل ${state.A.period.start === state.A.period.end ? state.A.period.start : `${state.A.period.shownStart} إلى ${state.A.period.end}`}`;
+const paperTitle = () => clean((document.querySelector('#smart-report-container .rd-title h1') || {}).textContent) || (state.loaded && state.loaded.title) || K().name;
+const fileBase = () => (state.loaded ? String(state.loaded.title || K().name)
+  : `${state.kind === 'program' ? `تقرير برنامج ${state.A.program}` : 'التقرير الشامل'} ${state.A.period.start === state.A.period.end ? state.A.period.start : `${state.A.period.shownStart} إلى ${state.A.period.end}`}`).replace(/[\\/:*?"<>|]+/g, '-');
 
 function dataURLBytes(url) {
   const [head, b64] = url.split(',');
@@ -1210,9 +1424,9 @@ async function reportModel() {
     orientation: 'portrait',
     header: ORG,
     docLine: { ref: '', date: R.arDate(ctx.getLocalToday()) },
-    title: 'التقرير الفني والإداري الشامل',
+    title: paperTitle(),
     subtitle: A ? `عن الفترة ${A.period.label}` : clean(($('report-period-text') || {}).textContent || (state.loaded && state.loaded.subtitle) || ''),
-    sheetName: 'التقرير الشامل',
+    sheetName: K().sheet,
     blocks,
     signatures: [
       { label: 'مدير الجمعية', name: '' },
@@ -1297,7 +1511,7 @@ async function exportExcel() {
   const A = state.A, W = A.kpis.workingDays;
   const T = (columns, rows) => ({ kind: 'table', columns, rows: rows.map((cells, i) => ({ type: 'data', stripe: i % 2 === 1, cells: cells.map(v => ({ v })) })) });
   const students = [...state.data.students].sort((a, b) => b.days - a.days || String(a.name).localeCompare(String(b.name), 'ar'));
-  const blocks = [
+  const blocks = state.kind === 'program' ? programExcelBlocks(A, students, T) : [
     { kind: 'meta', items: [['الفترة', A.period.label], ['أيام العمل', W], ['المستفيدون', A.kpis.beneficiaries], ['متوسط الحضور اليومي', A.kpis.avgDaily]] },
     { kind: 'heading', text: 'سجل حضور الطلاب' },
     T([{ label: 'م', width: 0.5, num: true }, { label: 'الكود', width: 0.8, center: true }, { label: 'الاسم', width: 2.6 }, { label: 'الفترة', width: 1, center: true },
@@ -1326,7 +1540,7 @@ async function exportExcel() {
   try {
     const model = {
       orientation: 'portrait', header: ORG, docLine: { ref: '', date: R.arDate(ctx.getLocalToday()) },
-      title: 'بيانات التقرير الشامل', subtitle: `عن الفترة ${A.period.label}`, sheetName: 'بيانات التقرير',
+      title: state.kind === 'program' ? `بيانات تقرير برنامج ${A.program}` : 'بيانات التقرير الشامل', subtitle: `عن الفترة ${A.period.label}`, sheetName: 'بيانات التقرير',
       blocks, signatures: [], footer: footerTextOf(officeSettings())
     };
     download(buildXlsx(model, { logo: await getLogo() }), fileBase() + ' - بيانات.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -1335,4 +1549,34 @@ async function exportExcel() {
     console.error(e);
     ctx.toast('تعذر إنشاء ملف Excel', 'error');
   }
+}
+
+/** بيانات تقرير البرنامج في Excel: الطلاب، المنقطعون، الأنشطة المنفذة والمتبقية، الفريق، الحضور اليومي */
+function programExcelBlocks(A, students, T) {
+  const W = A.kpis.workingDays, cu = A.curriculum;
+  return [
+    { kind: 'meta', items: [['البرنامج', A.program], ['الفترة', A.period.label], ['أيام التنفيذ', W], ['المستفيدون', A.kpis.beneficiaries], ['متوسط الحضور اليومي', A.kpis.avgDaily], ['أنشطة المنهج المنفذة', cu.defined ? `${cu.done} من ${cu.defined}` : cu.done]] },
+    { kind: 'heading', text: 'سجل حضور طلاب البرنامج' },
+    T([{ label: 'م', width: 0.5, num: true }, { label: 'الكود', width: 0.8, center: true }, { label: 'الاسم', width: 2.6 }, { label: 'الفترة', width: 1, center: true },
+      { label: 'أيام الحضور', width: 1, num: true }, { label: 'نسبة الحضور %', width: 1.1, num: true }, { label: 'مستوى الانتظام', width: 1.1, center: true }, { label: 'آخر حضور', width: 1.2, center: true }],
+    students.map((s, i) => {
+      const r = W ? s.days / W : 0;
+      return [i + 1, String(s.id), s.name, isCadre(s) ? 'كادر' : (s.shift || ''), s.days, R.pct(s.days, W), r >= R.COMMITMENT.regular ? 'منتظم' : r >= R.COMMITMENT.moderate ? 'متوسط' : 'متقطع', s.lastDate || ''];
+    })),
+    { kind: 'heading', text: 'طلاب يحتاجون متابعة (انقطعوا عن البرنامج بعد انتظام)' },
+    T([{ label: 'م', width: 0.5, num: true }, { label: 'الكود', width: 0.8, center: true }, { label: 'الاسم', width: 2.6 }, { label: 'أيام الحضور', width: 1, num: true }, { label: 'آخر حضور', width: 1.2, center: true }, { label: 'أيام تنفيذ فائتة', width: 1.1, num: true }],
+      A.followUp.map((s, i) => [i + 1, String(s.id), s.name, s.days, s.lastDate, s.missed])),
+    { kind: 'heading', text: 'الأنشطة المنفذة' },
+    T([{ label: 'المستوى / الوحدة', width: 1.4 }, { label: 'النشاط', width: 3 }, { label: 'مرات التنفيذ', width: 1, num: true }],
+      byChoiceOrder(A.executed, A.program).map(a => [a.level || 'عام', a.keyword, a.count])),
+    { kind: 'heading', text: 'أنشطة المنهج التي لم تُنفذ خلال الفترة' },
+    T([{ label: 'المستوى / الوحدة', width: 1.4 }, { label: 'النشاط', width: 3 }],
+      byChoiceOrder(A.remaining, A.program).map(a => [a.level || 'عام', a.keyword])),
+    { kind: 'heading', text: 'فريق العمل' },
+    T([{ label: 'الاسم', width: 1.8 }, { label: 'أيام التنفيذ', width: 1, num: true }, { label: 'المشاركة %', width: 1, num: true }],
+      A.programTeam.map(t => [t.name, t.days, t.share])),
+    { kind: 'heading', text: 'الحضور اليومي' },
+    T([{ label: 'التاريخ', width: 1.2, center: true }, { label: 'اليوم', width: 1, center: true }, { label: 'عدد الطلاب', width: 1, num: true }],
+      A.perDay.map(d => [d.date, dayAr(d.date), d.count]))
+  ];
 }

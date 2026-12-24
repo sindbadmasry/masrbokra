@@ -533,8 +533,20 @@ export async function importBackup(backup) {
 
 /* ---------------- النسخ المشتركة للتعديل (shared) ---------------- */
 
-/** النسخ المفتوحة للتعديل (يراها كل الأعضاء على الشاشة الرئيسية) */
-export const watchShared = (fn, e) => watch(query(collection(db, 'shared'), where('status', '==', 'open')), fn, e);
+/**
+ * النسخ المفتوحة للتعديل على الشاشة الرئيسية.
+ * المدير يرى كل النسخ المفتوحة، والمدرس يرى ما ثُبّت لكل المدرسين أو له بالاسم (audience).
+ * عند إنهاء التعديل تُفرّغ audience فتختفي النسخة من شاشات المدرسين.
+ */
+export function watchShared(me, fn, e) {
+  if (me && me.role === 'Admin') return watch(query(collection(db, 'shared'), where('status', '==', 'open')), fn, e);
+  return watch(query(collection(db, 'shared'), where('audience', 'array-contains-any', ['all', me.uid])), rows => fn(rows.filter(r => r.status === 'open')), e);
+}
+
+/** المدير يغيّر من تظهر لهم نسخة مثبتة: ['all'] أو معرّفات مدرسين */
+export function setSharedAudience(id, audience) {
+  return write(() => updateDoc(doc(db, 'shared', id), { audience }), 'setSharedAudience', 8000);
+}
 
 const tooBig = (content) => {
   if (contentBytes(content) > MAX_SHARED_BYTES) throw new Error('حجم النسخة أكبر من المسموح (حوالي 1 ميجابايت). احذف بعض الصور ثم أعد المحاولة.');
@@ -544,7 +556,7 @@ const tooBig = (content) => {
  * المدير يثبّت نسخة للتعديل: ينشئ النسخة المشتركة ويحفظها في الملفات المحفوظة (documents) بنفس الوقت.
  * docData: بيانات سجل الملفات المحفوظة (جديد إن لم يُعطَ docId موجود)
  */
-export async function pinShared(me, { kind, title, subtitle = '', content, docId, docData, isNewDoc }) {
+export async function pinShared(me, { kind, title, subtitle = '', content, docId, docData, isNewDoc, audience = ['all'], extra = {} }) {
   tooBig(content);
   const sref = doc(collection(db, 'shared'));
   const dref = docId ? doc(db, 'documents', docId) : doc(collection(db, 'documents'));
@@ -552,7 +564,7 @@ export async function pinShared(me, { kind, title, subtitle = '', content, docId
   const result = await write(() => {
     const b = writeBatch(db);
     b.set(sref, {
-      kind, title, subtitle, content, docId: dref.id, rev: 1, status: 'open', editors: [],
+      kind, title, subtitle, content, docId: dref.id, rev: 1, status: 'open', editors: [], audience, ...extra,
       createdBy: me.uid, createdByName: me.name, createdAt: serverTimestamp(), ...stamp
     });
     const meta = { sharing: 'open', sharedId: sref.id, ...stamp };
@@ -570,16 +582,22 @@ export async function pinShared(me, { kind, title, subtitle = '', content, docId
 export async function saveShared(me, id, base, local) {
   if (navigator.onLine === false) throw new Error('offline');
   const r = doc(db, 'shared', id);
-  return runTransaction(db, async (tx) => {
-    const snap = await tx.get(r);
-    if (!snap.exists() || snap.data().status !== 'open') throw new Error('closed');
-    const remote = snap.data();
-    const { value, conflicts } = merge3(base, local, remote.content);
-    tooBig(value);
-    const rev = (remote.rev || 0) + 1;
-    tx.update(r, { content: value, rev, updatedAt: serverTimestamp(), updatedBy: me.uid, updatedByName: me.name, editors: arrayUnion(me.name) });
-    return { content: value, rev, conflicts };
-  });
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(r);
+      if (!snap.exists() || snap.data().status !== 'open') throw new Error('closed');
+      const remote = snap.data();
+      const { value, conflicts } = merge3(base, local, remote.content);
+      tooBig(value);
+      const rev = (remote.rev || 0) + 1;
+      tx.update(r, { content: value, rev, updatedAt: serverTimestamp(), updatedBy: me.uid, updatedByName: me.name, editors: arrayUnion(me.name) });
+      return { content: value, rev, conflicts };
+    });
+  } catch (e) {
+    // المدرس لا يقرأ النسخة بعد إنهائها أو بعد إزالته ممن تظهر لهم: تُعامل كنسخة مغلقة
+    if (e && e.code === 'permission-denied' && me.role !== 'Admin') throw new Error('closed');
+    throw e;
+  }
 }
 
 /**
@@ -598,7 +616,7 @@ export async function finishShared(me, id, finalData) {
     tx.update(dref, Object.assign(data, {
       sharing: 'closed', sharedEditors: sh.editors || [], updatedAt: serverTimestamp(), updatedBy: me.uid, updatedByName: me.name
     }));
-    tx.update(r, { status: 'closed', closedAt: serverTimestamp(), closedBy: me.uid, closedByName: me.name });
+    tx.update(r, { status: 'closed', audience: [], closedAt: serverTimestamp(), closedBy: me.uid, closedByName: me.name });
     return { docId: sh.docId, content: sh.content, editors: sh.editors || [] };
   });
 }

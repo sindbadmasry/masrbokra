@@ -168,7 +168,7 @@ ok('المدرس يسجل الأداء بالاختيارات', /تم تسجيل
 /* ---------- التقرير الشامل ---------- */
 await A.click('[data-view="reports"]');
 await A.click('#tab-btn-general');
-await A.click('.report-builder [data-action="generate-report"]');
+await A.click('[data-action="generate-report"][data-kind="general"]');
 await A.waitForSelector('#smart-report-container:not(.hidden)', { timeout: 15000 }).catch(() => {});
 const reportText = await A.textContent('#smart-report-content');
 ok('التقرير الشامل', ['الملخص التنفيذي', 'أبرز النتائج', 'اتجاهات الحضور', 'التوصيات المقترحة'].every(t => reportText.includes(t)), reportText.slice(0, 80));
@@ -382,11 +382,14 @@ const typeAtEnd = async (p, sel, text) => {
 await A.click('[data-action="of-home"]').catch(() => {});
 await A.click('[data-view="reports"]');
 await A.click('#tab-btn-general');
-await A.click('.report-builder [data-action="generate-report"]');
+await A.click('[data-action="generate-report"][data-kind="general"]');
 await A.waitForSelector('#smart-report-container:not(.hidden)', { timeout: 15000 });
 ok('زر «تثبيت للمدرسين» للمدير', await A.isVisible('#rpt-share-btn') && (await A.textContent('#rpt-share-btn')).includes('تثبيت للمدرسين'));
 const hadFinance = await A.$('#sec-finance').then(Boolean);
 await A.click('#rpt-share-btn');
+ok('نافذة اختيار المدرسين عند التثبيت («كل المدرسين» مبدئياً)', await A.waitForSelector('#audience-modal', { state: 'visible', timeout: 5000 }).then(() => true, () => false)
+  && await A.isChecked('input[name="aud-mode"][value="all"]'));
+await A.click('#aud-confirm');
 ok('تثبيت التقرير', await waitToast(A, /ثُبّتت النسخة/), await toastText(A));
 ok('الزر يتحول إلى «إنهاء التعديل»', (await A.textContent('#rpt-share-btn')).includes('إنهاء التعديل'));
 await T.click('.nav-item[data-view="home"]');
@@ -418,6 +421,8 @@ await openTile(A, 'documents'); await wait(300);
 await A.click('[data-action="dc-new"][data-type="budget"]');
 await A.fill('[data-bind="meta.project"]', 'مشروع مشترك');
 await A.click('[data-action="dc-share"]');
+await A.waitForSelector('#audience-modal', { state: 'visible', timeout: 5000 });
+await A.click('#aud-confirm');
 ok('تثبيت مستند للمدرسين', await waitToast(A, /ثُبّت المستند/), await toastText(A));
 await T.click('.nav-item[data-view="home"]');
 await T.waitForSelector('#shared-home .sh-item', { timeout: 10000 }).catch(() => {});
@@ -431,6 +436,64 @@ ok('إنهاء التعديل على المستند', await waitToast(A, /انت
 await A.click('[data-action="dc-back"]'); await wait(500);
 ok('المستند المحفوظ فيه تعديل المدرس واسمه', /عدّله:/.test(await A.textContent('#office-panel-body')));
 ok('المدرس يخرج من المستند بعد الإنهاء', await waitToast(T, /أنهى المدير التعديل/));
+
+/* ---------- تقرير البرنامج وتثبيته لمدرس بعينه ---------- */
+await A.click('[data-action="of-home"]').catch(() => {});
+await A.click('[data-view="admin"]');
+await A.click('[data-action="admin-tab"][data-tab="users"]'); await wait(300);
+await A.click('[data-action="new-user"]');
+await A.fill('#ue-name', 'سارة'); await A.fill('#ue-username', 'sara'); await A.fill('#ue-password', 'teach2');
+await A.click('[data-action="save-user"]');
+await A.waitForFunction(() => document.querySelectorAll('#table-admin-users tbody tr').length === 3, null, { timeout: 15000 }).catch(() => {});
+await A.click('[data-view="reports"]');
+await A.click('#tab-btn-programs');
+const progName = await A.$eval('#prb-program', s => s.value);
+ok('تبويب «تقرير البرنامج»: قائمة البرامج والأكثر تنفيذاً مختار مبدئياً', !!progName && (await A.$$eval('#prb-program option', os => os.filter(o => o.value).length)) >= 3, progName);
+ok('خيارات مطابقة للتقرير الشامل (الأقسام والمقارنة والصياغة)', (await A.locator('#prb-sections [data-prb-sec]').count()) === 8 && await A.isVisible('label.rb-switch:has(#prb-compare)') && await A.isVisible('label.rb-switch:has(#prb-narrative)'));
+await A.click('#program-builder [data-action="generate-report"]');
+await A.waitForSelector('#sub-view-programs #smart-report-container:not(.hidden)', { timeout: 15000 });
+ok('تقرير البرنامج يُنشأ في تبويبه', (await A.textContent('#smart-report-container .rd-title h1')).includes(`تقرير برنامج ${progName}`));
+ok('أقسام تقرير البرنامج', await A.evaluate(() => ['summary', 'trends', 'activities', 'students', 'followup', 'recs'].every(k => document.getElementById('sec-' + k) && !document.getElementById('sec-' + k).classList.contains('rd-off'))));
+ok('«فريق العمل» غير مختار مبدئياً في تقرير البرنامج', await A.evaluate(() => document.getElementById('sec-team').classList.contains('rd-off')));
+ok('ملخص البرنامج من سجلاته', /نُفّذ برنامج/.test(await A.textContent('#sec-summary .rd-lead')) && !/جلس/.test(await A.textContent('#smart-report-content')), await A.textContent('#sec-summary .rd-lead'));
+await A.click('#prb-sections label:has([data-prb-sec="followup"])');
+ok('إخفاء قسم من الإعداد يخفيه من الورقة', await A.evaluate(() => document.getElementById('sec-followup').classList.contains('rd-off')));
+await A.click('#prb-sections label:has([data-prb-sec="followup"])');
+// Chromium بدون واجهة يسمّي الملفات العربية «download»؛ نقرأ الاسم من الرابط نفسه
+await A.evaluate(() => { const c = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { window.__dlName = this.download; return c.call(this); }; });
+const [progWord] = await Promise.all([A.waitForEvent('download'), A.click('#report-controls [data-action="report-word"]')]);
+const progWordName = await A.evaluate(() => window.__dlName);
+ok('تقرير البرنامج إلى Word', (await head(progWord)) === 'PK' && progWordName.startsWith(`تقرير برنامج ${progName}`), progWordName);
+const [progXlsx] = await Promise.all([A.waitForEvent('download'), A.click('#report-controls [data-action="report-excel"]')]);
+ok('بيانات تقرير البرنامج إلى Excel', (await head(progXlsx)) === 'PK');
+await A.click('#rpt-share-btn');
+await A.waitForSelector('#audience-modal', { state: 'visible', timeout: 5000 });
+ok('قائمة المدرسين في نافذة التثبيت', (await A.locator('#aud-list .rb-chip').count()) === 2);
+await A.click('label.aud-opt:has(input[value="some"])');
+await A.click('#aud-confirm');
+ok('«مدرسون محددون» بدون اختيار: تنبيه ولا يُثبَّت', await waitToast(A, /اختر مدرساً واحداً/) && await A.isVisible('#audience-modal'));
+await A.click('label.aud-opt:has(input[value="all"])');
+await A.click('#aud-list label:has-text("سارة")');
+ok('اختيار مدرس يحوّل إلى «مدرسون محددون»', await A.isChecked('input[name="aud-mode"][value="some"]'));
+await A.click('#aud-confirm');
+ok('تثبيت تقرير البرنامج لمدرس بعينه', await waitToast(A, /ثُبّتت النسخة/), await toastText(A));
+ok('المدير يرى لمن ثُبّتت النسخة', (await A.textContent('#report-stamp')).includes('سارة') && await A.isVisible('#rpt-audience-btn'));
+await T.click('.nav-item[data-view="home"]'); await wait(2000);
+ok('المدرس غير المختار لا يرى النسخة', !(await T.isVisible('#shared-home .sh-item')));
+await A.click('#rpt-audience-btn');
+await A.click('#aud-list label:has-text("محمد")');
+await A.click('#aud-confirm');
+ok('بعد إضافته تظهر النسخة للمدرس لحظياً', await T.waitForSelector('#shared-home .sh-item', { timeout: 10000 }).then(() => true, () => false));
+await T.click('#shared-home .sh-item');
+ok('المدرس يفتح تقرير البرنامج قابلاً للتعديل بدون إعداد التقرير', await T.waitForSelector('#sub-view-programs #smart-report-content[contenteditable="true"]', { timeout: 10000 }).then(() => true, () => false) && !(await T.isVisible('#program-builder')));
+await A.click('#rpt-audience-btn');
+await A.click('#aud-list label:has-text("محمد")');
+await A.click('#aud-confirm');
+ok('إزالة المدرس تغلق النسخة عنده', await waitToast(T, /أنهى المدير التعديل/));
+await A.click('#rpt-share-btn');
+ok('إنهاء التعديل على تقرير البرنامج', await waitToast(A, /انتهى التعديل/), await toastText(A));
+await openTile(A, 'documents'); await wait(500);
+ok('تقرير البرنامج في الملفات المحفوظة بنوعه', await A.$$eval('.dc-card', cs => cs.some(c => c.querySelector('.dc-card-type .fa-layer-group') && c.textContent.includes('تقرير برنامج'))));
 
 /* ---------- المدير يعيّن كلمة مرور جديدة ---------- */
 await A.click('[data-action="of-home"]').catch(() => {});

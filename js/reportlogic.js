@@ -439,3 +439,158 @@ export function reportRecommendations(A) {
   out.push('الاستمرار في توثيق الأنشطة بالصور وإرفاقها بالتقارير الدورية.');
   return out.slice(0, 8);
 }
+
+/* ---------------- تقرير برنامج واحد ---------------- */
+
+const recordPrograms = (rec) => (Array.isArray(rec.programs) ? rec.programs : String(rec.programs || '').split(' - ').filter(Boolean));
+
+/** سجلات برنامج واحد: أيام الحضور التي نُفّذ فيها البرنامج، والأداء اليومي المسجل له */
+export function programRecords({ attendance = [], performance = [] }, program) {
+  return {
+    attendance: (attendance || []).filter(r => r && recordPrograms(r).includes(program)),
+    performance: (performance || []).filter(r => r && r.program === program)
+  };
+}
+
+/** البرامج المتاحة للتقرير: المسجلة في الفترة أولاً (الأكثر أياماً)، ثم بقية البرامج المعرّفة */
+export function programChoices({ names = [], data = null, performance = [] }) {
+  const days = new Map(((data && data.programs) || []).map(p => [p.name, p.days]));
+  const perf = new Set((performance || []).filter(r => r && r.program).map(r => r.program));
+  const all = [...new Set([...days.keys(), ...perf, ...names].filter(Boolean))];
+  const rows = all.map(name => ({ name, days: days.get(name) || 0, perfOnly: !days.has(name) && perf.has(name) }));
+  const active = rows.filter(r => r.days || r.perfOnly).sort((a, b) => b.days - a.days || a.name.localeCompare(b.name, 'ar'));
+  const idle = rows.filter(r => !r.days && !r.perfOnly);
+  return { active, idle };
+}
+
+/**
+ * تحليلات تقرير برنامج واحد: مؤشرات التقرير الشامل نفسها محسوبة على سجلات البرنامج وحده،
+ * ومعها ما يخص البرنامج: نصيبه من أيام عمل الجمعية ومستفيديها، والمنهج المنفذ والمتبقي، وفريقه.
+ * @param {object} p.data     buildDashboard لسجلات البرنامج في الفترة
+ * @param {object} p.orgData  buildDashboard للجمعية كلها في الفترة (للنسب)
+ * @param {object} [p.prevData] buildDashboard لسجلات البرنامج في الفترة السابقة
+ */
+export function buildProgramAnalytics({ program, data, orgData = null, prevData = null, prev = null, start, end, activities = [], performance = [], isCadre = () => false }) {
+  const perfRecords = (performance || []).filter(r => r && r.program === program);
+  const A = buildReportAnalytics({ data, prevData, prev, start, end, activities, performance: perfRecords, isCadre });
+  const g = A.perf.find(x => x.program === program) || null;
+
+  // الأنشطة المنفذة (مع الأنشطة الحرة غير المعرّفة) وعدد مرات تنفيذ كل منها
+  const executedAll = (data.settings || []).filter(s => s.program === program && s.count > 0);
+  const executed = executedActivities(data.settings, activities).filter(a => a.program === program);
+  const defined = definedActivities(activities, executedActivities(data.settings, activities)).filter(a => a.program === program);
+  const done = new Set(executed.map(a => a.keyword));
+  const remaining = defined.filter(a => !done.has(a.keyword));
+
+  const orgDays = (orgData && orgData.workingDays) || 0;
+  const orgBenef = ((orgData && orgData.students) || []).length;
+  const k = A.kpis;
+  const team = (data.teachersReport || [])
+    .filter(t => t.presentDays > 0 || Object.prototype.hasOwnProperty.call(t.programs || {}, program))
+    .map(t => ({ uid: t.uid, name: t.name, days: t.presentDays || 0, share: pct(t.presentDays || 0, k.workingDays) }))
+    .sort((a, b) => b.days - a.days || String(a.name).localeCompare(String(b.name), 'ar'));
+
+  return Object.assign(A, {
+    program,
+    org: { workingDays: orgDays, beneficiaries: orgBenef },
+    share: { days: pct(k.workingDays, orgDays), beneficiaries: pct(k.beneficiaries, orgBenef) },
+    programPerf: g,
+    executed: executedAll,
+    remaining,
+    curriculum: {
+      done: executed.length, defined: defined.length, free: executedAll.length - executed.length,
+      coverage: defined.length ? Math.min(100, pct(executed.length, defined.length)) : null
+    },
+    programTeam: team
+  });
+}
+
+/** فقرة الملخص التنفيذي لتقرير البرنامج */
+export function programSummary(A, org = 'الجمعية') {
+  const k = A.kpis, g = A.programPerf, cu = A.curriculum, name = A.program;
+  if (!k.workingDays && !g) return `لم تُسجل أي بيانات لبرنامج ${name} خلال الفترة ${A.period.label}.`;
+  let s;
+  if (k.workingDays) {
+    s = `خلال الفترة ${A.period.label} نُفّذ برنامج ${name} على مدار ${count(k.workingDays, 'day', 'gen')}`;
+    if (A.org.workingDays > k.workingDays) s += ` من أصل ${count(A.org.workingDays, 'workday', 'gen')} في ${org}`;
+    s += `، واستفاد منه ${count(k.beneficiaries, 'student')} بإجمالي ${count(k.attendances, 'time', 'gen')} حضور، وبمتوسط حضور ${k.avgDaily} طالباً في اليوم`;
+    if (A.org.beneficiaries && A.share.beneficiaries < 100) s += `، أي ${A.share.beneficiaries}% من مستفيدي الجمعية خلال الفترة`;
+    s += '.';
+  } else {
+    s = `خلال الفترة ${A.period.label} سُجّل أداء برنامج ${name} في «الأداء اليومي»`;
+    if (g.avgKids) s += `، وبلغ عدد الأولاد ${g.maxKids > g.avgKids ? `${g.avgKids} في المتوسط (أعلاه ${g.maxKids})` : g.avgKids}`;
+    s += '.';
+  }
+  if (cu.done) s += ` ونُفّذ ${count(cu.done, 'activity')} من منهج البرنامج${cu.defined ? `، بنسبة ${cu.coverage}% من أنشطته المعرّفة (${cu.defined})` : ''}.`;
+  const c = A.comparison;
+  if (c) {
+    const parts = [];
+    if (c.beneficiaries.dir !== 'flat' && c.beneficiaries.pct != null) parts.push(`${changeWord(c.beneficiaries)} عدد المستفيدين بنسبة ${Math.abs(c.beneficiaries.pct)}%`);
+    if (c.avgDaily.dir !== 'flat' && c.avgDaily.pct != null) parts.push(`${changeWord(c.avgDaily)} متوسط الحضور اليومي بنسبة ${Math.abs(c.avgDaily.pct)}%`);
+    s += parts.length ? ` وبالمقارنة بالفترة السابقة ${parts.join('، و')}.` : ' وجاءت مؤشرات البرنامج مستقرة مقارنة بالفترة السابقة.';
+  }
+  return s;
+}
+
+/** أبرز النتائج في تقرير البرنامج */
+export function programInsights(A) {
+  const k = A.kpis, out = [], g = A.programPerf, n = k.beneficiaries;
+  if (k.workingDays) {
+    if (A.org.workingDays) out.push(`نُفّذ البرنامج في ${count(k.workingDays, 'day', 'gen')} من أصل ${count(A.org.workingDays, 'workday', 'gen')} (${A.share.days}%).`);
+    if (A.org.beneficiaries && n) out.push(`يخدم البرنامج ${count(n, 'student', 'acc')}، أي ${A.share.beneficiaries}% من مستفيدي الجمعية خلال الفترة، وبمتوسط ${k.avgDays} يوم حضور للطالب.`);
+    const seg = A.segments;
+    if (n) out.push(`${count(seg.regular.length, 'student')} (${pct(seg.regular.length, n)}%) حضروا نصف أيام تنفيذ البرنامج أو أكثر، و${count(seg.irregular.length, 'student')} (${pct(seg.irregular.length, n)}%) حضروا أقل من ربعها.`);
+    const wds = regularWeekdays(A.weekdays);
+    if (wds.length > 1) {
+      const sorted = [...wds].sort((a, b) => b.avg - a.avg);
+      const hi = sorted[0], lo = sorted[sorted.length - 1];
+      if (hi.avg !== lo.avg) out.push(`يوم ${hi.name} الأعلى حضوراً للبرنامج بمتوسط ${hi.avg} طالباً، ويوم ${lo.name} الأقل بمتوسط ${lo.avg}.`);
+    }
+    if (A.within && A.within.dir !== 'flat') {
+      out.push(`اتجاه الحضور خلال الفترة ${A.within.dir === 'up' ? 'تصاعدي' : 'تنازلي'}: ${A.within.dir === 'up' ? 'ارتفع' : 'انخفض'} متوسط الحضور من ${A.within.first} في النصف الأول إلى ${A.within.second} في النصف الثاني.`);
+    }
+    const c = A.comparison;
+    if (c) out.push(`واصل ${count(c.retained, 'student')} (${c.retention}%) من مستفيدي الفترة السابقة حضور البرنامج${c.newcomers ? `، وانضم ${count(c.newcomers, 'beneficiary')} ${newAdj(c.newcomers)}` : ''}.`);
+    if (A.followUp.length) out.push(`${count(A.followUp.length, 'student')} انقطعوا عن البرنامج بعد انتظامهم (غابوا ${FOLLOW_UP.missed} أيام تنفيذ متتالية أو أكثر) ويحتاجون متابعة.`);
+  }
+  const cu = A.curriculum;
+  if (cu.defined) out.push(`نُفّذ ${count(cu.done, 'activity')} من أنشطة منهج البرنامج (${cu.coverage}% من ${cu.defined})${A.remaining.length ? `، ويتبقى ${count(A.remaining.length, 'activity')}` : ''}.`);
+  else if (cu.free) out.push(`سُجّل ${count(cu.free, 'activity')} في الأداء اليومي للبرنامج.`);
+  if (g && g.avgKids && !k.workingDays) out.push(`بلغ متوسط عدد الأولاد في الأداء اليومي ${count(g.avgKids, 'child')}${g.maxKids > g.avgKids ? ` (أعلاه ${g.maxKids})` : ''}.`);
+  if (g && g.methods.length) out.push(`أكثر الأساليب والوسائل استخداماً: ${g.methods.slice(0, 3).map(m => m.label).join('، ')}.`);
+  if (A.stories.length) out.push(`سُجّلت ${count(A.stories.length, 'story')} في الأداء اليومي للبرنامج.`);
+  if (A.cadres.length) out.push(`شارك ${count(A.cadres.length, 'cadre')} (قادة المستقبل) في البرنامج.`);
+  return out;
+}
+
+/** توصيات مقترحة لتقرير البرنامج (قابلة للتعديل قبل الطباعة) */
+export function programRecommendations(A) {
+  const k = A.kpis, out = [], g = A.programPerf, name = A.program;
+  if (!k.workingDays && !g) return [`انتظام تسجيل حضور برنامج ${name} وأدائه اليومي في النظام حتى تعكس التقارير القادمة أداءه.`];
+  (A.issues || []).slice(0, 2).forEach(x => {
+    out.push(`وضع خطة لمعالجة «${x.label}»؛ إذ سُجّل في الأداء اليومي للبرنامج ${count(x.count, 'time', 'acc')}.`);
+  });
+  if (A.followUp.length) out.push(`التواصل مع أسر الطلاب المنقطعين عن البرنامج (${count(A.followUp.length, 'student')}) لمعرفة أسباب الانقطاع ومعالجتها.`);
+  const irr = pct(A.segments.irregular.length, k.beneficiaries);
+  if (k.beneficiaries && irr >= 40) out.push(`تحفيز الانتظام في البرنامج (لوحة شرف وشهادات تقدير للأكثر التزاماً) لخفض نسبة الحضور المتقطع البالغة ${irr}%.`);
+  if (A.within && A.within.dir === 'down') out.push('دراسة أسباب تراجع حضور البرنامج في النصف الثاني من الفترة ومعالجتها مبكراً.');
+  const c = A.comparison;
+  if (c && c.beneficiaries.pct != null && c.beneficiaries.pct <= -10) out.push(`تحليل أسباب تراجع عدد مستفيدي البرنامج بنسبة ${Math.abs(c.beneficiaries.pct)}% مقارنة بالفترة السابقة.`);
+  const cu = A.curriculum;
+  if (A.remaining.length && cu.coverage != null && cu.coverage < 100) {
+    out.push(`جدولة أنشطة المنهج المتبقية (${count(A.remaining.length, 'activity')}) ${cu.coverage < 50 ? `لرفع نسبة التنفيذ البالغة ${cu.coverage}%` : 'لاستكمال المنهج'}، ومنها: ${A.remaining.slice(0, 3).map(a => a.keyword).join('، ')}.`);
+  }
+  if (k.workingDays && A.org.workingDays >= 8 && A.share.days < 25 && !EVENT_PROGRAMS.test(name)) {
+    out.push(`زيادة أيام تنفيذ البرنامج؛ إذ نُفّذ في ${count(k.workingDays, 'day', 'gen')} فقط من ${count(A.org.workingDays, 'workday', 'gen')}.`);
+  }
+  const wds = regularWeekdays(A.weekdays);
+  if (wds.length > 1) {
+    const sorted = [...wds].sort((a, b) => b.avg - a.avg);
+    const hi = sorted[0], lo = sorted[sorted.length - 1];
+    if (lo.avg < hi.avg * 0.8) out.push(`تعزيز حضور البرنامج يوم ${lo.name} بأنشطة جاذبة، فمتوسطه أقل بنسبة ${Math.round((1 - lo.avg / hi.avg) * 100)}% من يوم ${hi.name}.`);
+  }
+  if (!A.stories.length) out.push('توثيق قصص نجاح الطلاب في الأداء اليومي للبرنامج لإبراز أثره.');
+  if (!g || !g.methods.length) out.push('تسجيل الأساليب والوسائل المستخدمة في الأداء اليومي للبرنامج.');
+  out.push('الاستمرار في توثيق أنشطة البرنامج بالصور وإرفاقها بالتقارير الدورية.');
+  return out.slice(0, 8);
+}

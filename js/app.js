@@ -254,6 +254,7 @@ function applyRoleUI() {
   $('display-role').textContent = isAdmin() ? 'المدير' : 'مدرس';
   $('avatar-initial').textContent = (currentUser.name || '؟').charAt(0);
   $('tab-btn-general').classList.toggle('hidden', !canViewReport());
+  $('tab-btn-programs').classList.toggle('hidden', !canViewReport());
   $('nav-admin').classList.toggle('hidden', !isAdmin());
   document.querySelectorAll('.admin-only').forEach(el => el.classList.toggle('hidden', !isAdmin()));
   $('my-info-btn').classList.toggle('hidden', isAdmin());
@@ -275,7 +276,7 @@ function startApp() {
   unsubs.push(DB.watchActivities(rows => { raw.activities = rows; scheduleRecompute(); }, onErr));
   unsubs.push(DB.watchLeaves(currentUser, rows => { raw.leaves = rows; checkLeaveNotifications(rows); scheduleRecompute(); }, onErr));
   knownShared = null;
-  unsubs.push(DB.watchShared(onSharedList, (m) => console.warn('shared', m)));
+  unsubs.push(DB.watchShared(currentUser, onSharedList, (m) => console.warn('shared', m)));
   fetchDashboard();
   startOffice(currentUser);
   renderReportBuilder();
@@ -285,7 +286,13 @@ function startApp() {
 
 let sharedRows = [];
 let knownShared = null;
+const migratedShared = new Set();
 function onSharedList(rows) {
+  // نسخ ثُبّتت قبل ميزة اختيار المدرسين: تظهر لكل المدرسين
+  if (isAdmin()) rows.filter(r => !Array.isArray(r.audience) && !migratedShared.has(r._id)).forEach(r => {
+    migratedShared.add(r._id);
+    DB.setSharedAudience(r._id, ['all']).catch((e) => console.warn('audience', e));
+  });
   sharedRows = rows.sort((a, b) => ((b.createdAt && b.createdAt.seconds) || 0) - ((a.createdAt && a.createdAt.seconds) || 0));
   if (knownShared && currentUser) {
     rows.filter(r => !knownShared.has(r._id) && r.createdBy !== currentUser.uid).forEach(r => notify('مستند جديد للتعديل', `ثبّت ${r.createdByName || 'المدير'} «${r.title}» لتعديله`));
@@ -313,13 +320,71 @@ function renderSharedHome() {
     <div class="sh-head"><i class="fas fa-thumbtack"></i><div><b>مطلوب تعديلها</b><small>ثبّتها المدير لتضيف وتعدّل فيها؛ تُحفظ تعديلاتك تلقائياً</small></div><span class="count-pill">${sharedRows.length}</span></div>
     <div class="sh-list">${sharedRows.map(r => `
       <button type="button" class="sh-item" data-action="open-shared" data-id="${esc(r._id)}">
-        <i class="fas ${r.kind === 'report' ? 'fa-file-contract' : 'fa-file-lines'} sh-ic ${r.kind}"></i>
+        <i class="fas ${r.kind === 'report' ? (r.reportType === 'program' ? 'fa-layer-group' : 'fa-file-contract') : 'fa-file-lines'} sh-ic ${r.kind}"></i>
         <span class="sh-text"><b>${esc(r.title || 'مستند')}</b>
-          <small>${r.subtitle ? `${esc(r.subtitle)} · ` : ''}ثبّته ${esc(r.createdByName || 'المدير')}${r.editors && r.editors.length ? ` · آخر تعديل: ${esc(r.updatedByName || '')} ${esc(sharedWhen(r.updatedAt))}` : ''}</small></span>
+          <small>${r.subtitle ? `${esc(r.subtitle)} · ` : ''}ثبّته ${esc(r.createdByName || 'المدير')}${isAdmin() ? ` · <span class="sh-aud"><i class="fas fa-user-check"></i> ${esc(audienceText(r.audience))}</span>` : ''}${r.editors && r.editors.length ? ` · آخر تعديل: ${esc(r.updatedByName || '')} ${esc(sharedWhen(r.updatedAt))}` : ''}</small></span>
         <span class="sh-go">فتح للتعديل <i class="fas fa-arrow-left"></i></span>
       </button>`).join('')}</div>
   </div>`;
 }
+
+/* ================= اختيار المدرسين للنسخ المثبتة ================= */
+
+let audienceResolve = null;
+
+function audienceTeachers() {
+  return (raw.users || []).filter(u => u.active !== false && u.role !== 'Admin')
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+}
+
+/** من تظهر لهم النسخة المثبتة: «كل المدرسين» أو أسماؤهم */
+function audienceText(aud) {
+  if (!Array.isArray(aud) || !aud.length || aud.includes('all')) return 'كل المدرسين';
+  const names = aud.map(uid => (raw.users || []).find(u => u.uid === uid)).filter(Boolean).map(u => u.name);
+  return names.length ? names.join('، ') : 'مدرسون محددون';
+}
+
+/** نافذة اختيار من تظهر لهم النسخة: تعيد ['all'] أو معرّفات المدرسين، أو null عند الإلغاء */
+function chooseAudience({ title = 'تثبيت للمدرسين', note = '', current = ['all'], confirm = 'تثبيت' } = {}) {
+  if (audienceResolve) { const r = audienceResolve; audienceResolve = null; r(null); }
+  const teachers = audienceTeachers();
+  const some = Array.isArray(current) && current.length > 0 && !current.includes('all');
+  const picked = new Set(some ? current : []);
+  $('aud-title').textContent = title;
+  $('aud-note').textContent = note;
+  $('aud-list').innerHTML = teachers.length
+    ? teachers.map(u => `<label class="rb-chip"><input type="checkbox" value="${esc(u.uid)}" ${picked.has(u.uid) ? 'checked' : ''}><span><i class="fas fa-user"></i>${esc(u.name)}</span></label>`).join('')
+    : '<span class="muted-note">لا يوجد مدرسون مسجلون بعد.</span>';
+  document.querySelector(`input[name="aud-mode"][value="${some ? 'some' : 'all'}"]`).checked = true;
+  syncAudienceMode();
+  $('aud-confirm').innerHTML = `<i class="fas ${confirm === 'تثبيت' ? 'fa-thumbtack' : 'fa-check'}"></i> ${esc(confirm)}`;
+  openModal('audience-modal');
+  return new Promise(resolve => { audienceResolve = resolve; });
+}
+
+function syncAudienceMode() {
+  const some = document.querySelector('input[name="aud-mode"]:checked').value === 'some';
+  $('aud-list').classList.toggle('off', !some);
+}
+
+function confirmAudience() {
+  const some = document.querySelector('input[name="aud-mode"]:checked').value === 'some';
+  const uids = [...document.querySelectorAll('#aud-list input:checked')].map(x => x.value);
+  if (some && !uids.length) return toast('اختر مدرساً واحداً على الأقل، أو «كل المدرسين»', 'warning');
+  const resolve = audienceResolve;
+  audienceResolve = null;
+  closeModal('audience-modal');
+  if (resolve) resolve(some ? uids : ['all']);
+}
+
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.name === 'aud-mode') syncAudienceMode();
+  else if (t.closest && t.closest('#aud-list') && t.checked) {
+    document.querySelector('input[name="aud-mode"][value="some"]').checked = true;
+    syncAudienceMode();
+  }
+});
 
 function openShared(el) {
   const r = sharedRows.find(x => x._id === el.dataset.id);
@@ -440,10 +505,6 @@ function renderUI(d) {
   renderAbsenceTable();
 
   if (isAdmin()) {
-    $('table-programs').tBodies[0].innerHTML = (d.programs || []).map(p =>
-      `<tr><td style="font-weight:800;">${esc(p.name)}</td><td><span class="badge bg-approved">${esc(p.days)} يوم</span></td></tr>`
-    ).join('') || emptyRow(2);
-
     $('table-teachers-report').tBodies[0].innerHTML = (d.teachersReport || []).map((t, i) =>
       `<tr class="clickable" data-action="open-teacher" data-idx="${i}">
         <td style="font-weight:800; color: var(--info);"><i class="fas fa-user-circle"></i> ${esc(t.name)}</td>
@@ -1097,6 +1158,7 @@ function openModal(id) {
 
 function closeModal(id) {
   $(id).style.display = 'none';
+  if (id === 'audience-modal' && audienceResolve) { const r = audienceResolve; audienceResolve = null; r(null); }
   if (id === 'scanner-modal') stopScanner();
   if (id === 'student-modal') $('student-card-area').innerHTML = '';
 }
@@ -1280,9 +1342,6 @@ function exportAbsence() {
   downloadCSV(`متابعة_الغياب_${stamp()}.csv`, ['الكود', 'الاسم', 'الفترة', 'أيام الحضور', 'الهاتف'],
     absenceList.map(s => [s.id, s.name, s.shift, s.days, studentPhone(s)]));
 }
-function exportPrograms() {
-  downloadCSV(`البرامج_${stamp()}.csv`, ['البرنامج', 'إجمالي الأيام'], (dashboardData.data.programs || []).map(p => [p.name, p.days]));
-}
 function exportTeachers() {
   downloadCSV(`المدرسين_${stamp()}.csv`, ['المدرس', 'حضور', 'غياب', 'إجازات', 'الرصيد'],
     (dashboardData.data.teachersReport || []).map(t => [t.name, t.presentDays || 0, t.absentDays || 0, t.leaveDays || 0, t.balance || 0]));
@@ -1389,7 +1448,7 @@ const ACTIONS = {
   'apply-date-filter': applyDateFilter,
   'export-students': exportStudents,
   'export-absence': exportAbsence,
-  'export-programs': exportPrograms,
+  'aud-confirm': confirmAudience,
   'export-teachers': exportTeachers,
   'export-leaves': exportLeaves,
   'enable-notifications': enableNotifications,
@@ -1482,6 +1541,7 @@ function init() {
     getStudents: () => raw.students || [],
     getActivities: () => raw.activities || [],
     openSavedReport: (r) => openSavedReport(r),
+    chooseAudience, audienceText,
     registerActions: (map) => Object.assign(ACTIONS, map)
   });
   initPerf({
@@ -1502,7 +1562,9 @@ function init() {
     me: () => currentUser,
     isAdmin: () => isAdmin(),
     canViewReport: () => canViewReport(),
-    openGeneral: () => switchView('general'),
+    openTab: (name) => { switchView('reports'); switchSubTab(name); },
+    programNames: () => allProgramNames(),
+    chooseAudience, audienceText,
     registerActions: (map) => Object.assign(ACTIONS, map)
   });
   applyThemeIcon();

@@ -176,7 +176,7 @@
         <button class="sub-tab-btn active" data-action="sub-tab" data-tab="students" id="tab-btn-students"><i class="fas fa-users"></i> الطلاب</button>
         <button class="sub-tab-btn" data-action="sub-tab" data-tab="absence" id="tab-btn-absence"><i class="fas fa-user-clock"></i> المتابعة</button>
         <button class="sub-tab-btn admin-only" data-action="sub-tab" data-tab="charts" id="tab-btn-charts"><i class="fas fa-chart-simple"></i> رسوم</button>
-        <button class="sub-tab-btn admin-only" data-action="sub-tab" data-tab="programs" id="tab-btn-programs"><i class="fas fa-layer-group"></i> البرامج</button>
+        <button class="sub-tab-btn hidden" data-action="sub-tab" data-tab="programs" id="tab-btn-programs"><i class="fas fa-layer-group"></i> تقرير البرنامج</button>
         <button class="sub-tab-btn admin-only" data-action="sub-tab" data-tab="teachers" id="tab-btn-teachers"><i class="fas fa-chalkboard-user"></i> المدرسين</button>
         <button class="sub-tab-btn hidden" data-action="sub-tab" data-tab="general" id="tab-btn-general"><i class="fas fa-file-contract"></i> التقرير الشامل</button>
       </div>
@@ -245,16 +245,26 @@
       </div>
 
       <div id="sub-view-programs" class="sub-view hidden">
-        <div class="card">
-          <div class="card-title">
-            <span><i class="fas fa-layer-group"></i> تقرير البرامج</span>
-            <span class="actions"><button class="icon-btn" data-action="export-programs" title="تصدير Excel" aria-label="تصدير Excel"><i class="fas fa-file-excel" style="color: var(--success);"></i></button></span>
+        <div class="card report-builder no-print" id="program-builder">
+          <div class="card-title rb-title">
+            <span><i class="fas fa-layer-group"></i> إعداد تقرير البرنامج</span>
+            <span class="count-pill" id="prb-period"></span>
           </div>
-          <div class="table-container">
-            <table id="table-programs">
-              <thead><tr><th>البرنامج</th><th>إجمالي الأيام</th></tr></thead>
-              <tbody></tbody>
-            </table>
+          <div class="rb-group">
+            <label class="rb-label" for="prb-program">البرنامج المطلوب تقريره</label>
+            <select id="prb-program" class="input-field prb-select"></select>
+          </div>
+          <div class="rb-group">
+            <div class="rb-label">أقسام التقرير</div>
+            <div class="rb-chips" id="prb-sections"></div>
+          </div>
+          <div class="rb-options">
+            <label class="rb-switch"><span class="toggle-switch"><input type="checkbox" id="prb-compare" checked><span class="switch-slider"></span></span> مقارنة بالفترة السابقة</label>
+            <label class="rb-switch"><span class="toggle-switch"><input type="checkbox" id="prb-narrative"><span class="switch-slider"></span></span> صياغة سردية للأنشطة</label>
+          </div>
+          <div class="rb-actions">
+            <button class="btn btn-primary" data-action="generate-report" data-kind="program"><i class="fas fa-wand-magic-sparkles"></i> إنشاء تقرير البرنامج</button>
+            <span class="muted-note">الفترة من شريط الفترة أعلى الصفحة. يُنشأ التقرير من حضور البرنامج وأدائه اليومي، ويمكن تعديله وتثبيته للمدرسين.</span>
           </div>
         </div>
       </div>
@@ -299,17 +309,20 @@
             <label class="rb-switch"><span class="toggle-switch"><input type="checkbox" id="narrative-toggle"><span class="switch-slider"></span></span> صياغة سردية للبرامج</label>
           </div>
           <div class="rb-actions">
-            <button class="btn btn-primary" data-action="generate-report"><i class="fas fa-wand-magic-sparkles"></i> إنشاء التقرير</button>
+            <button class="btn btn-primary" data-action="generate-report" data-kind="general"><i class="fas fa-wand-magic-sparkles"></i> إنشاء التقرير</button>
             <span class="muted-note">الفترة من شريط الفترة أعلى الصفحة. يُنشأ التقرير من البيانات المسجلة ويمكن تعديله قبل الطباعة.</span>
           </div>
         </div>
 
+        <!-- ورقة التقرير: تنتقل بين تبويبي «التقرير الشامل» و«تقرير البرنامج» حسب التقرير المعروض -->
+        <div id="report-paper-area">
         <div id="report-controls" class="report-toolbar no-print hidden">
           <span class="rt-status" id="report-stamp"></span>
           <div class="rt-actions">
             <button class="btn btn-outline btn-sm" data-action="generate-report" id="rpt-regen-btn" title="إعادة إنشاء التقرير بآخر البيانات"><i class="fas fa-rotate"></i> تحديث</button>
             <button class="btn btn-outline btn-sm" data-action="toggle-edit" id="edit-mode-btn"><i class="fas fa-pen"></i> تعديل يدوي</button>
             <button class="btn btn-primary btn-sm hidden" data-action="report-shared-save" id="rpt-save-btn" title="حفظ تعديلاتك ودمجها مع تعديلات الآخرين"><i class="fas fa-floppy-disk"></i> حفظ</button>
+            <button class="btn btn-outline btn-sm hidden" data-action="report-audience" id="rpt-audience-btn" title="اختيار المدرسين الذين تظهر لهم النسخة في الشاشة الرئيسية"><i class="fas fa-user-check"></i> المدرسون</button>
             <button class="btn btn-outline btn-sm hidden" data-action="report-share" id="rpt-share-btn"><i class="fas fa-thumbtack"></i> تثبيت للمدرسين</button>
             <button class="btn btn-outline btn-sm" data-action="report-excel" title="بيانات التقرير التفصيلية"><i class="fas fa-file-excel"></i> Excel</button>
             <button class="btn btn-outline btn-sm" data-action="report-word"><i class="fas fa-file-word"></i> Word</button>
@@ -322,6 +335,7 @@
         </div>
 
         <article id="smart-report-container" class="smart-doc-wrapper report-doc hidden"></article>
+        </div>
       </div>
     </section>
 
@@ -653,6 +667,21 @@
       <button class="btn btn-outline hidden" id="ue-setpw-btn" data-action="open-set-password"><i class="fas fa-key"></i> تعيين كلمة مرور جديدة</button>
     </div>
     <p class="muted-note" id="ue-online-note">إنشاء مستخدم جديد يحتاج اتصالاً بالإنترنت.</p>
+  </div>
+</div>
+
+<div class="modal" id="audience-modal" role="dialog" aria-modal="true" aria-labelledby="aud-title">
+  <div class="modal-content">
+    <button class="close-modal" data-action="close-modal" aria-label="إغلاق"><i class="fas fa-times"></i></button>
+    <h3 style="margin-top: 0;"><i class="fas fa-thumbtack text-primary"></i> <span id="aud-title">تثبيت للمدرسين</span></h3>
+    <p class="muted-note" id="aud-note"></p>
+    <div class="rb-label">يظهر في الشاشة الرئيسية لـ</div>
+    <div class="aud-mode" role="radiogroup" aria-label="يظهر في الشاشة الرئيسية لـ">
+      <label class="aud-opt"><input type="radio" name="aud-mode" value="all" checked><span><i class="fas fa-users"></i> كل المدرسين</span></label>
+      <label class="aud-opt"><input type="radio" name="aud-mode" value="some"><span><i class="fas fa-user-check"></i> مدرسون محددون</span></label>
+    </div>
+    <div class="aud-list rb-chips" id="aud-list" aria-label="المدرسون"></div>
+    <button class="btn btn-primary" data-action="aud-confirm" id="aud-confirm"><i class="fas fa-thumbtack"></i> تثبيت</button>
   </div>
 </div>
 

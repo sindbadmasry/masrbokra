@@ -4,7 +4,8 @@ import { buildDashboard, isCadre } from '../js/logic.js';
 import {
   arDate, addDays, dayCount, weekdayOf, previousPeriod, pct, compare, countAr, N, count,
   perDayCounts, trendSeries, weekdayProfile, regularWeekdays, withinTrend, segmentStudents, followUpList,
-  executedActivities, programStats, teamStats, buildReportAnalytics, executiveSummary, reportInsights, reportRecommendations
+  executedActivities, programStats, teamStats, buildReportAnalytics, executiveSummary, reportInsights, reportRecommendations,
+  programRecords, programChoices, buildProgramAnalytics, programSummary, programInsights, programRecommendations
 } from '../js/reportlogic.js';
 
 test('التواريخ العربية والفترات', () => {
@@ -219,6 +220,80 @@ test('الأداء اليومي في التقرير: الجلسات والمعو
   const none = buildReportAnalytics({ data: dash('2026-11-01', '2026-11-30', nov), start: '2026-11-01', end: '2026-11-30', activities, isCadre });
   assert.deepEqual(none.perf, []);
   assert.deepEqual(none.issues, []);
+});
+
+test('تقرير برنامج واحد: سجلاته ونصيبه من الجمعية ومنهجه المتبقي وفريقه', () => {
+  const perf = [
+    ...performance,
+    { date: '2026-11-05', program: 'كمبيوتر', items: [{ keyword: 'الكتابة', level: 'أساسيات' }], kids: 8, methods: ['التطبيق العملي'], issues: ['أعطال الأجهزة'], teacher: 'سارة', teacherUid: 'u2' },
+    { date: '2026-11-06', program: 'منتسوري', items: [{ keyword: 'أنشطة حسية', level: '' }], kids: 20, teacher: 'منى', teacherUid: 'u3' }
+  ];
+  const start = '2026-11-01', end = '2026-11-30';
+  const org = dash(start, end, nov, perf);
+  const build = (program, prevAtt) => {
+    const r = programRecords({ attendance: nov, performance: perf }, program);
+    const prev = prevAtt ? previousPeriod(start, end) : null;
+    const prevData = prevAtt ? dash(prev.start, prev.end, programRecords({ attendance: prevAtt }, program).attendance) : null;
+    return buildProgramAnalytics({ program, data: dash(start, end, r.attendance, r.performance), orgData: org, prevData, prev, start, end, activities, performance: perf, isCadre });
+  };
+
+  const compDays = WORK.filter((_, i) => i % 3 === 0).length;
+  assert.equal(programRecords({ attendance: nov }, 'كمبيوتر').attendance.length, compDays);
+  assert.equal(programRecords({ attendance: [{ date: WORK[0], studentIds: ['1'], programs: 'تعليم - كمبيوتر' }] }, 'كمبيوتر').attendance.length, 1);
+
+  const C = build('كمبيوتر');
+  assert.equal(C.program, 'كمبيوتر');
+  assert.equal(C.kpis.workingDays, compDays);
+  assert.equal(C.kpis.beneficiaries, 1);
+  assert.equal(C.org.workingDays, WORK.length);
+  assert.equal(C.share.days, pct(compDays, WORK.length));
+  assert.equal(C.share.beneficiaries, pct(1, 6));
+  assert.deepEqual([C.curriculum.done, C.curriculum.defined, C.curriculum.coverage], [1, 2, 50]);
+  assert.deepEqual(C.remaining.map(a => a.keyword), ['الرسم']);
+  assert.deepEqual(C.executed.map(a => [a.keyword, a.count]), [['الكتابة', 1]]);
+  assert.deepEqual(C.programTeam.map(t => [t.name, t.days, t.share]), [['سارة', compDays, 100]]);
+  assert.deepEqual(C.issues.map(x => x.label), ['أعطال الأجهزة']);   // معوقات البرنامج وحده
+  assert.equal(C.programPerf.avgKids, 8);
+  const cs = programSummary(C);
+  assert.ok(cs.includes(`نُفّذ برنامج كمبيوتر على مدار ${count(compDays, 'day', 'gen')} من أصل ${count(WORK.length, 'workday', 'gen')}`), cs);
+  assert.match(cs, /واستفاد منه طالب واحد/);
+  assert.match(cs, /ونُفّذ نشاط واحد من منهج البرنامج، بنسبة 50%/);
+  assert.ok(!/جلس/.test(cs));
+  const ci = programInsights(C);
+  assert.ok(ci.some(x => x.includes('ويتبقى نشاط واحد')), ci.join('\n'));
+  assert.ok(ci.some(x => x.includes('التطبيق العملي')));
+  const cr = programRecommendations(C);
+  assert.ok(cr[0].includes('«أعطال الأجهزة»'), cr[0]);
+  assert.ok(cr.some(x => x.includes('جدولة أنشطة المنهج المتبقية') && x.includes('الرسم')));
+  assert.ok(cr.length <= 8);
+
+  // تعليم: المنقطع عن البرنامج والمقارنة بسجلات البرنامج في الفترة السابقة فقط
+  const T = build('تعليم', oct);
+  assert.equal(T.kpis.beneficiaries, 4);                  // 1،2،4،99
+  assert.deepEqual(T.followUp.map(s => s.id), ['4']);
+  assert.equal(T.comparison.beneficiaries.prev, 3);
+  assert.deepEqual(T.programTeam.map(t => t.name), ['أحمد']);
+  assert.ok(programInsights(T).some(x => x.includes('انقطعوا عن البرنامج')));
+
+  // برنامج له أداء يومي فقط (بدون حضور)
+  const M = build('منتسوري');
+  assert.equal(M.kpis.workingDays, 0);
+  assert.equal(M.programPerf.avgKids, 20);
+  assert.match(programSummary(M), /سُجّل أداء برنامج منتسوري في «الأداء اليومي»، وبلغ عدد الأولاد 20\./);
+  assert.ok(programInsights(M).some(x => x.includes('20 ولداً')));
+  assert.ok(programRecommendations(M).length >= 2);
+
+  // برنامج بلا بيانات في الفترة
+  const R0 = build('رياضة');
+  assert.match(programSummary(R0), /لم تُسجل أي بيانات لبرنامج رياضة/);
+  assert.equal(programRecommendations(R0).length, 1);
+  assert.deepEqual(programInsights(R0), []);
+
+  // قائمة البرامج: المسجلة في الفترة أولاً بالأكثر أياماً، ثم الأداء فقط، ثم البقية
+  const ch = programChoices({ names: ['تعليم', 'كمبيوتر', 'رياضة', 'منتسوري'], data: org, performance: perf });
+  assert.deepEqual(ch.active.map(p => p.name), ['تعليم', 'كمبيوتر', 'نشاط', 'منتسوري']);
+  assert.equal(ch.active.find(p => p.name === 'منتسوري').perfOnly, true);
+  assert.deepEqual(ch.idle.map(p => p.name), ['رياضة']);
 });
 
 test('فترة بلا بيانات وفترة "منذ البداية"', () => {

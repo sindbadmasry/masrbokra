@@ -183,7 +183,7 @@ await t('النماذج والمستندات: للمالية فقط وبصيغة
 await t('المحاسب لا يغير صلاحيات المستخدمين', () => assertFails(updateDoc(doc(finance, 'users/t1'), { role: 'Admin' })));
 
 // ---- النسخ المثبتة للتعديل المشترك ----
-const shared = { kind: 'report', title: 'تقرير', status: 'open', rev: 1, editors: [], content: { parts: { a: '<p>x</p>' }, order: ['a'] }, createdBy: 'a1' };
+const shared = { kind: 'report', title: 'تقرير', status: 'open', rev: 1, editors: [], audience: ['all'], content: { parts: { a: '<p>x</p>' }, order: ['a'] }, createdBy: 'a1' };
 const edit = (uid, extra = {}) => ({ content: { parts: { a: '<p>y</p>' }, order: ['a'] }, rev: 2, updatedBy: uid, updatedByName: 'م', editors: ['م'], ...extra });
 await t('المدير فقط يثبّت نسخة للتعديل', async () => {
   await assertSucceeds(setDoc(doc(admin, 'shared/s1'), shared));
@@ -193,7 +193,8 @@ await t('المدير فقط يثبّت نسخة للتعديل', async () => {
   await assertFails(setDoc(doc(admin, 'shared/s5'), { ...shared, status: 'closed' }));
 });
 await t('المدرس يقرأ النسخة ويعدّل محتواها باسمه فقط', async () => {
-  await assertSucceeds(getDocs(query(collection(teacher, 'shared'), where('status', '==', 'open'))));
+  await assertSucceeds(getDoc(doc(teacher, 'shared/s1')));
+  await assertSucceeds(getDocs(query(collection(teacher, 'shared'), where('audience', 'array-contains-any', ['all', 't1']))));
   await assertSucceeds(updateDoc(doc(teacher, 'shared/s1'), edit('t1')));
   await assertFails(updateDoc(doc(teacher, 'shared/s1'), edit('a1')));
   await assertFails(updateDoc(doc(teacher, 'shared/s1'), edit('t1', { title: 'تغيير' })));
@@ -208,6 +209,47 @@ await t('بعد إنهاء التعديل لا يعدّل المدرس', async (
   await assertSucceeds(deleteDoc(doc(admin, 'shared/s1')));
 });
 
+// ---- التثبيت لمدرسين بعينهم (audience) ----
+await t('المدير يثبّت لكل المدرسين أو لمدرس بعينه', async () => {
+  await assertSucceeds(setDoc(doc(admin, 'shared/all1'), { ...shared, audience: ['all'] }));
+  await assertSucceeds(setDoc(doc(admin, 'shared/mine1'), { ...shared, audience: ['t1'] }));
+  await assertSucceeds(setDoc(doc(admin, 'shared/other1'), { ...shared, audience: ['t7'] }));
+  await assertFails(setDoc(doc(admin, 'shared/bad1'), { ...shared, audience: 't1' }));
+});
+await t('نسخة قديمة بدون audience: لا يراها المدرس حتى يضيف لها المدير «كل المدرسين»', async () => {
+  const { audience, ...old } = shared;
+  await assertSucceeds(setDoc(doc(admin, 'shared/old1'), old));
+  await assertFails(getDoc(doc(teacher, 'shared/old1')));
+  await assertFails(updateDoc(doc(teacher, 'shared/old1'), edit('t1')));
+  await assertSucceeds(updateDoc(doc(admin, 'shared/old1'), { audience: ['all'] }));
+  await assertSucceeds(getDoc(doc(teacher, 'shared/old1')));
+  await assertSucceeds(deleteDoc(doc(admin, 'shared/old1')));
+});
+await t('المدرس يرى ما ثُبّت له ولكل المدرسين فقط', async () => {
+  const snap = await assertSucceeds(getDocs(query(collection(teacher, 'shared'), where('audience', 'array-contains-any', ['all', 't1']))));
+  const ids = snap.docs.map(d => d.id).sort();
+  if (JSON.stringify(ids) !== JSON.stringify(['all1', 'mine1'])) throw new Error('ids ' + ids);
+  await assertFails(getDoc(doc(teacher, 'shared/other1')));
+  await assertFails(getDocs(query(collection(teacher, 'shared'), where('status', '==', 'open'))));
+  await assertFails(getDocs(collection(teacher, 'shared')));
+  await assertFails(getDocs(query(collection(teacher, 'shared'), where('audience', 'array-contains-any', ['all', 't7']))));
+  await assertSucceeds(getDocs(query(collection(admin, 'shared'), where('status', '==', 'open'))));
+});
+await t('المدرس يعدّل ما ثُبّت له فقط ولا يغيّر من تظهر لهم', async () => {
+  await assertSucceeds(updateDoc(doc(teacher, 'shared/mine1'), edit('t1')));
+  await assertFails(updateDoc(doc(teacher, 'shared/other1'), edit('t1')));
+  await assertFails(updateDoc(doc(teacher, 'shared/mine1'), edit('t1', { audience: ['all'] })));
+});
+await t('المدير يغيّر من تظهر لهم النسخة، وبعد الإنهاء تختفي من استعلام المدرس', async () => {
+  await assertSucceeds(updateDoc(doc(admin, 'shared/other1'), { audience: ['t7', 't1'] }));
+  await assertSucceeds(getDoc(doc(teacher, 'shared/other1')));
+  await assertSucceeds(updateDoc(doc(admin, 'shared/mine1'), { status: 'closed', audience: [] }));
+  const snap = await getDocs(query(collection(teacher, 'shared'), where('audience', 'array-contains-any', ['all', 't1'])));
+  if (snap.docs.some(d => d.id === 'mine1')) throw new Error('closed copy still listed');
+  await assertFails(getDoc(doc(teacher, 'shared/mine1')));
+  for (const id of ['all1', 'mine1', 'other1']) await assertSucceeds(deleteDoc(doc(admin, 'shared/' + id)));
+});
+
 // ---- تعيين المدير كلمة مرور جديدة (حساب دخول بديل) ----
 const alias = env.authenticatedContext('t1b').firestore();
 await t('المدير يعيّن كلمة مرور: حساب الدخول الجديد يعمل بهوية المدرس', async () => {
@@ -219,6 +261,14 @@ await t('المدير يعيّن كلمة مرور: حساب الدخول الج
   await assertSucceeds(addDoc(collection(alias, 'attendance'), att));
   await assertFails(addDoc(collection(alias, 'attendance'), { ...att, createdBy: 't1b' }));
   await assertSucceeds(getDocs(query(collection(alias, 'leaves'), where('teacherUid', '==', 't1'))));
+});
+await t('النسخة المثبتة للمدرس تظهر له ويعدّلها من حساب الدخول الجديد', async () => {
+  await assertSucceeds(setDoc(doc(admin, 'shared/forT1'), { ...shared, audience: ['t1'] }));
+  const snap = await assertSucceeds(getDocs(query(collection(alias, 'shared'), where('audience', 'array-contains-any', ['all', 't1']))));
+  if (!snap.docs.some(d => d.id === 'forT1')) throw new Error('not listed');
+  await assertSucceeds(updateDoc(doc(alias, 'shared/forT1'), edit('t1')));
+  await assertFails(updateDoc(doc(alias, 'shared/forT1'), edit('t1b')));
+  await assertSucceeds(deleteDoc(doc(admin, 'shared/forT1')));
 });
 await t('حساب الدخول القديم يتوقف بعد تعيين كلمة المرور', async () => {
   await assertFails(getDocs(collection(teacher, 'students')));
