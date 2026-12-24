@@ -78,6 +78,20 @@ test('حضور وغياب وإجازات ورصيد المدرسين', () => {
   assert.equal(d.teachersReport.find(t => t.uid === 'a1') !== undefined, true, 'المدير الحالي يظهر');
 });
 
+test('كشف أيام المدرس: تواريخ الحضور والغياب والإجازات بنوعها', () => {
+  const d = build();
+  const m = d.teachersReport.find(t => t.uid === 't1');
+  const s = d.teachersReport.find(t => t.uid === 't2');
+  assert.deepEqual(m.presentDates, ['2026-12-01', '2026-12-02']);
+  assert.deepEqual(m.absentDates, []);
+  assert.deepEqual(s.dayLog.map(r => r.status), s.dayLog.map(r => (s.presentDates.includes(r.date) ? 'present' : s.leaveDates.includes(r.date) ? 'leave' : 'absent')));
+  const leave = s.dayLog.find(r => r.status === 'leave');
+  assert.equal(leave.date, '2026-12-02');
+  assert.ok(leave.type, 'نوع الإجازة في الكشف');
+  assert.equal(s.dayLog.filter(r => r.status === 'present').length, s.presentDays);
+  assert.equal(s.dayLog.filter(r => r.status === 'absent').length, s.absentDays);
+});
+
 test('الإجازات المعلقة تُحسب بالكامل بغض النظر عن الفترة', () => {
   const d = buildDashboard({ users, students, attendance, leaves, performance, activities, start: '2026-01-01', end: '2026-01-31', me: users[0], today: '2026-12-08' });
   assert.equal(d.pendingLeavesCount, 1);

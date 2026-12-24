@@ -210,8 +210,30 @@ input:checked + .switch-slider:before { transform: translateX(24px); }
 .text-warning { color: var(--warning); }
 .text-muted { color: var(--text-muted); }
 .muted-note { font-size: 13px; color: var(--text-muted); }
-.leave-dates-list { display: none; margin-top: 15px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 12px; padding: 12px 15px; font-weight: 700; }
-.leave-dates-list ul { margin: 0; padding-right: 20px; }
+/* كشف أيام المدرس */
+button.tp-tile { font: inherit; cursor: pointer; width: 100%; transition: transform .15s, border-color .15s; }
+button.tp-tile:hover, button.tp-tile:focus-visible { border-color: var(--primary); transform: translateY(-2px); }
+.tp-sheet { margin-top: 15px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+.tp-sheet-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.tp-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.tp-filters .chip { font: inherit; font-size: 12px; padding: 4px 10px; }
+.tp-sheet-table { max-height: 45vh; overflow: auto; }
+.tp-sheet-table td, .tp-sheet-table th { padding: 7px 8px; font-size: 13px; }
+.count-link { font: inherit; font-weight: 900; background: none; border: 0; padding: 4px 10px; border-radius: 8px; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 4px; }
+.count-link:hover, .count-link:focus-visible { background: var(--surface-soft); }
+
+/* تنبيه الغياب في كشف المرتبات */
+.payroll-alert { border: 1px solid #fca5a5; background: #fef2f2; border-radius: 12px; padding: 12px 14px; margin: 12px 0; }
+.payroll-alert .pa-title { color: #b91c1c; font-weight: 900; margin-bottom: 8px; }
+.payroll-alert ul { list-style: none; margin: 0 0 8px; padding: 0; }
+.payroll-alert li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px dashed #fecaca; }
+.payroll-alert li:first-child { border-top: 0; }
+.pa-dates { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.pa-dates span { font-size: 11px; background: #fff; border: 1px solid #fecaca; border-radius: 6px; padding: 1px 6px; color: #7f1d1d; }
+.pa-state { white-space: nowrap; font-size: 12px; font-weight: 800; }
+.pa-state.ok { color: var(--success); }
+.pa-btn { white-space: nowrap; }
+[data-theme="dark"] .payroll-alert { background: rgba(185, 28, 28, .12); border-color: rgba(252, 165, 165, .4); }
 .icon-btn { background: var(--surface-2); border: none; color: var(--text-dark); cursor: pointer; padding: 10px; border-radius: 12px; font-size: 16px; }
 .icon-btn.danger { color: var(--danger); background: #fee2e2; }
 [data-theme="dark"] .icon-btn.danger { background: #3b1515; }

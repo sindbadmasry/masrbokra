@@ -588,13 +588,21 @@
       </div>
     </div>
     <div class="stats-grid">
-      <div class="stat-item"><span class="value" id="tp-present" style="color: var(--success);">0</span><span class="label">حضور</span></div>
-      <div class="stat-item"><span class="value" id="tp-absent" style="color: var(--danger);">0</span><span class="label">غياب</span></div>
-      <div class="stat-item" data-action="toggle-leave-dates" style="cursor:pointer;" title="اضغط لعرض التواريخ"><span class="value" id="tp-leaves" style="color: var(--warning);">0</span><span class="label">إجازات</span></div>
+      <button type="button" class="stat-item tp-tile" data-action="tp-sheet" data-filter="present" title="كشف أيام الحضور"><span class="value" id="tp-present" style="color: var(--success);">0</span><span class="label">حضور</span></button>
+      <button type="button" class="stat-item tp-tile" data-action="tp-sheet" data-filter="absent" title="كشف أيام الغياب"><span class="value" id="tp-absent" style="color: var(--danger);">0</span><span class="label">غياب</span></button>
+      <button type="button" class="stat-item tp-tile" data-action="tp-sheet" data-filter="leave" title="كشف الإجازات"><span class="value" id="tp-leaves" style="color: var(--warning);">0</span><span class="label">إجازات</span></button>
     </div>
-    <div id="tp-leave-dates-list" class="leave-dates-list">
-      <div style="font-size: 13px; margin-bottom: 8px;"><i class="fas fa-calendar-check"></i> تواريخ الإجازات المعتمدة:</div>
-      <div id="tp-leave-dates-content"></div>
+    <div id="tp-sheet" class="tp-sheet hidden">
+      <div class="tp-sheet-head">
+        <b><i class="fas fa-calendar-days"></i> كشف الأيام <small id="tp-sheet-period" class="text-muted"></small></b>
+        <div class="tp-filters" role="tablist">
+          <button type="button" class="chip" data-action="tp-sheet" data-filter="all">الكل</button>
+          <button type="button" class="chip" data-action="tp-sheet" data-filter="present">حضور</button>
+          <button type="button" class="chip" data-action="tp-sheet" data-filter="absent">غياب</button>
+          <button type="button" class="chip" data-action="tp-sheet" data-filter="leave">إجازات</button>
+        </div>
+      </div>
+      <div class="table-container tp-sheet-table"><table class="report-table"><thead><tr><th>م</th><th>التاريخ</th><th>اليوم</th><th>الحالة</th></tr></thead><tbody id="tp-sheet-body"></tbody></table></div>
     </div>
   </div>
 </div>

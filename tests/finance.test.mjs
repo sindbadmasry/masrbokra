@@ -52,6 +52,9 @@ test('كشف المرتبات: بدلات، مكافآت، خصومات، غيا
   const s = p.lines.find(l => l.employeeId === 'e2');
   assert.equal(s.absentDays, 0, 'الغياب لا يُخصم إلا إذا فُعّل للموظف');
   assert.equal(s.net, 4500);
+  // تنبيه الغياب يظهر حتى لو لم يُفعّل الخصم
+  assert.deepEqual([s.absence.days, s.absence.amount, s.absence.applied], [5, 750, '']);
+  assert.deepEqual([m.absence.days, m.absence.amount, m.absence.applied], [2, 200, 'auto']);
   assert.equal(p.totals.net, 2590 + 4500);
 });
 
@@ -118,4 +121,16 @@ test('تفقيط المبالغ', () => {
   assert.equal(amountInWords(52787.75), 'اثنان وخمسون ألفاً وسبعمائة وسبعة وثمانون جنيهاً وخمسة وسبعون قرشاً فقط لا غير');
   assert.equal(amountInWords(1074631.8), 'مليون وأربعة وسبعون ألفاً وستمائة وواحد وثلاثون جنيهاً وثمانون قرشاً فقط لا غير');
   assert.equal(amountInWords(2000000), 'مليونان جنيه فقط لا غير');
+});
+
+test('تنبيه الغياب: أيام وتواريخ ومبلغ، ويُعتبر مطبقاً ببند «غياب» يدوي', () => {
+  const employees = [{ _id: 'e2', uid: 'u2', name: 'سهيلة', baseSalary: 3000 }];
+  const absences = new Map([['u2', { absentDays: 3, absentDates: ['2026-12-01', '2026-12-08', '2026-12-15'], unpaidLeaveDays: 0 }]]);
+  const base = { month: '2026-12', employees, advances: [], absences, settings: { workDaysPerMonth: 30 } };
+  const a = computePayroll(Object.assign({ adjustments: [] }, base)).lines[0];
+  assert.deepEqual(a.absence, { days: 3, dates: ['2026-12-01', '2026-12-08', '2026-12-15'], amount: 300, applied: '', manualAmount: 0 });
+  assert.equal(a.net, 3000, 'التنبيه وحده لا يخصم');
+  const b = computePayroll(Object.assign({ adjustments: [{ employeeId: 'e2', month: '2026-12', kind: 'deduction', category: 'غياب', amount: 300 }] }, base)).lines[0];
+  assert.equal(b.absence.applied, 'manual');
+  assert.equal(b.net, 2700);
 });

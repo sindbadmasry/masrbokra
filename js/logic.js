@@ -124,7 +124,15 @@ export function buildDashboard(p) {
     const mine = (l) => (u.uid && l.teacherUid === u.uid) || l.teacher === u.name;
     const myApproved = approvedInRange.filter(mine);
     const leaveDates = [...new Set(myApproved.map(l => l.date))].sort();
-    const absentDays = [...workingDays].filter(d => !present.has(d) && !leaveDates.includes(d)).length;
+    const absentDates = [...workingDays].filter(d => !present.has(d) && !leaveDates.includes(d)).sort();
+    const absentDays = absentDates.length;
+    // كشف أيام المدرس: حضور / غياب / إجازة (بنوعها) لكل يوم عمل أو إجازة في الفترة
+    const leaveTypes = new Map();
+    myApproved.forEach(l => { if (!leaveTypes.has(l.date)) leaveTypes.set(l.date, l.type || ''); });
+    const dayLog = [...new Set([...workingDays, ...leaveDates, ...present])].sort().map(date => (
+      present.has(date) ? { date, status: 'present' }
+        : leaveTypes.has(date) ? { date, status: 'leave', type: leaveTypes.get(date) }
+          : { date, status: 'absent' }));
 
     const usedThisYear = leaves.filter(l => mine(l) && l.status === 'Approved' && String(l.date).startsWith(year) && DEDUCTIBLE_LEAVES.includes(l.type)).length;
     const annual = Number.isFinite(+u.annualBalance) && u.annualBalance !== '' && u.annualBalance != null ? +u.annualBalance : DEFAULT_ANNUAL_BALANCE;
@@ -135,6 +143,9 @@ export function buildDashboard(p) {
       absentDays,
       leaveDays: leaveDates.length,
       leaveDates,
+      presentDates: [...present].sort(),
+      absentDates,
+      dayLog,
       balance: annual - usedThisYear,
       programs: progCount
     };

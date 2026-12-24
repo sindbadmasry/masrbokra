@@ -439,6 +439,8 @@ function recompute() {
       $('tp-present').textContent = t.presentDays || 0;
       $('tp-absent').textContent = t.absentDays || 0;
       $('tp-leaves').textContent = t.leaveDays || 0;
+      tpSheetTeacher = t;
+      if (!$('tp-sheet').classList.contains('hidden')) renderTeacherSheet(tpSheetFilter);
     }
   }
   setReportPeriod(start, end);
@@ -508,9 +510,9 @@ function renderUI(d) {
     $('table-teachers-report').tBodies[0].innerHTML = (d.teachersReport || []).map((t, i) =>
       `<tr class="clickable" data-action="open-teacher" data-idx="${i}">
         <td style="font-weight:800; color: var(--info);"><i class="fas fa-user-circle"></i> ${esc(t.name)}</td>
-        <td style="color:var(--success); font-weight:900;">${esc(t.presentDays || 0)}</td>
-        <td style="color:var(--danger); font-weight:900;">${esc(t.absentDays || 0)}</td>
-        <td style="color:var(--warning); font-weight:900;">${esc(t.leaveDays || 0)}</td>
+        <td><button type="button" class="count-link" style="color:var(--success);" data-action="open-teacher-sheet" data-idx="${i}" data-filter="present" title="كشف أيام الحضور">${esc(t.presentDays || 0)}</button></td>
+        <td><button type="button" class="count-link" style="color:var(--danger);" data-action="open-teacher-sheet" data-idx="${i}" data-filter="absent" title="كشف أيام الغياب">${esc(t.absentDays || 0)}</button></td>
+        <td><button type="button" class="count-link" style="color:var(--warning);" data-action="open-teacher-sheet" data-idx="${i}" data-filter="leave" title="كشف الإجازات">${esc(t.leaveDays || 0)}</button></td>
       </tr>`).join('') || emptyRow(4);
     filterTable('teacher-search', 'table-teachers-report');
   }
@@ -1232,12 +1234,34 @@ function openTeacherProfileModal(t) {
   $('tp-present').textContent = t.presentDays || 0;
   $('tp-absent').textContent = t.absentDays || 0;
   $('tp-leaves').textContent = t.leaveDays || 0;
-  const dates = t.leaveDates || [];
-  $('tp-leave-dates-content').innerHTML = dates.length
-    ? `<ul>${dates.map(d => `<li>${esc(fmtDate(d))}</li>`).join('')}</ul>`
-    : '<span class="muted-note">لا توجد إجازات معتمدة في هذه الفترة.</span>';
-  $('tp-leave-dates-list').style.display = 'none';
+  tpSheetTeacher = t;
+  $('tp-sheet').classList.add('hidden');
   openModal('teacher-profile-modal');
+}
+
+/** كشف أيام المدرس في الفترة: التاريخ واليوم والحالة (حضور / غياب / إجازة بنوعها) */
+let tpSheetTeacher = null, tpSheetFilter = 'all';
+const TP_STATUS = { present: ['حضور', 'var(--success)', 'fa-check'], absent: ['غياب', 'var(--danger)', 'fa-times'], leave: ['إجازة', 'var(--warning)', 'fa-umbrella-beach'] };
+function renderTeacherSheet(filter = 'all') {
+  const t = tpSheetTeacher;
+  if (!t) return;
+  tpSheetFilter = filter;
+  const log = t.dayLog || [];
+  const rows = log.filter(r => filter === 'all' || r.status === filter);
+  const d = dashboardData && dashboardData.data;
+  $('tp-sheet-period').textContent = d && d.start ? `(${shortDate(d.start)} — ${shortDate(d.end)})` : '';
+  document.querySelectorAll('#tp-sheet .tp-filters .chip').forEach(c => {
+    const n = c.dataset.filter === 'all' ? log.length : log.filter(r => r.status === c.dataset.filter).length;
+    c.classList.toggle('selected', c.dataset.filter === filter);
+    c.textContent = `${TP_STATUS[c.dataset.filter] ? TP_STATUS[c.dataset.filter][0] : 'الكل'} (${n})`;
+  });
+  const weekday = (s) => new Date(s + 'T00:00:00').toLocaleDateString('ar-EG', { weekday: 'long' });
+  $('tp-sheet-body').innerHTML = rows.length ? rows.map((r, i) => {
+    const [label, color, icon] = TP_STATUS[r.status];
+    return `<tr><td>${i + 1}</td><td>${esc(fmtDate(r.date))}</td><td>${esc(weekday(r.date))}</td>
+      <td style="color:${color}; font-weight:800;"><i class="fas ${icon}"></i> ${label}${r.type ? ` <small>(${esc(r.type)})</small>` : ''}</td></tr>`;
+  }).join('') : `<tr><td colspan="4" class="muted-note" style="padding:16px;">لا توجد أيام ${filter === 'all' ? '' : TP_STATUS[filter][0]} في هذه الفترة.</td></tr>`;
+  $('tp-sheet').classList.remove('hidden');
 }
 
 function openMyInfo() {
@@ -1440,7 +1464,8 @@ const ACTIONS = {
   'open-student': (el) => openStudentModal(visibleStudents[+el.dataset.idx]),
   'open-absent': (el) => openStudentModal(absenceList[+el.dataset.idx]),
   'open-teacher': (el) => openTeacherProfileModal(dashboardData.data.teachersReport[+el.dataset.idx]),
-  'toggle-leave-dates': () => { const l = $('tp-leave-dates-list'); l.style.display = l.style.display === 'block' ? 'none' : 'block'; },
+  'tp-sheet': (el) => { renderTeacherSheet(el.dataset.filter || 'all'); $('tp-sheet').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); },
+  'open-teacher-sheet': (el) => { openTeacherProfileModal(dashboardData.data.teachersReport[+el.dataset.idx]); renderTeacherSheet(el.dataset.filter || 'all'); },
   'filter-today': setFilterToToday,
   'filter-month': setFilterToMonth,
   'filter-all-time': setFilterAllTime,

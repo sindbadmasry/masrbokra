@@ -87,7 +87,7 @@ export function advanceRemaining(adv, approvedMonths) {
  * @param {Array}  p.employees       الموظفون النشطون
  * @param {Array}  p.adjustments     خصومات ومكافآت (kind: deduction|bonus, month)
  * @param {Array}  p.advances        السلف
- * @param {Map|object} p.absences    uid -> { absentDays, unpaidLeaveDays }
+ * @param {Map|object} p.absences    uid -> { absentDays, unpaidLeaveDays, absentDates? }
  * @param {object} p.settings        { workDaysPerMonth }
  */
 export function computePayroll(p) {
@@ -113,6 +113,14 @@ export function computePayroll(p) {
 
       const abs = (e.uid && absences.get(e.uid)) || { absentDays: 0, unpaidLeaveDays: 0 };
       const absentDays = e.deductAbsence ? (abs.absentDays || 0) : 0;
+      // الغياب المسجل في الحضور حتى لو لم يُفعّل الخصم التلقائي (للتنبيه عند إعداد الكشف)
+      const foundDays = abs.absentDays || 0;
+      const absenceAdj = myAdj.filter(a => a.kind === 'deduction' && a.category === 'غياب');
+      const absence = {
+        days: foundDays, dates: abs.absentDates || [], amount: round2(daily * foundDays),
+        applied: !!e.deductAbsence ? 'auto' : absenceAdj.length ? 'manual' : '',
+        manualAmount: sum(absenceAdj, a => round2(a.amount))
+      };
       const unpaidDays = abs.unpaidLeaveDays || 0;
       if (absentDays) deduct(`غياب ${absentDays} يوم`, daily * absentDays);
       if (unpaidDays) deduct(`إجازة بدون أجر ${unpaidDays} يوم`, daily * unpaidDays);
@@ -131,7 +139,7 @@ export function computePayroll(p) {
       return {
         employeeId: e._id, employeeUid: e.uid || '', name: e.name, jobTitle: e.jobTitle || '',
         paymentMethod: e.paymentMethod || 'نقدي',
-        baseSalary: base, dailyRate: daily, absentDays, unpaidLeaveDays: unpaidDays,
+        baseSalary: base, dailyRate: daily, absentDays, unpaidLeaveDays: unpaidDays, absence,
         items, gross, deductions, net: round2(gross - deductions)
       };
     })

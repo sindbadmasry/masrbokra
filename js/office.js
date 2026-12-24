@@ -471,6 +471,7 @@ const PANELS = {
         </div>
         <div class="btn-row" style="align-items:center;">${badge(status)} ${actions}
           ${btn('of-print-payroll', 'طباعة الكشف', 'fa-print', 'btn-outline')} ${btn('of-export-payroll', 'Excel', 'fa-file-excel', 'btn-outline')}</div>
+        ${!stored ? absenceAlertHTML(data) : ''}
         ${!stored ? '<p class="muted-note">هذه معاينة محسوبة تلقائياً من بيانات الموظفين والخصومات والسلف والغياب. بعد الاعتماد يُحفظ الكشف كما هو ويستطيع كل موظف رؤية قسيمته.</p>' : ''}
         ${table(['الموظف', 'الإجمالي', 'الخصومات', 'الصافي', ''], data.lines.map((l, i) => `<tr>
           <td style="text-align:right;"><b>${esc(l.name)}</b><br><small class="text-muted">${esc(l.jobTitle)}</small></td>
@@ -568,7 +569,7 @@ function computeMonthPayroll(month) {
   const users = ctx.getUsers();
   const dash = buildDashboard({ users, students: [], attendance: S.monthAttendance, performance: [], leaves: S.leaves, activities: [], start, end, me, today: today() });
   const absences = new Map();
-  dash.teachersReport.forEach(t => absences.set(t.uid, { absentDays: t.absentDays, unpaidLeaveDays: 0 }));
+  dash.teachersReport.forEach(t => absences.set(t.uid, { absentDays: t.absentDays, absentDates: t.absentDates || [], unpaidLeaveDays: 0 }));
   S.leaves.filter(l => l.status === 'Approved' && l.type === 'بدون أجر' && l.date >= start && l.date <= end).forEach(l => {
     const a = absences.get(l.teacherUid) || { absentDays: 0, unpaidLeaveDays: 0 };
     a.unpaidLeaveDays++;
@@ -763,6 +764,33 @@ function printDoc(title, inner) {
   document.body.classList.add('printing-area');
   window.print();
   setTimeout(() => document.body.classList.remove('printing-area'), 500);
+}
+
+/** المدرسون الذين سُجّل لهم غياب في شهر الكشف (من كشوف الحضور، بعد استبعاد الإجازات المعتمدة) */
+function absenceLines(data) {
+  return data.lines.map((l, i) => Object.assign({ idx: i }, l)).filter(l => l.absence && l.absence.days > 0);
+}
+
+const shortDay = (d) => new Date(d + 'T00:00:00').toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' });
+
+function absenceAlertHTML(data) {
+  const list = absenceLines(data);
+  if (!list.length) return '';
+  const row = (l) => {
+    const a = l.absence;
+    const state = a.applied === 'auto' ? '<span class="pa-state ok"><i class="fas fa-check"></i> مخصوم في الكشف</span>'
+      : a.applied === 'manual' ? `<span class="pa-state ok"><i class="fas fa-check"></i> خُصم ${money(a.manualAmount)} ببند «غياب»</span>`
+        : btn('of-apply-absence', 'خصم', 'fa-minus-circle', 'btn-danger pa-btn', `data-idx="${l.idx}"`);
+    return `<li><div><b>${esc(l.name)}</b>: غاب <b>${a.days}</b> ${a.days === 1 ? 'يوم' : a.days === 2 ? 'يومين' : a.days <= 10 ? 'أيام' : 'يوماً'} ويستحق خصم <b>${money(a.amount)}</b>
+      <small class="text-muted">(أجر اليوم ${money(l.dailyRate)})</small>
+      ${a.dates.length ? `<div class="pa-dates">${a.dates.map(d => `<span>${esc(shortDay(d))}</span>`).join('')}</div>` : ''}</div>${state}</li>`;
+  };
+  const pending = list.filter(l => !l.absence.applied).length;
+  return `<div class="payroll-alert" role="alert">
+    <div class="pa-title"><i class="fas fa-triangle-exclamation"></i> تنبيه غياب — ${list.length} ${list.length === 1 ? 'موظف' : list.length <= 10 ? 'موظفين' : 'موظفاً'}${pending ? ` (${pending} بدون خصم)` : ''}</div>
+    <ul>${list.map(row).join('')}</ul>
+    <small class="text-muted">الغياب = أيام سُجّل فيها حضور بالجمعية ولم يُسجَّل فيها المدرس ولا إجازة معتمدة له. الخصم = أجر اليوم × الأيام. لخصمه تلقائياً كل شهر فعّل «خصم أيام الغياب» في بيانات الموظف.</small>
+  </div>`;
 }
 
 function slipHTML(l, month) {
@@ -994,10 +1022,22 @@ const ACTIONS = {
     const l = data.lines[+el.dataset.idx];
     if (l) printDoc(`قسيمة مرتب شهر ${F.monthLabel(data.month)}`, slipHTML(l, data.month));
   },
+  'of-apply-absence': (el) => {
+    const month = UI.payMonth || thisMonth();
+    if (payrollLocked(month)) return ctx.toast('الكشف معتمد بالفعل. أعد فتحه أولاً.', 'warning');
+    const l = computeMonthPayroll(month).lines[+el.dataset.idx];
+    if (!l || !l.absence || !l.absence.days) return;
+    const a = l.absence;
+    if (!confirm(`خصم غياب ${l.name}: ${a.days} يوم × ${moneyText(l.dailyRate)} = ${moneyText(a.amount)} من مرتب ${F.monthLabel(month)}؟`)) return;
+    run([{ op: 'add', col: 'adjustments', data: { employeeId: l.employeeId, employeeUid: l.employeeUid || '', name: l.name, kind: 'deduction', category: 'غياب', amount: a.amount, month,
+      reason: `${a.days} يوم: ${a.dates.map(shortDay).join('، ')}` } }], 'تمت إضافة خصم الغياب').then(afterSave).catch(e => ctx.toast(e.message, 'error'));
+  },
   'of-approve-payroll': async () => {
     const month = UI.payMonth || thisMonth();
     const data = computeMonthPayroll(month);
     if (!data.lines.length) return ctx.toast('لا يوجد موظفون في الكشف', 'warning');
+    const unapplied = absenceLines(data).filter(l => !l.absence.applied);
+    if (unapplied.length && !confirm(`تنبيه غياب:\n${unapplied.map(l => `• ${l.name}: غاب ${l.absence.days} يوم ويستحق خصم ${moneyText(l.absence.amount)}`).join('\n')}\n\nهذه الخصومات غير مطبقة في الكشف (اضغط «خصم» بجانب كل موظف لتطبيقها). اعتماد الكشف بدونها؟`)) return;
     if (!navigator.onLine && !confirm('أنت غير متصل. سيُعتمد الكشف على الجهاز ويُرفع لاحقاً. تأكد أن بيانات الغياب محدثة. متابعة؟')) return;
     if (!confirm(`اعتماد كشف مرتبات ${F.monthLabel(month)}؟\nعدد الموظفين: ${data.totals.employees}\nصافي الإجمالي: ${moneyText(data.totals.net)}`)) return;
     const ops = [{ op: 'set', col: 'payrolls', id: month, data: { month, status: 'approved', lines: data.lines, totals: data.totals, approvedByName: me.name, approvedDate: today() } }];
