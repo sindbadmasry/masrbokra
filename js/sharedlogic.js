@@ -85,3 +85,23 @@ export function joinReport(shared, privateParts = {}, fullOrder = []) {
 
 /** أسماء من عدّلوا (بدون تكرار) */
 export const editorsText = (list = []) => [...new Set(list.filter(Boolean))].join('، ');
+
+/* ---------------- متابعة المدرسين على النسخة المثبتة ---------------- */
+
+const tsOf = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : t && t.seconds ? t.seconds * 1000 : 0);
+
+/**
+ * حالة كل مدرس مطلوب منه التعديل: done أنهى تعديلاته، edited عدّل ولم يعلن الإنهاء، none لم يعدّل بعد.
+ * teachers: [{uid, name}] من تظهر لهم النسخة (كل المدرسين أو المختارون).
+ */
+export function sharedProgress(row, teachers = []) {
+  const done = (row && row.done) || {}, act = (row && row.activity) || {};
+  const list = teachers.map(u => {
+    const d = done[u.uid], a = act[u.uid];
+    return { uid: u.uid, name: u.name, state: d ? 'done' : a ? 'edited' : 'none', at: d ? d.at : a ? a.at : null };
+  });
+  const order = { done: 0, edited: 1, none: 2 };
+  list.sort((x, y) => order[x.state] - order[y.state] || tsOf(y.at) - tsOf(x.at) || String(x.name).localeCompare(String(y.name), 'ar'));
+  const n = (s) => list.filter(x => x.state === s).length;
+  return { list, total: list.length, done: n('done'), edited: n('edited'), none: n('none'), allDone: list.length > 0 && n('done') === list.length };
+}

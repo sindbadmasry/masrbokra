@@ -203,6 +203,14 @@ await t('المدرس يقرأ النسخة ويعدّل محتواها باسم
   await assertFails(deleteDoc(doc(teacher, 'shared/s1')));
   await assertFails(getDocs(collection(anon, 'shared')));
 });
+await t('«أنهيت تعديلاتي»: المدرس يعلنها أو يتراجع عنها باسمه فقط', async () => {
+  await assertSucceeds(updateDoc(doc(teacher, 'shared/s1'), { 'done.t1': { name: 'م', at: serverTimestamp() } }));
+  await assertSucceeds(updateDoc(doc(teacher, 'shared/s1'), { 'done.t1': null }));
+  await assertFails(updateDoc(doc(teacher, 'shared/s1'), { 'done.a1': { name: 'x' } }));
+  await assertSucceeds(updateDoc(doc(teacher, 'shared/s1'), edit('t1', { 'activity.t1': { name: 'م' }, 'done.t1': null })));
+  await assertFails(updateDoc(doc(teacher, 'shared/s1'), edit('t1', { 'activity.a1': { name: 'م' } })));
+  await assertFails(updateDoc(doc(teacher, 'shared/s1'), { 'done.t1': true, title: 'x' }));
+});
 await t('بعد إنهاء التعديل لا يعدّل المدرس', async () => {
   await assertSucceeds(updateDoc(doc(admin, 'shared/s1'), { status: 'closed' }));
   await assertFails(updateDoc(doc(teacher, 'shared/s1'), edit('t1')));

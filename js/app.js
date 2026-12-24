@@ -6,6 +6,7 @@
 import * as DB from './data.js';
 import { buildDashboard, isCadre, parseIds, studentsFromCSV, linkLegacyImport, tempPassword } from './logic.js';
 import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge, openForm, openSharedDoc } from './office.js';
+import { sharedProgress } from './sharedlogic.js';
 import { initCheckin, startCheckin, stopCheckin, pendingCheckins, currentWorkplace, currentShifts, currentCalendar, refreshWork } from './checkin.js';
 import { initReport, renderReportBuilder, renderProgramFilters, setReportPeriod, reportBusy, openSharedReport, openSavedReport, setSharedList } from './report.js';
 import { setSharedDocs } from './documents.js';
@@ -302,6 +303,7 @@ function onSharedList(rows) {
     rows.filter(r => !knownShared.has(r._id) && r.createdBy !== currentUser.uid).forEach(r => notify('مستند جديد للتعديل', `ثبّت ${r.createdByName || 'المدير'} «${r.title}» لتعديله`));
   }
   knownShared = new Set(rows.map(r => r._id));
+  notifyShareDone(rows);
   setSharedList(rows);
   setSharedDocs(rows);
   renderSharedHome();
@@ -315,21 +317,76 @@ function sharedWhen(ts) {
   return days <= 0 ? `اليوم ${hm}` : days === 1 ? `أمس ${hm}` : fmtDate(toISODate(d));
 }
 
+/** المدرسون المطلوب منهم تعديل النسخة: كل المدرسين أو المختارون */
+function sharedTeachers(r) {
+  const all = audienceTeachers();
+  const aud = Array.isArray(r.audience) ? r.audience : ['all'];
+  return aud.includes('all') ? all : all.filter(u => aud.includes(u.uid));
+}
+
+/** تنبيه المدير عندما يُنهي مدرس تعديلاته، وعندما ينهي الجميع */
+let knownDone = null;
+function notifyShareDone(rows) {
+  if (!isAdmin()) return;
+  const now = new Map(rows.map(r => [r._id, new Set(Object.keys(r.done || {}).filter(k => r.done[k]))]));
+  if (knownDone) rows.forEach(r => {
+    const before = knownDone.get(r._id) || new Set();
+    const added = [...now.get(r._id)].filter(uid => !before.has(uid));
+    if (!added.length) return;
+    const p = sharedProgress(r, sharedTeachers(r));
+    added.forEach(uid => notify('أنهى تعديلاته', `${(r.done[uid] && r.done[uid].name) || 'مدرس'} أنهى تعديلاته على «${r.title}» (${p.done} من ${p.total})`));
+    if (p.allDone) { notify('اكتملت التعديلات', `كل المدرسين أنهوا تعديلاتهم على «${r.title}». يمكنك «إنهاء التعديل» وحفظ النسخة النهائية.`); toast(`كل المدرسين أنهوا تعديلاتهم على «${r.title}»`, 'success'); }
+    else toast(`${added.map(uid => r.done[uid].name).join('، ')} أنهى تعديلاته على «${r.title}» — ${p.done} من ${p.total}`, 'info');
+  });
+  knownDone = now;
+}
+
+const SH_STATE = { done: ['أنهى', 'fa-circle-check'], edited: ['يعدّل', 'fa-pen'], none: ['لم يبدأ', 'fa-circle'] };
+function sharedProgressHTML(r) {
+  const p = sharedProgress(r, sharedTeachers(r));
+  if (!p.total) return '';
+  const pct = Math.round(p.done / p.total * 100);
+  return `<div class="sh-progress${p.allDone ? ' all' : ''}">
+    <div class="sh-prog-head"><b>${p.allDone ? '<i class="fas fa-check-double"></i> كل المدرسين أنهوا تعديلاتهم' : `أنهى ${p.done} من ${p.total}`}</b>
+      <small>${p.edited ? `${p.edited} يعدّل · ` : ''}${p.none ? `${p.none} لم يبدأ` : ''}</small></div>
+    <div class="sh-bar"><span style="width:${pct}%"></span></div>
+    <div class="sh-people">${p.list.map(x => `<span class="sh-person ${x.state}" title="${SH_STATE[x.state][0]}${x.at ? ' ' + esc(sharedWhen(x.at)) : ''}"><i class="fas ${SH_STATE[x.state][1]}"></i> ${esc(x.name)}</span>`).join('')}</div>
+  </div>`;
+}
+
 function renderSharedHome() {
   const box = $('shared-home');
   if (!box) return;
   box.classList.toggle('hidden', !sharedRows.length);
   if (!sharedRows.length) { box.innerHTML = ''; return; }
+  const me = currentUser && currentUser.uid;
   box.innerHTML = `<div class="card sh-card">
-    <div class="sh-head"><i class="fas fa-thumbtack"></i><div><b>مطلوب تعديلها</b><small>ثبّتها المدير لتضيف وتعدّل فيها؛ تُحفظ تعديلاتك تلقائياً</small></div><span class="count-pill">${sharedRows.length}</span></div>
-    <div class="sh-list">${sharedRows.map(r => `
+    <div class="sh-head"><i class="fas fa-thumbtack"></i><div><b>مطلوب تعديلها</b><small>${isAdmin() ? 'تابع من أنهى تعديلاته من المدرسين، ثم افتح النسخة واضغط «إنهاء التعديل»' : 'ثبّتها المدير لتضيف وتعدّل فيها؛ تُحفظ تعديلاتك تلقائياً، وعند الانتهاء اضغط «أنهيت تعديلاتي»'}</small></div><span class="count-pill">${sharedRows.length}</span></div>
+    <div class="sh-list">${sharedRows.map(r => {
+      const mine = !!(r.done && r.done[me]);
+      return `<div class="sh-entry">
       <button type="button" class="sh-item" data-action="open-shared" data-id="${esc(r._id)}">
         <i class="fas ${r.kind === 'report' ? (r.reportType === 'program' ? 'fa-layer-group' : 'fa-file-contract') : 'fa-file-lines'} sh-ic ${r.kind}"></i>
         <span class="sh-text"><b>${esc(r.title || 'مستند')}</b>
           <small>${r.subtitle ? `${esc(r.subtitle)} · ` : ''}ثبّته ${esc(r.createdByName || 'المدير')}${isAdmin() ? ` · <span class="sh-aud"><i class="fas fa-user-check"></i> ${esc(audienceText(r.audience))}</span>` : ''}${r.editors && r.editors.length ? ` · آخر تعديل: ${esc(r.updatedByName || '')} ${esc(sharedWhen(r.updatedAt))}` : ''}</small></span>
         <span class="sh-go">فتح للتعديل <i class="fas fa-arrow-left"></i></span>
-      </button>`).join('')}</div>
+      </button>
+      ${isAdmin() ? sharedProgressHTML(r) : `<div class="sh-mine">${mine
+        ? `<span class="sh-done-note"><i class="fas fa-circle-check"></i> أبلغت المدير أنك أنهيت تعديلاتك ${esc(sharedWhen(r.done[me].at))}</span><button type="button" class="btn btn-sm btn-outline" data-action="shared-done" data-id="${esc(r._id)}" data-done="0">تراجع</button>`
+        : `<button type="button" class="btn btn-sm btn-success" data-action="shared-done" data-id="${esc(r._id)}" data-done="1"><i class="fas fa-check"></i> أنهيت تعديلاتي</button>`}</div>`}
+    </div>`;
+    }).join('')}</div>
   </div>`;
+}
+
+async function markSharedDone(el) {
+  const done = el.dataset.done === '1';
+  if (done && !confirm('إبلاغ المدير بأنك أنهيت تعديلاتك على هذه النسخة؟\n(لو عدّلت فيها بعد ذلك يُلغى هذا الإبلاغ حتى تضغطه من جديد)')) return;
+  el.disabled = true;
+  try {
+    await DB.markSharedDone(currentUser, el.dataset.id, done);
+    toast(done ? 'تم إبلاغ المدير بأنك أنهيت تعديلاتك' : 'تم التراجع', 'success');
+  } catch (e) { el.disabled = false; toast(e.message, 'error'); }
 }
 
 /* ================= اختيار المدرسين للنسخ المثبتة ================= */
@@ -1515,6 +1572,7 @@ const ACTIONS = {
   'switch-view': (el) => switchView(el.dataset.view),
   'sub-tab': (el) => switchSubTab(el.dataset.tab),
   'open-shared': (el) => openShared(el),
+  'shared-done': (el) => markSharedDone(el),
   'admin-tab': (el) => switchAdminTab(el.dataset.tab),
   'open-modal': (el) => openModal(el.dataset.modal),
   'close-modal': (el) => closeModal(el.closest('.modal').id),

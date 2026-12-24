@@ -59,3 +59,12 @@ test('editorsText', () => {
   assert.equal(editorsText(['أ']), 'أ');
   assert.ok(editorsText(['أ', 'ب', 'ج']).includes('ج'));
 });
+
+test('متابعة المدرسين: أنهى / عدّل / لم يبدأ', async () => {
+  const { sharedProgress } = await import('../js/sharedlogic.js');
+  const T = [{ uid: 'a', name: 'أ' }, { uid: 'b', name: 'ب' }, { uid: 'c', name: 'ج' }];
+  const p = sharedProgress({ done: { b: { name: 'ب' }, a: null }, activity: { a: { name: 'أ' }, b: { name: 'ب' } } }, T);
+  assert.deepEqual(p.list.map(x => x.uid + x.state), ['bdone', 'aedited', 'cnone']);
+  assert.deepEqual([p.total, p.done, p.edited, p.none, p.allDone], [3, 1, 1, 1, false]);
+  assert.equal(sharedProgress({ done: { a: {}, b: {}, c: {} } }, T).allDone, true);
+});

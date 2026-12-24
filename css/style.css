@@ -1699,3 +1699,22 @@ select.dc-fi { cursor: pointer; }
 .tp-stats .tp-sub { display: block; font-size: 10px; font-weight: 700; color: var(--text-muted); min-height: 12px; }
 .tp-late-tile::before { border-top-color: #c2410c !important; }
 #tp-late td, #tp-late th { white-space: nowrap; padding: 8px 6px; font-size: 13px; }
+
+/* متابعة تعديلات المدرسين على النسخ المثبتة */
+.sh-entry { border: 1px solid var(--border, #e2e8f0); border-radius: 12px; background: var(--card-bg, #fff); overflow: hidden; }
+.sh-entry .sh-item { border: 0; border-radius: 0; }
+.sh-progress, .sh-mine { padding: 8px 12px 10px; border-top: 1px dashed var(--border, #e2e8f0); }
+.sh-prog-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .85rem; }
+.sh-prog-head small { color: var(--text-muted); }
+.sh-progress.all .sh-prog-head b { color: var(--success); }
+.sh-bar { height: 6px; border-radius: 99px; background: var(--bg-soft, #eef1f6); margin: 6px 0 8px; overflow: hidden; }
+.sh-bar span { display: block; height: 100%; border-radius: 99px; background: var(--success); transition: width .3s; }
+.sh-people { display: flex; flex-wrap: wrap; gap: 5px; }
+.sh-person { font-size: .75rem; font-weight: 700; padding: 3px 9px; border-radius: 99px; border: 1px solid transparent; }
+.sh-person.done { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); }
+.sh-person.edited { background: #fff7e0; color: #8a6d00; }
+.sh-person.none { background: var(--bg-soft, #f1f4f8); color: var(--text-muted); }
+.sh-mine { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sh-mine .btn-success { width: 100%; }
+.sh-done-note { color: var(--success); font-weight: 700; font-size: .85rem; }
+.sh-person.none i { opacity: .35; }

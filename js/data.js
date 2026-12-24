@@ -667,7 +667,11 @@ export async function saveShared(me, id, base, local) {
       const { value, conflicts } = merge3(base, local, remote.content);
       tooBig(value);
       const rev = (remote.rev || 0) + 1;
-      tx.update(r, { content: value, rev, updatedAt: serverTimestamp(), updatedBy: me.uid, updatedByName: me.name, editors: arrayUnion(me.name) });
+      // آخر تعديل لكل شخص، وأي تعديل جديد يلغي «أنهيت تعديلاتي» حتى يؤكدها من جديد
+      const who = { name: me.name || '', at: serverTimestamp() };
+      const upd = { content: value, rev, updatedAt: serverTimestamp(), updatedBy: me.uid, updatedByName: me.name, editors: arrayUnion(me.name), [`activity.${me.uid}`]: who };
+      if (remote.done && remote.done[me.uid]) upd[`done.${me.uid}`] = null;
+      tx.update(r, upd);
       return { content: value, rev, conflicts };
     });
   } catch (e) {
@@ -675,6 +679,11 @@ export async function saveShared(me, id, base, local) {
     if (e && e.code === 'permission-denied' && me.role !== 'Admin') throw new Error('closed');
     throw e;
   }
+}
+
+/** المدرس يعلن أنه أنهى تعديلاته على النسخة المثبتة (أو يتراجع: done=false) */
+export function markSharedDone(me, id, done = true) {
+  return write(() => updateDoc(doc(db, 'shared', id), { [`done.${me.uid}`]: done ? { name: me.name || '', at: serverTimestamp() } : null }), 'markSharedDone', 8000);
 }
 
 /**
