@@ -60,6 +60,10 @@ export function buildDashboard(p) {
   const leaves = p.leaves || [];
   // الحضور بالموقع (بديل البصمة) المعتمد يُحسب يوم حضور للمدرس
   const checkinDays = approvedDatesByUser(p.checkins || [], start, end);
+  // من بدء الحضور بالموقع (تاريخ تحديد مكان العمل) يُعتد بحضور المدرس من «سجّل حضوري» وحده
+  // (من الداخل أو بموافقة الإدارة)، وقبله من كشوف حضور الطلاب كما كان.
+  const checkinStart = p.checkinStart || null;
+  const byCheckin = (d) => !!checkinStart && d >= checkinStart;
 
   /* ---------- الطلاب ---------- */
   const studentMap = new Map((p.students || []).map(s => [String(s.id), s]));
@@ -110,6 +114,9 @@ export function buildDashboard(p) {
   const decided = leaves.filter(l => l.status !== 'Pending').sort((a, b) => String(b.date).localeCompare(String(a.date)));
 
   /* ---------- المدرسين ---------- */
+  // أيام العمل للمدرسين: أيام الحضور بالجمعية، ومن بدء الحضور بالموقع أيضاً أي يوم سجّل فيه مدرس حضوره
+  const teacherDays = new Set(workingDays);
+  checkinDays.forEach(dates => dates.forEach(d => { if (byCheckin(d)) teacherDays.add(d); }));
   const teachersReport = users.map(u => {
     const matches = (rec) => {
       const t = recordTeachers(rec);
@@ -118,7 +125,7 @@ export function buildDashboard(p) {
     const present = new Set();
     const progCount = {};
     attendance.filter(matches).forEach(rec => {
-      present.add(rec.date);
+      if (!byCheckin(rec.date)) present.add(rec.date);
       recordPrograms(rec).forEach(pr => { progCount[pr] = (progCount[pr] || 0) + 1; });
     });
     (checkinDays.get(u.uid) || []).forEach(d => present.add(d));
@@ -128,12 +135,12 @@ export function buildDashboard(p) {
     const mine = (l) => (u.uid && l.teacherUid === u.uid) || l.teacher === u.name;
     const myApproved = approvedInRange.filter(mine);
     const leaveDates = [...new Set(myApproved.map(l => l.date))].sort();
-    const absentDates = [...workingDays].filter(d => !present.has(d) && !leaveDates.includes(d)).sort();
+    const absentDates = [...teacherDays].filter(d => !present.has(d) && !leaveDates.includes(d)).sort();
     const absentDays = absentDates.length;
     // كشف أيام المدرس: حضور / غياب / إجازة (بنوعها) لكل يوم عمل أو إجازة في الفترة
     const leaveTypes = new Map();
     myApproved.forEach(l => { if (!leaveTypes.has(l.date)) leaveTypes.set(l.date, l.type || ''); });
-    const dayLog = [...new Set([...workingDays, ...leaveDates, ...present])].sort().map(date => (
+    const dayLog = [...new Set([...teacherDays, ...leaveDates, ...present])].sort().map(date => (
       present.has(date) ? { date, status: 'present' }
         : leaveTypes.has(date) ? { date, status: 'leave', type: leaveTypes.get(date) }
           : { date, status: 'absent' }));

@@ -430,6 +430,7 @@ function recompute() {
   const data = buildDashboard({
     students: raw.students, users: raw.users, activities: raw.activities, leaves: raw.leaves,
     attendance: raw.attendance, performance: raw.performance, checkins: raw.checkins || [],
+    checkinStart: (currentWorkplace() || {}).startDate || null,
     start, end, me: currentUser, today: getLocalToday()
   });
   dashboardData = { status: 'success', data };
@@ -1603,6 +1604,7 @@ function init() {
     esc, toast, showLoader, openModal, closeModal, fmtDate, getLocalToday, downloadCSV, loadScript, notify, LIBS, switchView,
     getUsers: () => raw.users || [],
     getCheckins: () => raw.checkins || [],
+    getCheckinStart: () => (currentWorkplace() || {}).startDate || null,
     getPrograms: () => allProgramNames(),
     getStudents: () => raw.students || [],
     getActivities: () => raw.activities || [],
@@ -1614,7 +1616,7 @@ function init() {
     esc, toast, openModal, closeModal, fmtDate, getLocalToday, notify, switchView,
     showLoader: (show) => showLoader(show),
     onCheckins: (rows) => { raw.checkins = rows; scheduleRecompute(); },
-    onWorkplace: () => { if (currentUser) watchPresenceFor($('att-date').value); },
+    onWorkplace: () => { if (currentUser) { watchPresenceFor($('att-date').value); scheduleRecompute(); } },
     onBadge: (n) => { setOfficeBadge('checkins', n); if (dashboardData && dashboardData.data && isAdmin()) renderLeaves(dashboardData.data); },
     registerActions: (map) => Object.assign(ACTIONS, map)
   });

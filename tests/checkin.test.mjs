@@ -62,3 +62,16 @@ test('الحضور بالموقع المعتمد يُحسب حضوراً للم�
   assert.equal(t.absentDays, 1, 'الطلب المعلق لا يُحسب حضوراً');
   assert.deepEqual(t.dayLog.map(r => r.status), ['present', 'absent']);
 });
+
+test('من بدء الحضور بالموقع يُعتد بـ«سجّل حضوري» وحده، وقبله بكشوف الحضور', () => {
+  const users = [{ uid: 't1', name: 'أ', role: 'Teacher' }];
+  const rec = (date) => ({ date, studentIds: ['1'], programs: ['تعليم'], teacherNames: ['أ'], teacherUids: ['t1'] });
+  const attendance = [rec('2026-12-01'), rec('2026-12-10'), rec('2026-12-11')];
+  const checkins = [{ uid: 't1', date: '2026-12-11', status: 'Approved' }, { uid: 't1', date: '2026-12-12', status: 'Approved' }];
+  const base = { users, students: [], attendance, performance: [], leaves: [], activities: [], checkins, start: '2026-12-01', end: '2026-12-31', me: users[0], today: '2026-12-24' };
+  const t = buildDashboard(Object.assign({ checkinStart: '2026-12-10' }, base)).teachersReport[0];
+  assert.deepEqual(t.presentDates, ['2026-12-01', '2026-12-11', '2026-12-12'], 'قبل البدء من الكشف، وبعده من الحضور بالموقع (حتى يوم بلا كشف)');
+  assert.deepEqual(t.absentDates, ['2026-12-10'], 'مذكور في كشف الحضور لكن لم يسجّل حضوره');
+  const old = buildDashboard(base).teachersReport[0];
+  assert.deepEqual(old.absentDates, [], 'بدون مكان عمل: الطريقة القديمة');
+});

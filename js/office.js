@@ -568,7 +568,7 @@ function computeMonthPayroll(month) {
   ensureMonthAttendance(month);
   const { start, end } = F.monthRange(month);
   const users = ctx.getUsers();
-  const dash = buildDashboard({ users, students: [], attendance: S.monthAttendance, performance: [], leaves: S.leaves, activities: [], checkins: ctx.getCheckins ? ctx.getCheckins() : [], start, end, me, today: today() });
+  const dash = buildDashboard({ users, students: [], attendance: S.monthAttendance, performance: [], leaves: S.leaves, activities: [], checkins: ctx.getCheckins ? ctx.getCheckins() : [], checkinStart: ctx.getCheckinStart ? ctx.getCheckinStart() : null, start, end, me, today: today() });
   const absences = new Map();
   dash.teachersReport.forEach(t => absences.set(t.uid, { absentDays: t.absentDays, absentDates: t.absentDates || [], unpaidLeaveDays: 0 }));
   S.leaves.filter(l => l.status === 'Approved' && l.type === 'بدون أجر' && l.date >= start && l.date <= end).forEach(l => {
