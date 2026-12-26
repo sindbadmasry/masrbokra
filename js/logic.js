@@ -60,7 +60,7 @@ export function buildDashboard(p) {
   const leaves = p.leaves || [];
   // الحضور بالموقع (بديل البصمة) المعتمد يُحسب يوم حضور للمدرس
   const checkinDays = approvedDatesByUser(p.checkins || [], start, end);
-  // من بدء الحضور بالموقع (تاريخ تحديد مكان العمل) يُعتد بحضور المدرس من «سجّل حضوري» وحده
+  // من بدء الحضور بالموقع (تاريخ تحديد مكان العمل) يُعتد بحضور المدرس من زر البصمة وحده
   // (من الداخل أو بموافقة الإدارة)، وقبله من كشوف حضور الطلاب كما كان.
   const checkinStart = p.checkinStart || null;
   const byCheckin = (d) => !!checkinStart && d >= checkinStart;
@@ -166,7 +166,7 @@ export function buildDashboard(p) {
     const absentDays = absentDates.length;
     const presentDates = dayLog.filter(r => r.status === 'present' || r.status === 'extra').map(r => r.date);
 
-    // تقرير التأخير (بلا خصم): وقت «سجّل حضوري» مقارنة ببداية الفترة صباحي / مسائي
+    // تقرير التأخير (بلا خصم): وقت تسجيل البصمة مقارنة ببداية الفترة صباحي / مسائي
     const shifts = p.shifts || DEFAULT_SHIFTS;
     const lateness = (p.checkins || []).filter(c => c.uid === u.uid && c.status === 'Approved' && c.time && inRange(c.date, start, end))
       .map(c => ({ date: c.date, time: c.time, shift: shiftOf(c.time, shifts), minutes: lateMinutes(c.time, shifts), inside: !!c.inside }))

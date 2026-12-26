@@ -76,6 +76,21 @@ function fmtDate(value) {
 
 function showLoader(show) { $('global-loader').style.display = show ? 'flex' : 'none'; }
 
+/* قائمة الحساب (الصورة والاسم أعلى الصفحة) */
+function toggleAccountMenu(force) {
+  const m = $('account-menu');
+  const open = force !== undefined ? force : m.classList.contains('hidden');
+  m.classList.toggle('hidden', !open);
+  document.querySelector('[data-action="account-menu"]').setAttribute('aria-expanded', open);
+}
+document.addEventListener('click', (e) => {
+  const m = $('account-menu');
+  if (!m || m.classList.contains('hidden') || e.target.closest('[data-action="account-menu"]')) return;
+  if (e.target.closest('#account-menu') && !e.target.closest('[data-action]')) return;
+  toggleAccountMenu(false);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('account-menu') && !$('account-menu').classList.contains('hidden')) toggleAccountMenu(false); });
+
 let toastTimer = null;
 function toast(message, type = '') {
   const el = $('toast');
@@ -255,6 +270,10 @@ function applyRoleUI() {
   $('display-name').textContent = currentUser.name || currentUser.username;
   $('display-role').textContent = isAdmin() ? 'المدير' : 'مدرس';
   $('avatar-initial').textContent = (currentUser.name || '؟').charAt(0);
+  $('acct-avatar').textContent = $('avatar-initial').textContent;
+  $('acct-name').textContent = $('display-name').textContent;
+  $('acct-role').textContent = $('display-role').textContent;
+  $('acct-myinfo').classList.toggle('hidden', isAdmin());
   $('tab-btn-general').classList.toggle('hidden', !canViewReport());
   $('tab-btn-programs').classList.toggle('hidden', !canViewReport());
   $('nav-admin').classList.toggle('hidden', !isAdmin());
@@ -740,7 +759,7 @@ async function renderCharts() {
   if (typeof Chart === 'undefined') return toast('الرسوم البيانية تحتاج اتصالاً بالإنترنت أول مرة', 'warning');
   const d = dashboardData.data;
   const dark = document.documentElement.getAttribute('data-theme') === 'dark';
-  Chart.defaults.font.family = 'Tajawal, sans-serif';
+  Chart.defaults.font.family = '"IBM Plex Sans Arabic", Tajawal, sans-serif';
   Chart.defaults.color = dark ? '#cbd5e1' : '#334155';
   Chart.defaults.borderColor = dark ? '#1f2a44' : '#e2e8f0';
   // الأعداد صحيحة دائماً (أيام، طلاب): لا كسور على المحاور
@@ -1359,7 +1378,7 @@ function renderTeacherLate(t) {
   $('tp-late').classList.remove('hidden');
   if (!rows.length) {
     $('tp-late-summary').innerHTML = '';
-    $('tp-late-body').innerHTML = '<tr><td colspan="4" class="muted-note" style="padding:16px;">لا توجد أيام مسجّلة بزر «سجّل حضوري» في هذه الفترة.</td></tr>';
+    $('tp-late-body').innerHTML = '<tr><td colspan="4" class="muted-note" style="padding:16px;">لا توجد أيام مسجّلة بزر البصمة في هذه الفترة.</td></tr>';
     return;
   }
   const late = rows.filter(r => r.minutes > 0);
@@ -1415,7 +1434,7 @@ function switchView(viewName) {
   document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
   const view = $('view-' + viewName);
   view.classList.remove('hidden');
-  view.style.animation = 'none'; void view.offsetWidth; view.style.animation = 'fadeIn 0.3s ease';
+  view.style.animation = 'none'; void view.offsetWidth; view.style.animation = 'viewIn .35s cubic-bezier(.2,.8,.2,1)';
   // صفحة فرعية (مثل الإجازات) تُبرز القسم الذي تتبعه في القائمة
   const navView = view.dataset.parent || viewName;
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === navView));
@@ -1564,6 +1583,7 @@ function checkLeaveNotifications(leaves) {
 
 const ACTIONS = {
   'logout': () => { if (confirm('هل تريد تسجيل الخروج؟')) logout(); },
+  'account-menu': () => toggleAccountMenu(),
   'toggle-theme': toggleTheme,
   'show-setup': () => { $('login-form').classList.add('hidden'); $('setup-form').classList.remove('hidden'); },
   'hide-setup': () => { $('setup-form').classList.add('hidden'); $('login-form').classList.remove('hidden'); },
@@ -1581,7 +1601,7 @@ const ACTIONS = {
   'teachers-all': () => { document.querySelectorAll('#teacher-list-upward .teacher-option:not(.locked)').forEach(el => el.classList.add('selected')); updateTeacherLabel(); },
   'teachers-none': () => { document.querySelectorAll('#teacher-list-upward .teacher-option').forEach(el => el.classList.remove('selected')); updateTeacherLabel(); },
   'select-teacher': (el) => {
-    if (el.classList.contains('locked')) return toast('لا يُختار إلا مدرس سُجّل حضوره في هذا اليوم (من «سجّل حضوري» أو بموافقة الإدارة)', 'warning');
+    if (el.classList.contains('locked')) return toast('لا يُختار إلا مدرس سُجّل حضوره في هذا اليوم (بزر البصمة أو بموافقة الإدارة)', 'warning');
     el.classList.toggle('selected'); updateTeacherLabel();
   },
   'pick-student': (el) => {

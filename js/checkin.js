@@ -1,8 +1,8 @@
 /* =========================================================
-   تسجيل حضور المدرسين بالموقع (بديل البصمة)
-   - زر «سجّل حضوري» في الرئيسية: داخل نطاق مكان العمل يُسجَّل فوراً،
-     وخارجه يظهر تنبيه ويُرسل طلب للمدير بالموقع للموافقة.
-   - «طلب حضور من خارج المكان» (مأمورية / نشاط خارجي) مع سبب.
+   تسجيل حضور المدرسين بالموقع (زر البصمة)
+   - زر البصمة وحده في منتصف أعلى الرئيسية: داخل نطاق مكان العمل يُسجَّل
+     فوراً وتظهر رسالة بالتسجيل، وخارجه تظهر رسالة طلب التسجيل من الإدارة
+     ويُرسل الطلب بالموقع (وسبب اختياري) للموافقة.
    - المدير: تحديد مكان العمل والنطاق، وطلبات الحضور المعلقة (قبول / رفض)، والسجل.
    قواعد الأمان تعيد التحقق من المسافة على الخادم.
    ========================================================= */
@@ -23,7 +23,7 @@ export function initCheckin(context) {
   ctx = context;
   ctx.registerActions({
     'ci-checkin': () => checkIn(),
-    'ci-request': () => openRequest(null, { reasonOnly: true }),
+    'fp-go-workplace': () => { ctx.closeModal('fp-result-modal'); ctx.switchView('checkins'); },
     'ci-send-request': () => sendRequest(),
     'ci-open': () => ctx.switchView('checkins'),
     'ci-decide': (el) => decide(el.dataset.id, el.dataset.status),
@@ -103,53 +103,86 @@ function getPosition() {
   });
 }
 
+/** إخفاء رسالة «جاري تحديد موقعك» حتى لا تغطي نافذة النتيجة */
+function clearToast() { const t = document.getElementById('toast'); if (t) t.className = 'toast'; }
+
+/** رسالة نتيجة البصمة: ok تم التسجيل، wait بانتظار الموافقة، info / error تنبيه */
+function showResult(type, title, text, { meta = '', actions = '' } = {}) {
+  clearToast();
+  const icons = { ok: 'fa-check', wait: 'fa-hourglass-half', info: 'fa-circle-info', error: 'fa-triangle-exclamation' };
+  $('fp-res-hero').className = 'fp-hero ' + type;
+  $('fp-res-hero').innerHTML = `<i class="fas ${icons[type] || icons.info}"></i>`;
+  $('fp-res-title').textContent = title;
+  $('fp-res-text').innerHTML = text;
+  $('fp-res-meta').innerHTML = meta;
+  $('fp-res-meta').classList.toggle('hidden', !meta);
+  $('fp-res-actions').innerHTML = actions || '<button class="btn btn-primary" data-action="close-modal">تم</button>';
+  ctx.openModal('fp-result-modal');
+}
+
+/** حالة زر البصمة أثناء تحديد الموقع */
+function fpBusy(on) {
+  const b = $('fp-btn');
+  if (!b) return;
+  $('fp-panel').classList.toggle('is-busy', on);
+  b.disabled = on;
+  if (on) $('fp-status-sub').textContent = 'جاري تحديد موقعك...';
+  else renderFp();
+}
+
+let checking = false;
+/** الضغط على البصمة: داخل مكان العمل ⇐ يُسجّل الحضور، خارجه ⇐ طلب من الإدارة للموافقة */
 async function checkIn() {
+  if (checking) return;
   const rec = todayRec();
-  if (rec && rec.status === 'Approved') return ctx.toast(`حضورك مسجل اليوم الساعة ${rec.time}`, 'success');
-  if (!navigator.onLine) return ctx.toast('تسجيل الحضور يحتاج اتصالاً بالإنترنت', 'warning');
-  if (!C.validWorkplace(workplace)) {
-    return ctx.toast(isAdmin() ? 'حدد مكان العمل أولاً من «حضور المدرسين»' : 'لم يحدد المدير مكان العمل بعد. يمكنك إرسال طلب حضور.', 'warning');
+  if (rec && rec.status === 'Approved') {
+    return showResult('ok', 'حضورك مسجّل اليوم', `سُجّل حضورك الساعة <b dir="ltr">${ctx.esc(rec.time)}</b>${rec.inside ? '' : ' بموافقة الإدارة'}.`,
+      { meta: `<span><i class="fas fa-calendar-day"></i> ${ctx.esc(ctx.fmtDate(rec.date))}</span>` });
   }
-  ctx.showLoader(true, 'جاري تحديد موقعك...');
+  if (!navigator.onLine) return showResult('error', 'لا يوجد اتصال بالإنترنت', 'تسجيل الحضور يحتاج اتصالاً بالإنترنت. اتصل ثم اضغط البصمة مرة أخرى.');
+  if (!C.validWorkplace(workplace)) {
+    if (isAdmin()) {
+      return showResult('info', 'حدد مكان العمل أولاً', 'لم يُحدد مكان العمل بعد. حدده مرة واحدة ليبدأ تسجيل الحضور بالبصمة.',
+        { actions: '<button class="btn btn-primary" data-action="fp-go-workplace"><i class="fas fa-location-dot"></i> تحديد مكان العمل</button><button class="btn btn-outline" data-action="close-modal">لاحقاً</button>' });
+    }
+    return openRequest(null, { error: 'لم تحدد الإدارة مكان العمل بعد.' });
+  }
+  checking = true;
+  fpBusy(true);
   let pos;
   try { pos = await getPosition(); }
-  catch (e) { ctx.showLoader(false); return openRequest(null, { error: e.message }); }
-  ctx.showLoader(false);
+  catch (e) { checking = false; fpBusy(false); return openRequest(null, { error: e.message }); }
   const loc = C.locate(pos, workplace);
-  if (!loc.inside) return openRequest(Object.assign({}, pos, loc));
+  if (!loc.inside) { checking = false; fpBusy(false); return openRequest(Object.assign({}, pos, loc)); }
   try {
-    await DB.submitCheckin(me, { date: ctx.getLocalToday(), time: nowTime(), lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy, distance: loc.distance, inside: true });
-    ctx.toast(`تم تسجيل حضورك الساعة ${nowTime()} ✅`, 'success');
-  } catch (e) { ctx.toast(e.message, 'error'); }
+    const time = nowTime();
+    await DB.submitCheckin(me, { date: ctx.getLocalToday(), time, lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy, distance: loc.distance, inside: true });
+    showResult('ok', 'تم تسجيل حضورك', `سُجّل حضورك الساعة <b dir="ltr">${time}</b> من داخل ${ctx.esc(workplace.name || 'مكان العمل')}.`,
+      { meta: `<span><i class="fas fa-location-dot"></i> على بعد ${C.distanceText(loc.distance)}</span><span><i class="fas fa-bullseye"></i> دقة الموقع ${pos.accuracy} م</span>` });
+  } catch (e) { showResult('error', 'تعذر تسجيل الحضور', ctx.esc(e.message)); }
+  checking = false;
+  fpBusy(false);
 }
 
 /* ---------------- طلب من خارج المكان ---------------- */
 
 let requestPos = null;
-async function openRequest(pos, { error = '', reasonOnly = false } = {}) {
+function openRequest(pos, { error = '' } = {}) {
+  clearToast();
   const rec = todayRec();
-  if (rec && rec.status === 'Approved') return ctx.toast('حضورك مسجل اليوم بالفعل', 'success');
+  if (rec && rec.status === 'Approved') return checkIn();
   requestPos = pos;
-  const msg = $('ci-req-msg');
-  if (pos && pos.known) {
-    msg.className = 'ci-warn';
-    msg.innerHTML = `<i class="fas fa-location-crosshairs"></i> <b>أنت تطلب تسجيل الحضور من خارج مكان العمل</b>
-      (تبعد عنه حوالي ${C.distanceText(pos.distance)}).<br>سيتم إرسال طلب للمدير بموقعك الحالي للموافقة عليه.`;
-  } else if (error) {
-    msg.className = 'ci-warn';
-    msg.innerHTML = `<i class="fas fa-triangle-exclamation"></i> ${ctx.esc(error)}<br>يمكنك إرسال طلب حضور للمدير بدون موقع، مع ذكر السبب.`;
-  } else {
-    msg.className = 'ci-info';
-    msg.innerHTML = `<i class="fas fa-circle-info"></i> طلب تسجيل حضور من خارج مكان العمل (مأمورية، نشاط خارجي...). سيُرفق موقعك الحالي إن أمكن، ويُرسل للمدير للموافقة.`;
-  }
+  const known = !!(pos && pos.known);
+  const prev = rec && rec.status === 'Pending'
+    ? `<p class="fp-prev"><i class="fas fa-hourglass-half"></i> لديك طلب سابق اليوم (الساعة ${ctx.esc(rec.time)}) بانتظار موافقة الإدارة، ويمكنك تحديثه بموقعك الحالي.</p>` : '';
+  $('ci-req-msg').innerHTML = known
+    ? `أنت <b>خارج نطاق مكان العمل</b> وتبعد عنه حوالي <b>${C.distanceText(pos.distance)}</b>.<br>
+      يمكنك إرسال طلب تسجيل الحضور للإدارة بموقعك الحالي للموافقة عليه، ويصلك إشعار بالرد.${prev}`
+    : `${ctx.esc(error || 'تعذر تحديد موقعك.')}<br>يمكنك إرسال طلب تسجيل الحضور للإدارة بدون موقع للموافقة عليه، مع ذكر السبب.${prev}`;
   $('ci-req-note').value = rec && rec.note ? rec.note : '';
-  $('ci-req-note').placeholder = reasonOnly || !pos ? 'السبب (مطلوب): مثلاً مأمورية في ...' : 'السبب (اختياري)';
-  $('ci-req-note').dataset.required = reasonOnly || !(pos && pos.known) ? '1' : '';
+  $('ci-req-note').placeholder = known ? 'السبب (اختياري): مثلاً مأمورية في ...' : 'السبب (مطلوب): مثلاً مأمورية في ...';
+  $('ci-req-note').dataset.required = known ? '' : '1';
   ctx.openModal('checkin-modal');
-  if (reasonOnly && !pos) {
-    try { const p = await getPosition(); requestPos = Object.assign({}, p, C.locate(p, workplace)); }
-    catch (e) { /* الطلب يُرسل بدون موقع */ }
-  }
 }
 
 async function sendRequest() {
@@ -164,7 +197,8 @@ async function sendRequest() {
       lat: p ? +p.lat.toFixed(6) : null, lng: p ? +p.lng.toFixed(6) : null, accuracy: p ? p.accuracy : null, distance: p && p.known ? p.distance : null
     });
     ctx.closeModal('checkin-modal');
-    ctx.toast('تم إرسال طلب الحضور للمدير', 'success');
+    showResult('wait', 'تم إرسال طلبك للإدارة', 'طلب تسجيل حضورك بانتظار موافقة الإدارة، وسيصلك إشعار عند الرد.',
+      { meta: `<span><i class="fas fa-clock"></i> <b dir="ltr">${nowTime()}</b></span>${p && p.known ? `<span><i class="fas fa-location-dot"></i> على بعد ${C.distanceText(p.distance)} من مكان العمل</span>` : '<span><i class="fas fa-location-dot"></i> بدون موقع</span>'}` });
   } catch (e) { ctx.toast(e.message, 'error'); }
   ctx.showLoader(false);
 }
@@ -204,32 +238,33 @@ async function saveWorkplaceForm() {
 
 export function render() {
   if (!me || !ctx) return;
-  renderCard();
+  renderFp();
   renderView();
   renderWork();
   ctx.onBadge(pendingCheckins());
 }
 
-function renderCard() {
-  const card = $('checkin-card');
-  if (!card) return;
+/** زر البصمة في أعلى الصفحة يعرض حالة حضور اليوم */
+/** لوحة البصمة أعلى الرئيسية: لون الزر وسطر الحالة تحته */
+function renderFp() {
+  const panel = $('fp-panel');
+  if (!panel || checking) return;
   const rec = todayRec();
-  let state;
-  if (rec && rec.status === 'Approved') state = `<span class="ci-state ok"><i class="fas fa-circle-check"></i> حضورك مسجل اليوم الساعة ${ctx.esc(rec.time)}${rec.inside ? '' : ' (بموافقة المدير)'}</span>`;
-  else if (rec && rec.status === 'Pending') state = `<span class="ci-state wait"><i class="fas fa-hourglass-half"></i> طلب حضورك (${ctx.esc(rec.time)}) بانتظار موافقة المدير</span>`;
-  else if (rec && rec.status === 'Rejected') state = `<span class="ci-state no"><i class="fas fa-circle-xmark"></i> رفض المدير طلب حضورك اليوم</span>`;
-  else state = `<span class="ci-state">${C.validWorkplace(workplace) ? 'لم تسجّل حضورك اليوم' : 'لم يُحدد مكان العمل بعد'}</span>`;
-  const done = rec && rec.status === 'Approved';
-  card.innerHTML = `
-    <div class="ci-main">
-      <div class="ci-icon"><i class="fas fa-fingerprint"></i></div>
-      <div><b>حضوري اليوم</b><br>${state}</div>
-    </div>
-    <div class="ci-actions">
-      <button class="btn ${done ? 'btn-outline' : 'btn-success'}" data-action="ci-checkin" ${done ? 'disabled' : ''}><i class="fas fa-location-dot"></i> سجّل حضوري</button>
-      ${done ? '' : '<button class="btn btn-outline" data-action="ci-request"><i class="fas fa-paper-plane"></i> طلب حضور من خارج المكان</button>'}
-      <button class="icon-btn" data-action="ci-open" title="سجل الحضور" aria-label="سجل الحضور"><i class="fas fa-list"></i></button>
-    </div>`;
+  const ok = C.validWorkplace(workplace);
+  const st = rec ? rec.status : (ok ? 'none' : 'off');
+  panel.classList.remove('is-done', 'is-pending', 'is-rejected', 'is-off', 'is-ready', 'is-busy');
+  panel.classList.add({ Approved: 'is-done', Pending: 'is-pending', Rejected: 'is-rejected', none: 'is-ready', off: 'is-off' }[st]);
+  const time = rec ? `<b dir="ltr">${ctx.esc(rec.time)}</b>` : '';
+  const [title, sub] = {
+    Approved: ['حضورك مسجّل اليوم', `الساعة ${time} ${rec && rec.inside ? 'من داخل مقر العمل' : 'بموافقة الإدارة'}`],
+    Pending: ['طلبك بانتظار موافقة الإدارة', `أُرسل الساعة ${time} — يصلك إشعار عند الرد`],
+    Rejected: ['رُفض طلب حضورك اليوم', 'اضغط البصمة للمحاولة مرة أخرى'],
+    none: ['سجّل حضورك', 'اضغط البصمة وأنت داخل مقر العمل'],
+    off: isAdmin() ? ['البصمة غير مفعّلة', 'حدد مكان العمل أولاً من «حضور المدرسين»'] : ['سجّل حضورك', 'اضغط البصمة لإرسال طلب الحضور للإدارة']
+  }[st];
+  $('fp-status-title').textContent = title;
+  $('fp-status-sub').innerHTML = sub;
+  $('fp-btn').setAttribute('aria-label', `تسجيل الحضور بالبصمة: ${title}`);
 }
 
 function statusBadge(s) {
