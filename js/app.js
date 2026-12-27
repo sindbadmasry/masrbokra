@@ -1484,6 +1484,7 @@ function renderHome() {
     : `لا توجد أيام عمل محسوبة لك ${since} بعد`;
   if (navigator.onLine && !cacheOnly) home.lastSync = new Date();
   renderHeroSync();
+  fitHome();
 }
 
 /** سطر «آخر تحديث» على الواجهة، ويحل محل شريط الاتصال في الرئيسية */
@@ -1499,6 +1500,41 @@ function renderHeroSync() {
   const time = (home.lastSync || new Date()).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' });
   el.textContent = off ? `بدون إنترنت: يعمل من البيانات المحفوظة${pending}`
     : cacheOnly ? `جاري المزامنة...${pending}` : `آخر تحديث ${time}${pending}`;
+}
+
+/**
+ * تصغير البصمة (ثم مساحة الصورة) حتى يظهر كل الجزء السفلي حتى «بياناتي»
+ * فوق شريط القائمة بدون سحب للأعلى
+ */
+const FIT = { gauge: 128, art: 0, gaugeMin: 110, raf: 0 };
+function fitHome() {
+  cancelAnimationFrame(FIT.raf);
+  FIT.raf = requestAnimationFrame(() => {
+    const hero = $('home-hero'), gauge = $('fp-panel'), btn = $('my-info-btn');
+    if (!hero || !gauge || !btn || !document.body.classList.contains('home-hero') || $('view-home').classList.contains('hidden')) return;
+    ['--hx-art', '--hx-min'].forEach(v => hero.style.removeProperty(v));
+    hero.classList.remove('squeezed');
+    gauge.style.removeProperty('--fg-size');
+    const nav = document.querySelector('.bottom-nav');
+    const navTop = nav ? nav.getBoundingClientRect().top : innerHeight;
+    const limit = navTop > innerHeight / 2 ? navTop - 12 : innerHeight - 28;
+    const over = () => btn.getBoundingClientRect().bottom + scrollY - limit;
+    let o = over();
+    if (o <= 0) return;
+    // ١) البصمة حتى حجم مريح، ٢) ثم مساحة الصورة، ٣) ثم البصمة لأصغر حجم
+    const size = gauge.getBoundingClientRect().width;
+    const g = Math.max(Math.min(FIT.gauge, size), size - o);
+    gauge.style.setProperty('--fg-size', g + 'px');
+    if ((o = over()) <= 0) return;
+    const art = hero.querySelector('.hx-art').getBoundingClientRect().height;
+    hero.style.setProperty('--hx-min', '0px');
+    const a = Math.max(FIT.art, art - o);
+    hero.style.setProperty('--hx-art', a + 'px');
+    // مساحة الصورة صارت ضيقة: تُغمَّق أسفلها حتى لا تتداخل كتابتها مع الأزرار
+    hero.classList.toggle('squeezed', a < 130);
+    if ((o = over()) <= 0) return;
+    gauge.style.setProperty('--fg-size', Math.max(FIT.gaugeMin, g - o) + 'px');
+  });
 }
 
 /** علامات الساعة داخل البصمة */
@@ -1666,6 +1702,7 @@ function switchView(viewName) {
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === navView));
   document.body.classList.toggle('home-hero', viewName === 'home');
   window.scrollTo({ top: 0 });
+  if (viewName === 'home') fitHome();
   if (viewName === 'office') renderOffice();
 }
 
@@ -2002,6 +2039,11 @@ function init() {
   });
   applyThemeIcon();
   drawGaugeTicks();
+  addEventListener('resize', fitHome);
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(fitHome);
+    ['home-hero', 'fg-month', 'shared-home'].forEach(id => $(id) && ro.observe($(id)));
+  }
   try { applyAppearance(JSON.parse(localStorage.getItem(STORAGE.appearance) || '{}')); } catch (e) { applyAppearance({}); }
   renderProgramChips();
   const today = getLocalToday();
