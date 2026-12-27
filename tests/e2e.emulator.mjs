@@ -74,8 +74,15 @@ await A.click('[data-action="save-user"]');
 await A.waitForFunction(() => document.querySelectorAll('#table-admin-users tbody tr').length === 2, null, { timeout: 15000 }).catch(() => {});
 ok('إنشاء حساب مدرس بدون خروج المدير', (await A.locator('#table-admin-users tbody tr').count()) === 2 && (await A.textContent('#display-name')) === 'المدير');
 
-/* ---------- تسجيل الحضور (متصل) ---------- */
+/* ---------- الرئيسية: لوحة البصمة ---------- */
 await A.click('[data-view="home"]');
+ok('الرئيسية: واجهة بنفسجية وعليها أزرار حضور الأولاد والأداء اليومي', await A.isVisible('#home-hero') && await A.isVisible('.hx-tab[data-action="open-attendance"]') && await A.isVisible('.hx-tab[data-action="open-performance"]') && await A.evaluate(() => document.body.classList.contains('home-hero')));
+ok('البصمة في وسط الرئيسية وزر «بياناتي» تحتها', await A.isVisible('#fp-btn') && await A.isVisible('#my-info-btn'));
+ok('مؤشر حالة البصمة أعلى الواجهة', /البصمة غير مفعّلة|لم تسجّل/.test(await A.textContent('#hx-status-text')), await A.textContent('#hx-status-text'));
+ok('نموذج الحضور مخفي حتى الضغط على «حضور الأولاد»', !(await A.isVisible('#att-student-ids')));
+
+/* ---------- تسجيل الحضور (متصل) ---------- */
+await A.click('[data-action="open-attendance"]');
 await A.fill('#search-student-name', 'سار');
 await A.click('[data-action="pick-student"]');
 await A.fill('#att-student-ids', (await A.inputValue('#att-student-ids')) + ' 1');
@@ -83,7 +90,9 @@ await A.click('#prog-chips .chip >> nth=0');
 await A.click('[data-action="submit-attendance"]');
 await wait(1700);
 ok('حفظ الحضور على الخادم', /بنجاح/.test(await toastText(A)), await toastText(A));
+ok('نافذة حضور الأولاد تُغلق بعد الإرسال', !(await A.isVisible('#attendance-modal')));
 await A.click('[data-view="reports"]');
+ok('الواجهة البنفسجية للرئيسية فقط', !(await A.evaluate(() => document.body.classList.contains('home-hero'))) && !(await A.isVisible('#home-hero')));
 await wait(600);
 ok('التقرير يتحدث لحظياً', (await A.textContent('#visible-student-count')).includes('2'), await A.textContent('#visible-student-count'));
 
@@ -91,11 +100,14 @@ ok('التقرير يتحدث لحظياً', (await A.textContent('#visible-stud
 await A.ctx.setOffline(true);
 await A.evaluate(() => window.dispatchEvent(new Event('offline')));
 await A.click('[data-view="home"]');
+await A.click('[data-action="open-attendance"]');
 await A.fill('#att-student-ids', '3');
 await A.click('#prog-chips .chip >> nth=1');
 await A.click('[data-action="submit-attendance"]');
 await wait(1900);
 ok('بدون إنترنت: يحفظ على الجهاز', /على الجهاز/.test(await toastText(A)), await toastText(A));
+await A.click('[data-view="home"]');
+ok('سطر التحديث على الواجهة يوضح العمل بدون إنترنت', /بدون إنترنت/.test(await A.textContent('#hx-updated-text')), await A.textContent('#hx-updated-text'));
 ok('شريط حالة الاتصال يظهر العمليات المعلقة', /بانتظار الرفع/.test(await A.textContent('#offline-banner')), await A.textContent('#offline-banner'));
 await A.click('[data-view="reports"]'); await wait(500);
 ok('بدون إنترنت: البيانات المحلية تظهر في التقارير فوراً', (await A.textContent('#visible-student-count')).includes('3'), await A.textContent('#visible-student-count'));
@@ -138,6 +150,21 @@ await T.click('#my-info-btn');
 await T.waitForFunction(() => document.getElementById('tp-balance').textContent.trim() === '14', null, { timeout: 10000 }).catch(() => {});
 ok('رصيد المدرس = 15 - 1 عارضة', (await T.textContent('#tp-balance')).trim() === '14', await T.textContent('#tp-balance'));
 await T.keyboard.press('Escape');
+
+/* ---------- مظهر الرئيسية من الإعدادات ---------- */
+ok('الخلفية الافتراضية: تهنئة العام الجديد مع الزينة', (await T.getAttribute('#home-hero', 'data-bg')) === 'newyear' && await T.evaluate(() => document.getElementById('home-hero').classList.contains('festive')));
+await A.click('[data-view="admin"]');
+await A.click('[data-action="admin-tab"][data-tab="appearance"]');
+await A.click('.ap-opt[data-bg="purple"]');
+ok('المدير يغيّر الخلفية فتتغير عند المدرس لحظياً', await T.waitForFunction(() => document.getElementById('home-hero').dataset.bg === 'purple', null, { timeout: 10000 }).then(() => true, () => false));
+await A.uncheck('#ap-festive');
+ok('إخفاء الزينة يصل للمدرس', await T.waitForFunction(() => !document.getElementById('home-hero').classList.contains('festive'), null, { timeout: 10000 }).then(() => true, () => false));
+await A.setInputFiles('#ap-file', path.join(ROOT, 'img/greeting-2027.jpg'));
+ok('رفع صورة خلفية من الجهاز تظهر للمدرس', await T.waitForFunction(() => document.getElementById('home-hero').dataset.bg === 'custom' && /^url\("data:image\/jpeg/.test(document.getElementById('hx-bg').style.backgroundImage), null, { timeout: 15000 }).then(() => true, () => false));
+ok('الصورة المرفوعة تظهر في الإعدادات', await A.evaluate(() => document.getElementById('ap-custom-thumb').classList.contains('has') && document.querySelector('.ap-opt[data-bg="custom"]').classList.contains('active')));
+await A.click('.ap-opt[data-bg="newyear"]');
+await A.check('#ap-festive');
+await T.waitForFunction(() => document.getElementById('home-hero').dataset.bg === 'newyear', null, { timeout: 10000 }).catch(() => {});
 
 /* ---------- اختيارات الأداء اليومي (من تقارير الجمعية) ---------- */
 await A.click('[data-view="admin"]');

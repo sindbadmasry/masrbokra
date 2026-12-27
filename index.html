@@ -67,6 +67,7 @@
       <span class="user-avatar" id="avatar-initial">م</span>
       <span class="acct-who">
         <span style="min-width:0;">
+          <span class="acct-hello">أهلاً</span>
           <span id="display-name" style="display:block;">...</span>
           <span id="display-role" style="display:block; color: var(--text-muted);">...</span>
         </span>
@@ -90,87 +91,60 @@
   </div>
   <div id="offline-banner" class="offline-banner hidden"></div>
 
+  <!-- ===== الرئيسية: لوحة البصمة ===== -->
+  <section id="view-home" class="view home-dash">
+    <div class="hx" id="home-hero">
+      <div class="hx-bg" id="hx-bg" aria-hidden="true"></div>
+      <div class="hx-in">
+        <div class="hx-row">
+          <span class="hx-status st-off" id="hx-status"><i aria-hidden="true"></i><span id="hx-status-text">...</span></span>
+          <span class="hx-date"><i class="fas fa-calendar-day" aria-hidden="true"></i><span id="hx-date-text"></span></span>
+        </div>
+        <div class="hx-mid">
+          <div class="hx-art" aria-hidden="true"></div>
+          <!-- المطلوب تعديله (يظهر عند وجوده) -->
+          <div id="shared-home" class="hx-cards hidden"></div>
+        </div>
+        <div class="hx-updated"><i class="fas fa-rotate-right" aria-hidden="true"></i><span id="hx-updated-text"></span></div>
+        <div class="hx-tabs">
+          <button type="button" class="hx-tab" data-action="open-attendance"><i class="fas fa-children" aria-hidden="true"></i><span>حضور الأولاد</span></button>
+          <span class="hx-tab-gap" aria-hidden="true"></span>
+          <button type="button" class="hx-tab" data-action="open-performance"><i class="fas fa-clipboard-check" aria-hidden="true"></i><span>الأداء اليومي</span></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="hx-sheet">
+      <svg class="hx-bump" viewBox="0 0 240 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 60C58 60 66 3 120 3S182 60 240 60Z"/></svg>
+      <span class="hx-notch" aria-hidden="true"><img src="img/logo-mark.jpg" alt="" onerror="this.remove()"></span>
+      <div class="hx-deco" aria-hidden="true"></div>
+      <div class="hx-sheet-in">
+        <!-- البصمة: الطريقة الوحيدة لتسجيل حضور المدرس -->
+        <div class="fp-gauge is-off" id="fp-panel">
+          <svg class="fg-svg" viewBox="0 0 280 280" aria-hidden="true">
+            <defs>
+              <linearGradient id="fg-grad" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff4fa3"/><stop offset="1" stop-color="#7b2ff7"/></linearGradient>
+              <filter id="fg-shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#b0127a" flood-opacity=".16"/></filter>
+            </defs>
+            <circle class="fg-track" cx="140" cy="140" r="127"/>
+            <circle class="fg-arc" id="fg-arc" cx="140" cy="140" r="127" pathLength="100" stroke-dasharray="0 100"/>
+            <circle class="fg-face-bg" cx="140" cy="140" r="111" filter="url(#fg-shadow)"/>
+            <g class="fg-ticks" id="fg-ticks"></g>
+          </svg>
+          <button type="button" id="fp-btn" class="fg-face" data-action="ci-checkin" aria-describedby="fp-status">
+            <span class="fg-icon"><i class="fas fa-fingerprint" aria-hidden="true"></i><span class="fp-badge" aria-hidden="true"></span></span>
+            <span class="fp-status" id="fp-status" aria-live="polite"><b id="fp-status-title">تسجيل الحضور</b><span id="fp-status-sub">جاري التحميل...</span></span>
+          </button>
+        </div>
+        <p class="fg-month" id="fg-month" aria-live="polite"></p>
+        <button type="button" id="my-info-btn" class="hx-details" data-action="my-info"><i class="fas fa-id-card" aria-hidden="true"></i> بياناتي</button>
+      </div>
+    </div>
+  </section>
+
   <main class="container">
 
     <!-- ===== الرئيسية ===== -->
-    <section id="view-home" class="view">
-      <!-- تسجيل الحضور: زر البصمة الوحيد، في منتصف أعلى الصفحة -->
-      <div class="fp-panel is-off" id="fp-panel">
-        <button type="button" id="fp-btn" class="fp-btn" data-action="ci-checkin" aria-label="تسجيل الحضور بالبصمة" aria-describedby="fp-status">
-          <span class="fp-ring" aria-hidden="true"></span>
-          <i class="fas fa-fingerprint" aria-hidden="true"></i>
-          <span class="fp-badge" aria-hidden="true"></span>
-        </button>
-        <div class="fp-status" id="fp-status" aria-live="polite">
-          <b id="fp-status-title">تسجيل الحضور</b>
-          <span id="fp-status-sub">جاري التحميل...</span>
-        </div>
-      </div>
-
-      <div class="page-head">
-        <div>
-          <h2>حضور الطلاب</h2>
-          <p class="muted-note" id="home-subtitle">سجّل حضور الطلاب أو الأداء اليومي للبرامج</p>
-        </div>
-        <div class="quick-actions">
-          <button class="btn btn-warning" data-action="open-performance">
-            <i class="fas fa-clipboard-check"></i> الأداء اليومي
-          </button>
-          <button id="my-info-btn" class="btn btn-info hidden" data-action="my-info">
-            <i class="fas fa-id-card"></i> بياناتي
-          </button>
-        </div>
-      </div>
-
-      <div id="shared-home" class="hidden"></div>
-
-      <div class="card">
-        <div class="form-grid">
-        <div class="form-section sec-date">
-          <h4><span class="step-no">1</span> اليوم</h4>
-          <div class="input-group">
-            <label for="att-date">تاريخ الحضور</label>
-            <input type="date" id="att-date" class="input-field">
-          </div>
-        </div>
-
-        <div class="form-section sec-students">
-          <h4><span class="step-no">2</span> الطلاب <span id="ids-count" class="step-meta"></span></h4>
-          <div class="input-group" style="z-index: 105;">
-            <label for="search-student-name">ابحث بالاسم أو الكود، أو امسح الكارت</label>
-            <div class="input-row">
-              <input type="text" id="search-student-name" class="input-field" placeholder="🔍 اكتب اسم الطالب أو كوده..." autocomplete="off">
-              <button class="btn btn-primary qr-btn" data-action="open-scanner" aria-label="مسح كود QR" title="مسح كارت الطالب"><i class="fas fa-qrcode"></i></button>
-            </div>
-            <div id="search-student-dropdown" class="dropdown-list"></div>
-          </div>
-          <div class="input-group">
-            <label for="att-student-ids">أكواد الطلاب (جماعي)</label>
-            <textarea id="att-student-ids" class="input-field" rows="3" placeholder="أدخل الأكواد متبوعة بمسافة..."></textarea>
-          </div>
-        </div>
-
-        <div class="form-section sec-programs">
-          <h4><span class="step-no">3</span> البرامج <span id="prog-count" class="step-meta"></span></h4>
-          <div class="multi-select" id="prog-chips"></div>
-        </div>
-
-        <div class="form-section sec-teachers">
-          <h4><span class="step-no">4</span> المدرسون <span id="teacher-dropdown-label" class="step-meta"></span>
-            <span class="step-tools"><button type="button" class="link-btn" data-action="teachers-all">الكل</button><button type="button" class="link-btn" data-action="teachers-none">مسح</button></span></h4>
-          <p id="teacher-presence-note" class="muted-note hidden" style="margin:0 0 8px;"><i class="fas fa-fingerprint"></i> يُختار فقط المدرس الذي سُجّل حضوره في هذا اليوم (بزر البصمة أعلى الصفحة أو بموافقة الإدارة).</p>
-          <div class="teacher-grid" id="teacher-list-upward" role="listbox" aria-multiselectable="true" aria-label="المدرسون">
-            <div class="muted-note" style="text-align: center;">جاري التحميل...</div>
-          </div>
-        </div>
-        </div>
-
-        <button class="btn btn-success submit-wide" data-action="submit-attendance">
-          إرسال البيانات <i class="fas fa-paper-plane"></i>
-        </button>
-      </div>
-    </section>
-
     <!-- ===== التقارير ===== -->
     <section id="view-reports" class="view hidden">
       <div class="page-head">
@@ -422,7 +396,7 @@
       <div class="page-head">
         <div>
           <h2>الإعدادات</h2>
-          <p class="muted-note">الطلاب، المستخدمون، السجلات، اختيارات الأداء والنسخ الاحتياطي</p>
+          <p class="muted-note">الطلاب، المستخدمون، السجلات، اختيارات الأداء، المظهر والنسخ الاحتياطي</p>
         </div>
       </div>
       <div class="kpi-row" id="admin-kpis"></div>
@@ -432,6 +406,7 @@
         <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="records"><i class="fas fa-list-check"></i> السجلات</button>
         <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="activities"><i class="fas fa-list-check"></i> اختيارات الأداء</button>
         <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="work"><i class="fas fa-calendar-week"></i> نظام العمل</button>
+        <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="appearance"><i class="fas fa-palette"></i> المظهر</button>
         <button class="sub-tab-btn admin-tab" data-action="admin-tab" data-tab="backup"><i class="fas fa-database"></i> النسخ</button>
       </div>
 
@@ -514,6 +489,37 @@
 
       <div id="admin-view-work" class="admin-view hidden"><div id="work-root"></div></div>
 
+      <div id="admin-view-appearance" class="admin-view hidden">
+        <div class="card">
+          <div class="card-title"><i class="fas fa-palette"></i> خلفية الرئيسية</div>
+          <p class="muted-note" style="margin-top:0;">تظهر لكل المستخدمين أعلى الرئيسية خلف البصمة. اختر خلفية جاهزة أو ارفع صورة من جهازك.</p>
+          <div class="ap-grid" id="ap-grid" role="radiogroup" aria-label="خلفية الرئيسية">
+            <button type="button" class="ap-opt" data-action="ap-bg" data-bg="newyear" role="radio" aria-checked="false"><span class="ap-thumb newyear"></span><b>تهنئة العام الجديد</b></button>
+            <button type="button" class="ap-opt" data-action="ap-bg" data-bg="purple" role="radio" aria-checked="false"><span class="ap-thumb purple"></span><b>بنفسجي</b></button>
+            <button type="button" class="ap-opt" data-action="ap-bg" data-bg="custom" role="radio" aria-checked="false"><span class="ap-thumb custom" id="ap-custom-thumb"><i class="fas fa-image"></i></span><b>صورة من جهازك</b></button>
+          </div>
+          <div class="ap-actions">
+            <button type="button" class="btn btn-primary" data-action="ap-upload"><i class="fas fa-upload"></i> رفع صورة للخلفية</button>
+            <label class="ap-switch"><input type="checkbox" id="ap-festive"> <span>زينة العام الجديد على الرئيسية</span></label>
+          </div>
+          <p class="muted-note">تُصغَّر الصورة تلقائياً. الأنسب صورة عرضية والجزء المهم منها في المنتصف؛ يُغمَّق أعلاها وأسفلها قليلاً لتظهر الكتابة فوقها.</p>
+          <input type="file" id="ap-file" accept="image/jpeg,image/png,image/webp" class="hidden">
+        </div>
+        <div class="card">
+          <div class="card-title"><i class="fas fa-gift"></i> بطاقة تهنئة العام الجديد</div>
+          <div class="ap-greet">
+            <img src="img/greeting-2027.jpg" alt="بطاقة تهنئة من جمعية مصر بكرة للتنمية بالعام الجديد 2027" loading="lazy">
+            <div>
+              <p class="muted-note" style="margin-top:0;">بطاقة جاهزة بنفس ألوان الواجهة لنشرها على واتساب وصفحة الجمعية.</p>
+              <div class="ap-greet-btns">
+                <a class="btn btn-success" href="img/greeting-2027.jpg" download="تهنئة-مصر-بكرة-2027.jpg"><i class="fas fa-download"></i> تحميل البطاقة</a>
+                <button type="button" class="btn btn-outline" data-action="ap-share"><i class="fas fa-share-nodes"></i> مشاركة</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div id="admin-view-backup" class="admin-view hidden">
         <div class="card">
           <div class="card-title"><i class="fas fa-database"></i> النسخ الاحتياطي</div>
@@ -556,6 +562,58 @@
 </div>
 
 <!-- ============ النوافذ ============ -->
+<div class="modal" id="attendance-modal" role="dialog" aria-modal="true" aria-labelledby="att-title">
+  <div class="modal-content att-sheet">
+    <button class="close-modal" data-action="close-modal" aria-label="إغلاق"><i class="fas fa-times"></i></button>
+    <h3 id="att-title"><i class="fas fa-children"></i> حضور الأولاد</h3>
+    <div class="att-form">
+        <div class="form-grid">
+        <div class="form-section sec-date">
+          <h4><span class="step-no">1</span> اليوم</h4>
+          <div class="input-group">
+            <label for="att-date">تاريخ الحضور</label>
+            <input type="date" id="att-date" class="input-field">
+          </div>
+        </div>
+
+        <div class="form-section sec-students">
+          <h4><span class="step-no">2</span> الطلاب <span id="ids-count" class="step-meta"></span></h4>
+          <div class="input-group" style="z-index: 105;">
+            <label for="search-student-name">ابحث بالاسم أو الكود، أو امسح الكارت</label>
+            <div class="input-row">
+              <input type="text" id="search-student-name" class="input-field" placeholder="🔍 اكتب اسم الطالب أو كوده..." autocomplete="off">
+              <button class="btn btn-primary qr-btn" data-action="open-scanner" aria-label="مسح كود QR" title="مسح كارت الطالب"><i class="fas fa-qrcode"></i></button>
+            </div>
+            <div id="search-student-dropdown" class="dropdown-list"></div>
+          </div>
+          <div class="input-group">
+            <label for="att-student-ids">أكواد الطلاب (جماعي)</label>
+            <textarea id="att-student-ids" class="input-field" rows="3" placeholder="أدخل الأكواد متبوعة بمسافة..."></textarea>
+          </div>
+        </div>
+
+        <div class="form-section sec-programs">
+          <h4><span class="step-no">3</span> البرامج <span id="prog-count" class="step-meta"></span></h4>
+          <div class="multi-select" id="prog-chips"></div>
+        </div>
+
+        <div class="form-section sec-teachers">
+          <h4><span class="step-no">4</span> المدرسون <span id="teacher-dropdown-label" class="step-meta"></span>
+            <span class="step-tools"><button type="button" class="link-btn" data-action="teachers-all">الكل</button><button type="button" class="link-btn" data-action="teachers-none">مسح</button></span></h4>
+          <p id="teacher-presence-note" class="muted-note hidden" style="margin:0 0 8px;"><i class="fas fa-fingerprint"></i> يُختار فقط المدرس الذي سُجّل حضوره في هذا اليوم (بزر البصمة في الرئيسية أو بموافقة الإدارة).</p>
+          <div class="teacher-grid" id="teacher-list-upward" role="listbox" aria-multiselectable="true" aria-label="المدرسون">
+            <div class="muted-note" style="text-align: center;">جاري التحميل...</div>
+          </div>
+        </div>
+        </div>
+
+        <button class="btn btn-success submit-wide" data-action="submit-attendance">
+          إرسال البيانات <i class="fas fa-paper-plane"></i>
+        </button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="performance-modal" role="dialog" aria-modal="true" aria-labelledby="perf-title">
   <div class="modal-content pf-modal">
     <button class="close-modal" data-action="close-modal" aria-label="إغلاق"><i class="fas fa-times"></i></button>

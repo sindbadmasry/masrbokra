@@ -285,6 +285,14 @@ export function saveWorkplace(me, w) {
   return write(() => setDoc(doc(db, 'meta', 'workplace'), Object.assign({}, w, { updatedBy: me.uid, updatedByName: me.name || '', updatedAt: serverTimestamp() }), { merge: true }), 'saveWorkplace', 8000);
 }
 
+/* مظهر الرئيسية: خلفية لوحة البصمة { homeBg: newyear | purple | custom, homeBgData, festive } */
+export function watchAppearance(fn, e) {
+  return onSnapshot(doc(db, 'meta', 'appearance'), (snap) => fn(snap.exists() ? snap.data() : null), (err) => e && e(translateError(err)));
+}
+export function saveAppearance(me, a) {
+  return write(() => setDoc(doc(db, 'meta', 'appearance'), Object.assign({}, a, { updatedBy: me.uid, updatedByName: me.name || '', updatedAt: serverTimestamp() }), { merge: true }), 'saveAppearance', 12000);
+}
+
 /* تقويم الجمعية: عطلات وأيام عمل إضافية (اجتماع، حفل...) بمن المطلوب فيها */
 export const watchCalendar = (fn, e) => watch(collection(db, 'calendar'), fn, e);
 export function saveCalendarDay(me, c) {

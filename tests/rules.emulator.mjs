@@ -351,6 +351,17 @@ await t('إرجاع الدخول الأصلي', async () => {
     await assertFails(setDoc(doc(teacher, "calendar/c2"), { date: today, type: "holiday", title: "x" }));
     await assertFails(setDoc(doc(admin, "calendar/c3"), { date: today, type: "party", title: "x" }));
   });
+  await t('المدير يغيّر خلفية الرئيسية، والمدرس يقرؤها ولا يغيّرها', async () => {
+    await assertSucceeds(setDoc(doc(admin, 'meta/appearance'), { homeBg: 'custom', homeBgData: 'data:image/jpeg;base64,AAAA', festive: true }));
+    await assertSucceeds(setDoc(doc(admin, 'meta/appearance'), { homeBg: 'purple' }, { merge: true }));
+    await assertSucceeds(getDoc(doc(teacher, 'meta/appearance')));
+    await assertFails(setDoc(doc(teacher, 'meta/appearance'), { homeBg: 'newyear' }, { merge: true }));
+  });
+  await t('خلفية بقيمة غير معروفة أو زينة بغير نعم/لا مرفوضة', async () => {
+    await assertFails(setDoc(doc(admin, 'meta/appearance'), { homeBg: 'red' }, { merge: true }));
+    await assertFails(setDoc(doc(admin, 'meta/appearance'), { festive: 'yes' }, { merge: true }));
+    await assertFails(getDoc(doc(stranger, 'meta/appearance')));
+  });
   await t("مواعيد الفترات مع مكان العمل (دمج)", () => assertSucceeds(setDoc(doc(admin, "meta/workplace"), { shifts: { morning: { start: "09:00", end: "14:00" } } }, { merge: true })));
   await t('غير المسجل لا يسجل حضوراً', () => assertFails(setDoc(doc(anon, `checkins/t1_${today}`), rec({ status: 'Pending', inside: false }))));
 }

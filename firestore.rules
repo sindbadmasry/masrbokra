@@ -108,6 +108,16 @@ service cloud.firestore {
         && request.resource.data.cosLat is number && request.resource.data.cosLat > 0 && request.resource.data.cosLat <= 1;
     }
 
+    // مظهر الرئيسية: خلفية لوحة البصمة يختارها المدير أو يرفع صورة (مضغوطة) ويقرؤها الأعضاء
+    match /meta/appearance {
+      allow read: if isMember();
+      allow write: if isAdmin()
+        && request.resource.data.get('homeBg', 'newyear') in ['newyear', 'purple', 'custom']
+        && request.resource.data.get('homeBgData', '') is string
+        && request.resource.data.get('homeBgData', '').size() < 1000000
+        && request.resource.data.get('festive', true) is bool;
+    }
+
     // تقويم الجمعية: عطلات وأيام عمل إضافية
     match /calendar/{id} {
       allow read: if isMember();

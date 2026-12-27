@@ -244,8 +244,7 @@ export function render() {
   ctx.onBadge(pendingCheckins());
 }
 
-/** زر البصمة في أعلى الصفحة يعرض حالة حضور اليوم */
-/** لوحة البصمة أعلى الرئيسية: لون الزر وسطر الحالة تحته */
+/** البصمة في وسط الرئيسية: لونها ونصها حسب حضور اليوم، ومؤشر الحالة أعلى الواجهة */
 function renderFp() {
   const panel = $('fp-panel');
   if (!panel || checking) return;
@@ -254,17 +253,27 @@ function renderFp() {
   const st = rec ? rec.status : (ok ? 'none' : 'off');
   panel.classList.remove('is-done', 'is-pending', 'is-rejected', 'is-off', 'is-ready', 'is-busy');
   panel.classList.add({ Approved: 'is-done', Pending: 'is-pending', Rejected: 'is-rejected', none: 'is-ready', off: 'is-off' }[st]);
-  const time = rec ? `<b dir="ltr">${ctx.esc(rec.time)}</b>` : '';
+  const time = rec ? `<b dir="ltr">${ctx.esc(rec.time || '')}</b>` : '';
+  const adminOff = st === 'off' && isAdmin();
   const [title, sub] = {
-    Approved: ['حضورك مسجّل اليوم', `الساعة ${time} ${rec && rec.inside ? 'من داخل مقر العمل' : 'بموافقة الإدارة'}`],
-    Pending: ['طلبك بانتظار موافقة الإدارة', `أُرسل الساعة ${time} — يصلك إشعار عند الرد`],
-    Rejected: ['رُفض طلب حضورك اليوم', 'اضغط البصمة للمحاولة مرة أخرى'],
-    none: ['سجّل حضورك', 'اضغط البصمة وأنت داخل مقر العمل'],
-    off: isAdmin() ? ['البصمة غير مفعّلة', 'حدد مكان العمل أولاً من «حضور المدرسين»'] : ['سجّل حضورك', 'اضغط البصمة لإرسال طلب الحضور للإدارة']
+    Approved: ['حضورك مسجّل', `الساعة ${time}${rec && !rec.inside ? ' بموافقة الإدارة' : ''}`],
+    Pending: ['بانتظار الموافقة', `أُرسل الساعة ${time}`],
+    Rejected: ['رُفض طلب اليوم', 'اضغط للمحاولة مجدداً'],
+    none: ['سجّل حضورك', 'اضغط البصمة داخل مقر العمل'],
+    off: adminOff ? ['البصمة غير مفعّلة', 'حدد مكان العمل أولاً'] : ['سجّل حضورك', 'اضغط البصمة لإرسال طلبك']
   }[st];
   $('fp-status-title').textContent = title;
   $('fp-status-sub').innerHTML = sub;
   $('fp-btn').setAttribute('aria-label', `تسجيل الحضور بالبصمة: ${title}`);
+  const pill = $('hx-status');
+  if (pill) {
+    const [cls, text] = {
+      Approved: ['done', 'حاضر اليوم'], Pending: ['pending', 'حضورك بانتظار الموافقة'], Rejected: ['rejected', 'رُفض طلب حضورك'],
+      none: ['none', 'لم تسجّل حضورك بعد'], off: adminOff ? ['off', 'البصمة غير مفعّلة'] : ['none', 'لم تسجّل حضورك بعد']
+    }[st];
+    pill.className = 'hx-status st-' + cls;
+    $('hx-status-text').textContent = text;
+  }
 }
 
 function statusBadge(s) {

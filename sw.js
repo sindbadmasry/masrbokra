@@ -1,5 +1,5 @@
 // غيّر رقم الإصدار عند أي تحديث للملفات ليتم مسح الكاش القديم
-const CACHE_NAME = 'masrbokra-v9.20';
+const CACHE_NAME = 'masrbokra-v9.21';
 const RUNTIME_CACHE = 'masrbokra-runtime-v1';
 
 // ملفات التطبيق الأساسية ليعمل بدون إنترنت
@@ -27,6 +27,9 @@ const APP_SHELL = [
   './js/perflogic.js',
   './js/perflibrary.js',
   './images/doc-logo.png',
+  './img/home-newyear.jpg',
+  './img/home-newyear-wide.jpg',
+  './img/logo-mark.jpg',
   './js/firebase-config.js',
   './js/vendor/firebase.js',
   './manifest.json',

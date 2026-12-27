@@ -30,7 +30,8 @@ const PROGRAMS_LIST = [
 const STORAGE = {
   theme: 'mb_theme',
   lastProgs: 'mb_last_programs',
-  lastTeachers: 'mb_last_teachers'
+  lastTeachers: 'mb_last_teachers',
+  appearance: 'mb_appearance'
 };
 
 const ALL_TIME_START = '2013-01-01';
@@ -176,6 +177,7 @@ function updateOfflineBanner() {
   if (pendingCount) parts.push(`${pendingCount} عملية بانتظار الرفع`);
   banner.textContent = parts.join(' • ');
   banner.classList.toggle('hidden', parts.length === 0);
+  renderHeroSync();
 }
 
 /* ================= الدخول والجلسة ================= */
@@ -231,6 +233,7 @@ async function checkSetupLink() {
 }
 
 function showLogin() {
+  document.body.classList.remove('home-hero');
   $('app-content').style.display = 'none';
   $('login-screen').style.display = 'flex';
   showLoader(false);
@@ -273,12 +276,10 @@ function applyRoleUI() {
   $('acct-avatar').textContent = $('avatar-initial').textContent;
   $('acct-name').textContent = $('display-name').textContent;
   $('acct-role').textContent = $('display-role').textContent;
-  $('acct-myinfo').classList.toggle('hidden', isAdmin());
   $('tab-btn-general').classList.toggle('hidden', !canViewReport());
   $('tab-btn-programs').classList.toggle('hidden', !canViewReport());
   $('nav-admin').classList.toggle('hidden', !isAdmin());
   document.querySelectorAll('.admin-only').forEach(el => el.classList.toggle('hidden', !isAdmin()));
-  $('my-info-btn').classList.toggle('hidden', isAdmin());
   $('admin-leave-btn').classList.toggle('hidden', !isAdmin());
   $('teacher-leave-btn').classList.toggle('hidden', isAdmin());
   $('admin-pending-badge').classList.toggle('hidden', !isAdmin());
@@ -288,6 +289,7 @@ function applyRoleUI() {
 function startApp() {
   $('login-screen').style.display = 'none';
   $('app-content').style.display = 'block';
+  document.body.classList.toggle('home-hero', !$('view-home').classList.contains('hidden'));
   applyRoleUI();
   stopSubscriptions();
   showLoader(true);
@@ -298,6 +300,7 @@ function startApp() {
   unsubs.push(DB.watchLeaves(currentUser, rows => { raw.leaves = rows; checkLeaveNotifications(rows); scheduleRecompute(); }, onErr));
   knownShared = null;
   unsubs.push(DB.watchShared(currentUser, onSharedList, (m) => console.warn('shared', m)));
+  unsubs.push(DB.watchAppearance(onAppearance, (m) => console.warn('appearance', m)));
   fetchDashboard();
   startOffice(currentUser);
   startCheckin(currentUser);
@@ -361,41 +364,50 @@ function notifyShareDone(rows) {
 }
 
 const SH_STATE = { done: ['أنهى', 'fa-circle-check'], edited: ['يعدّل', 'fa-pen'], none: ['لم يبدأ', 'fa-circle'] };
-function sharedProgressHTML(r) {
-  const p = sharedProgress(r, sharedTeachers(r));
-  if (!p.total) return '';
-  const pct = Math.round(p.done / p.total * 100);
-  return `<div class="sh-progress${p.allDone ? ' all' : ''}">
-    <div class="sh-prog-head"><b>${p.allDone ? '<i class="fas fa-check-double"></i> كل المدرسين أنهوا تعديلاتهم' : `أنهى ${p.done} من ${p.total}`}</b>
-      <small>${p.edited ? `${p.edited} يعدّل · ` : ''}${p.none ? `${p.none} لم يبدأ` : ''}</small></div>
-    <div class="sh-bar"><span style="width:${pct}%"></span></div>
-    <div class="sh-people">${p.list.map(x => `<span class="sh-person ${x.state}" title="${SH_STATE[x.state][0]}${x.at ? ' ' + esc(sharedWhen(x.at)) : ''}"><i class="fas ${SH_STATE[x.state][1]}"></i> ${esc(x.name)}</span>`).join('')}</div>
-  </div>`;
-}
-
+/* ٥: «المطلوب تعديله» بطاقات على واجهة الرئيسية (تظهر فقط عند وجود نسخ مثبتة) */
 function renderSharedHome() {
   const box = $('shared-home');
   if (!box) return;
   box.classList.toggle('hidden', !sharedRows.length);
+  box.classList.toggle('multi', sharedRows.length > 1);
   if (!sharedRows.length) { box.innerHTML = ''; return; }
   const me = currentUser && currentUser.uid;
-  box.innerHTML = `<div class="card sh-card">
-    <div class="sh-head"><i class="fas fa-thumbtack"></i><div><b>مطلوب تعديلها</b><small>${isAdmin() ? 'تابع من أنهى تعديلاته من المدرسين، ثم افتح النسخة واضغط «إنهاء التعديل»' : 'ثبّتها المدير لتضيف وتعدّل فيها؛ تُحفظ تعديلاتك تلقائياً، وعند الانتهاء اضغط «أنهيت تعديلاتي»'}</small></div><span class="count-pill">${sharedRows.length}</span></div>
-    <div class="sh-list">${sharedRows.map(r => {
-      const mine = !!(r.done && r.done[me]);
-      return `<div class="sh-entry">
-      <button type="button" class="sh-item" data-action="open-shared" data-id="${esc(r._id)}">
-        <i class="fas ${r.kind === 'report' ? (r.reportType === 'program' ? 'fa-layer-group' : 'fa-file-contract') : 'fa-file-lines'} sh-ic ${r.kind}"></i>
-        <span class="sh-text"><b>${esc(r.title || 'مستند')}</b>
-          <small>${r.subtitle ? `${esc(r.subtitle)} · ` : ''}ثبّته ${esc(r.createdByName || 'المدير')}${isAdmin() ? ` · <span class="sh-aud"><i class="fas fa-user-check"></i> ${esc(audienceText(r.audience))}</span>` : ''}${r.editors && r.editors.length ? ` · آخر تعديل: ${esc(r.updatedByName || '')} ${esc(sharedWhen(r.updatedAt))}` : ''}</small></span>
-        <span class="sh-go">فتح للتعديل <i class="fas fa-arrow-left"></i></span>
-      </button>
-      ${isAdmin() ? sharedProgressHTML(r) : `<div class="sh-mine">${mine
-        ? `<span class="sh-done-note"><i class="fas fa-circle-check"></i> أبلغت المدير أنك أنهيت تعديلاتك ${esc(sharedWhen(r.done[me].at))}</span><button type="button" class="btn btn-sm btn-outline" data-action="shared-done" data-id="${esc(r._id)}" data-done="0">تراجع</button>`
-        : `<button type="button" class="btn btn-sm btn-success" data-action="shared-done" data-id="${esc(r._id)}" data-done="1"><i class="fas fa-check"></i> أنهيت تعديلاتي</button>`}</div>`}
-    </div>`;
-    }).join('')}</div>
-  </div>`;
+  const n = sharedRows.length;
+  box.innerHTML = sharedRows.map((r, i) => {
+    const mine = !!(r.done && r.done[me]);
+    const icon = r.kind === 'report' ? (r.reportType === 'program' ? 'fa-layer-group' : 'fa-file-contract') : 'fa-file-pen';
+    const of = n > 1 ? ` (${i + 1} من ${n})` : '';
+    const open = (label, sub, go) => `<button type="button" class="sh-item" data-action="open-shared" data-id="${esc(r._id)}" title="${esc(r.title || '')}">
+        <span class="hx-card-ic ${r.kind === 'report' ? 'report' : ''}"><i class="fas ${icon}"></i></span>
+        <span class="hx-card-tx"><small>${label}</small><b>${esc(r.title || 'مستند')}</b><em>${esc(sub)}</em></span>
+        ${go ? '<span class="hx-card-go" aria-hidden="true"><i class="fas fa-chevron-left"></i></span>' : ''}
+      </button>`;
+    if (isAdmin()) {
+      const sub = `لـ ${audienceText(r.audience)}${r.editors && r.editors.length ? ` · آخر تعديل: ${r.updatedByName || ''} ${sharedWhen(r.updatedAt)}` : ''}`;
+      const prog = heroProgressHTML(r);
+      return `<div class="hx-card">${open('مثبّت للتعديل' + of, sub, true)}${prog ? `<div class="hx-card-foot">${prog}</div>` : ''}</div>`;
+    }
+    // المدرس: البطاقة تفتح النسخة، وزر «أنهيت» يبلغ المدير بالانتهاء
+    const label = mine ? `<i class="fas fa-circle-check"></i> أبلغت المدير بالانتهاء ${esc(sharedWhen(r.done[me].at))}` : 'مطلوب منك تعديله' + of;
+    const sub = `${r.subtitle ? `${r.subtitle} · ` : ''}ثبّته ${r.createdByName || 'المدير'}${r.editors && r.editors.length ? ` · آخر تعديل ${sharedWhen(r.updatedAt)}` : ''}`;
+    const btn = mine
+      ? `<button type="button" class="hx-pill-btn ghost" data-action="shared-done" data-id="${esc(r._id)}" data-done="0" title="تراجع عن إبلاغ المدير">تراجع</button>`
+      : `<button type="button" class="hx-pill-btn" data-action="shared-done" data-id="${esc(r._id)}" data-done="1" title="إبلاغ المدير بأنك أنهيت تعديلاتك"><i class="fas fa-check"></i> أنهيت</button>`;
+    return `<div class="hx-card row${mine ? ' done' : ''}">${open(label, sub, false)}${btn}</div>`;
+  }).join('');
+}
+
+/** متابعة المدير لمن أنهى تعديلاته: سطر مختصر يفتح أسماء المدرسين */
+function heroProgressHTML(r) {
+  const p = sharedProgress(r, sharedTeachers(r));
+  if (!p.total) return '';
+  const pct = Math.round(p.done / p.total * 100);
+  return `<details class="hx-prog${p.allDone ? ' all' : ''}">
+    <summary><b>${p.allDone ? '<i class="fas fa-check-double"></i> الكل أنهى' : `أنهى ${p.done} من ${p.total}`}</b>
+      <span class="sh-bar"><span style="width:${pct}%"></span></span>
+      <small>الأسماء <i class="fas fa-chevron-down"></i></small></summary>
+    <div class="sh-people">${p.list.map(x => `<span class="sh-person ${x.state}" title="${SH_STATE[x.state][0]}${x.at ? ' ' + esc(sharedWhen(x.at)) : ''}"><i class="fas ${SH_STATE[x.state][1]}"></i> ${esc(x.name)}</span>`).join('')}</div>
+  </details>`;
 }
 
 async function markSharedDone(el) {
@@ -477,6 +489,7 @@ function stopSubscriptions() {
   unsubs = []; rangeUnsubs = [];
   stopOffice();
   stopCheckin();
+  stopHomeMonth();
   if (presence.unsub) presence.unsub();
   presence = { date: null, uids: new Set(), ready: false, unsub: null };
 }
@@ -511,6 +524,7 @@ function recompute() {
     start, end, me: currentUser, today: getLocalToday()
   });
   dashboardData = { status: 'success', data };
+  renderHome();
   populateTeacherLists();
   populatePrograms();
   renderUI(data);
@@ -925,6 +939,7 @@ async function submitAttendance() {
     afterSubmit(result, `تم إرسال كشف الحضور بنجاح (${ids.length} طالب)`);
     $('att-student-ids').value = '';
     updateIdsCount();
+    closeModal('attendance-modal');
   } catch (e) {
     toast(e.message || 'حدث خطأ أثناء حفظ البيانات.', 'error');
   }
@@ -1418,6 +1433,217 @@ function renderTeacherSheet(filter = 'all') {
   $('tp-late').classList.add('hidden');
 }
 
+/* ================= الرئيسية: لوحة البصمة ================= */
+
+// حضور الشهر الحالي للحلقة حول البصمة (مستقل عن فترة التقارير)
+const home = { month: '', attendance: [], unsub: null, lastSync: null };
+
+function watchHomeMonth() {
+  const today = getLocalToday();
+  const month = today.slice(0, 7);
+  if (home.month === month && home.unsub) return;
+  if (home.unsub) home.unsub();
+  home.month = month;
+  home.attendance = [];
+  home.unsub = DB.watchAttendance(month + '-01', month + '-31', (rows) => { home.attendance = rows; scheduleRecompute(); }, (m) => console.warn('home month', m));
+}
+
+function stopHomeMonth() {
+  if (home.unsub) home.unsub();
+  home.unsub = null; home.month = '';
+}
+
+function renderHome() {
+  if (!currentUser || !$('fg-month')) return;
+  const today = getLocalToday();
+  if (home.month !== today.slice(0, 7)) watchHomeMonth();
+  const day = new Date(today + 'T00:00:00');
+  $('hx-date-text').textContent = day.toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' });
+  const me = (raw.users || []).find(u => u.uid === currentUser.uid) || currentUser;
+  const ciStart = (currentWorkplace() || {}).startDate || null;
+  // المدير لا يُسجَّل في كشوف الحضور، فحضوره يُحسب من بدء البصمة فقط
+  let start = home.month + '-01';
+  if (isAdmin()) start = !ciStart ? today : ciStart > start ? ciStart : start;
+  const d = buildDashboard({
+    students: [], users: [me], activities: [], performance: [], leaves: raw.leaves, attendance: home.attendance,
+    checkins: raw.checkins || [], checkinStart: ciStart,
+    calendar: currentCalendar(), shifts: currentShifts(),
+    start, end: today, me: currentUser, today
+  });
+  const t = d.teachersReport.find(x => x.uid === currentUser.uid) || {};
+  const present = t.presentDays || 0, absent = t.absentDays || 0, leave = t.leaveDays || 0;
+  const total = present + absent;
+  const pct = total ? Math.round(present / total * 100) : 0;
+  const arc = $('fg-arc');
+  arc.setAttribute('stroke-dasharray', `${pct} 100`);
+  arc.style.opacity = pct ? 1 : 0;
+  const month = day.toLocaleDateString('ar-EG-u-nu-latn', { month: 'long' });
+  const since = start.endsWith('-01') ? `في ${month}` : `منذ ${new Date(start + 'T00:00:00').toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' })}`;
+  $('fg-month').innerHTML = total || leave
+    ? `حضورك ${since}: <span class="pct">${pct}%</span> · حاضر <b>${present}</b> · غائب <b>${absent}</b>${leave ? ` · إجازة <b>${leave}</b>` : ''}`
+    : `لا توجد أيام عمل محسوبة لك ${since} بعد`;
+  if (navigator.onLine && !cacheOnly) home.lastSync = new Date();
+  renderHeroSync();
+}
+
+/** سطر «آخر تحديث» على الواجهة، ويحل محل شريط الاتصال في الرئيسية */
+function renderHeroSync() {
+  const el = $('hx-updated-text');
+  if (!el) return;
+  const box = el.parentElement;
+  const off = !navigator.onLine;
+  const pending = pendingCount ? ` · ${pendingCount} عملية بانتظار الرفع` : '';
+  box.classList.toggle('offline', off || !!pendingCount);
+  box.classList.toggle('syncing', !off && cacheOnly);
+  box.querySelector('i').className = 'fas ' + (off ? 'fa-triangle-exclamation' : 'fa-rotate-right');
+  const time = (home.lastSync || new Date()).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' });
+  el.textContent = off ? `بدون إنترنت: يعمل من البيانات المحفوظة${pending}`
+    : cacheOnly ? `جاري المزامنة...${pending}` : `آخر تحديث ${time}${pending}`;
+}
+
+/** علامات الساعة داخل البصمة */
+function drawGaugeTicks() {
+  const g = $('fg-ticks');
+  if (!g || g.childElementCount) return;
+  let h = '';
+  for (let i = 0; i < 60; i++) {
+    const a = i * Math.PI / 30, major = i % 5 === 0, r1 = major ? 95 : 99, r2 = 104;
+    const x = (r) => (140 + r * Math.sin(a)).toFixed(1), y = (r) => (140 - r * Math.cos(a)).toFixed(1);
+    h += `<line${major ? ' class="major"' : ''} x1="${x(r1)}" y1="${y(r1)}" x2="${x(r2)}" y2="${y(r2)}"/>`;
+  }
+  g.innerHTML = h;
+}
+
+/* ---------- إعدادات المظهر (المدير) ---------- */
+
+function renderAppearanceAdmin() {
+  const grid = $('ap-grid');
+  if (!grid) return;
+  const has = IMG_DATA.test(appearance.homeBgData || '');
+  let cur = HOME_BGS.includes(appearance.homeBg) ? appearance.homeBg : 'newyear';
+  if (cur === 'custom' && !has) cur = 'newyear';
+  grid.querySelectorAll('.ap-opt').forEach(b => { const on = b.dataset.bg === cur; b.classList.toggle('active', on); b.setAttribute('aria-checked', String(on)); });
+  const thumb = $('ap-custom-thumb');
+  thumb.style.backgroundImage = has ? `url("${appearance.homeBgData}")` : '';
+  thumb.classList.toggle('has', has);
+  $('ap-festive').checked = appearance.festive !== false;
+}
+
+async function saveAppearanceSetting(patch, msg) {
+  showLoader(true);
+  try { afterSubmit(await DB.saveAppearance(currentUser, patch), msg); }
+  catch (e) { toast(e.message || 'تعذر حفظ المظهر', 'error'); renderAppearanceAdmin(); }
+  showLoader(false);
+}
+
+function chooseHomeBg(bg) {
+  if (bg === 'custom' && !IMG_DATA.test(appearance.homeBgData || '')) return $('ap-file').click();
+  saveAppearanceSetting({ homeBg: bg }, 'تم تغيير خلفية الرئيسية');
+}
+
+/** تصغير الصورة على الجهاز قبل حفظها (مستند Firestore لا يتجاوز 1 ميجا) */
+function shrinkImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const tries = [[1600, 0.8], [1600, 0.68], [1280, 0.66], [1024, 0.6]];
+      for (const [side, q] of tries) {
+        const k = Math.min(1, side / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        const g = c.getContext('2d');
+        g.fillStyle = '#1c0640'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
+        const data = c.toDataURL('image/jpeg', q);
+        if (data.length < 850000) return resolve(data);
+      }
+      reject(new Error('الصورة كبيرة جداً'));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('تعذر قراءة الصورة، اختر صورة JPG أو PNG')); };
+    img.src = url;
+  });
+}
+
+async function onHomeBgFile(input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  showLoader(true);
+  try {
+    const data = await shrinkImage(file);
+    showLoader(false);
+    await saveAppearanceSetting({ homeBg: 'custom', homeBgData: data }, 'تم رفع الصورة وتغيير خلفية الرئيسية');
+  } catch (e) { showLoader(false); toast(e.message, 'error'); }
+}
+
+/** مشاركة بطاقة التهنئة من الهاتف (أو تحميلها إن لم تتوفر المشاركة) */
+async function shareGreeting() {
+  const url = 'img/greeting-2027.jpg';
+  try {
+    const blob = await (await fetch(url)).blob();
+    const file = new File([blob], 'masr-bokra-2027.jpg', { type: 'image/jpeg' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      return await navigator.share({ files: [file], title: 'جمعية مصر بكرة للتنمية', text: 'كل عام وأنتم بخير، جمعية مصر بكرة للتنمية تهنئكم بالعام الجديد 2027' });
+    }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a');
+  a.href = url; a.download = 'تهنئة-مصر-بكرة-2027.jpg';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+function openAttendance() {
+  openModal('attendance-modal');
+}
+
+/* مظهر الرئيسية: الخلفية (تهنئة العام الجديد، بنفسجي، أو صورة يرفعها المدير) والزينة */
+const HOME_BGS = ['newyear', 'purple', 'custom'];
+const IMG_DATA = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+let appearance = {};
+
+function onAppearance(a) {
+  appearance = a || {};
+  const keep = { homeBg: appearance.homeBg || 'newyear', festive: appearance.festive !== false, homeBgData: appearance.homeBg === 'custom' ? (appearance.homeBgData || '') : '' };
+  try { localStorage.setItem(STORAGE.appearance, JSON.stringify(keep)); }
+  catch (e) { try { localStorage.setItem(STORAGE.appearance, JSON.stringify(Object.assign(keep, { homeBgData: '' }))); } catch (e2) { /* */ } }
+  applyAppearance(appearance);
+  if (isAdmin()) renderAppearanceAdmin();
+}
+
+function applyAppearance(a) {
+  const hero = $('home-hero');
+  if (!hero || !a) return;
+  let bg = HOME_BGS.includes(a.homeBg) ? a.homeBg : 'newyear';
+  const custom = bg === 'custom' && IMG_DATA.test(a.homeBgData || '');
+  if (bg === 'custom' && !custom) bg = 'newyear';
+  hero.dataset.bg = bg;
+  $('hx-bg').style.backgroundImage = custom ? `url("${a.homeBgData}")` : '';
+  const festive = a.festive !== false;
+  hero.classList.toggle('festive', festive);
+  renderDeco(festive);
+}
+
+/** زينة معلّقة على ركني الورقة البيضاء */
+function renderDeco(on) {
+  const box = document.querySelector('.hx-deco');
+  if (!box) return;
+  if (!on) { box.innerHTML = ''; return; }
+  if (box.childElementCount) return;
+  const ball = (x, len, r, id) => `<g class="orn"><line x1="${x}" y1="0" x2="${x}" y2="${len}" stroke="#c9a64a" stroke-width="1.3" stroke-opacity=".75"/>
+    <rect x="${x - 3.5}" y="${len - 1}" width="7" height="5" rx="1.5" fill="#d8b04f"/>
+    <circle cx="${x}" cy="${len + 4 + r}" r="${r}" fill="url(#${id})"/>
+    <ellipse cx="${x - r * .35}" cy="${len + 4 + r * .6}" rx="${r * .28}" ry="${r * .18}" fill="#fff" fill-opacity=".55" transform="rotate(-30 ${x - r * .35} ${len + 4 + r * .6})"/></g>`;
+  const star = (x, len) => `<g class="orn"><line x1="${x}" y1="0" x2="${x}" y2="${len}" stroke="#c9a64a" stroke-width="1.3" stroke-opacity=".75"/>
+    <path transform="translate(${x} ${len + 11})" d="M0-11 3.2-3.6 11-3.4 4.9 1.6 7 9.3 0 5 -7 9.3 -4.9 1.6 -11-3.4 -3.2-3.6Z" fill="url(#hxg-gold)"/></g>`;
+  const svg = (cls) => `<svg class="${cls}" viewBox="0 0 108 130" aria-hidden="true"><defs>
+    <radialGradient id="hxg-gold" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#ffe7a3"/><stop offset=".6" stop-color="#f2b938"/><stop offset="1" stop-color="#b97c06"/></radialGradient>
+    <radialGradient id="hxg-mag" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#ffc2e2"/><stop offset=".55" stop-color="#ff4fa3"/><stop offset="1" stop-color="#b0127a"/></radialGradient>
+    <radialGradient id="hxg-vio" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#ddd0ff"/><stop offset=".55" stop-color="#8b5cf6"/><stop offset="1" stop-color="#5b21b6"/></radialGradient></defs>
+    ${ball(22, 34, 11, 'hxg-mag')}${star(54, 62)}${ball(86, 16, 9, 'hxg-vio')}${ball(38, 88, 8, 'hxg-gold')}</svg>`;
+  box.innerHTML = svg('l') + svg('r');
+}
+
 function openMyInfo() {
   const d = dashboardData && dashboardData.data;
   if (!d || !d.teachersReport) return toast('جاري تحميل البيانات...', 'warning');
@@ -1438,6 +1664,7 @@ function switchView(viewName) {
   // صفحة فرعية (مثل الإجازات) تُبرز القسم الذي تتبعه في القائمة
   const navView = view.dataset.parent || viewName;
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === navView));
+  document.body.classList.toggle('home-hero', viewName === 'home');
   window.scrollTo({ top: 0 });
   if (viewName === 'office') renderOffice();
 }
@@ -1597,6 +1824,10 @@ const ACTIONS = {
   'open-modal': (el) => openModal(el.dataset.modal),
   'close-modal': (el) => closeModal(el.closest('.modal').id),
   'my-info': openMyInfo,
+  'open-attendance': openAttendance,
+  'ap-bg': (el) => chooseHomeBg(el.dataset.bg),
+  'ap-upload': () => $('ap-file').click(),
+  'ap-share': shareGreeting,
   'toggle-chip': (el) => { el.classList.toggle('selected'); updateProgCount(); },
   'teachers-all': () => { document.querySelectorAll('#teacher-list-upward .teacher-option:not(.locked)').forEach(el => el.classList.add('selected')); updateTeacherLabel(); },
   'teachers-none': () => { document.querySelectorAll('#teacher-list-upward .teacher-option').forEach(el => el.classList.remove('selected')); updateTeacherLabel(); },
@@ -1701,6 +1932,8 @@ function bindEvents() {
   $('att-date').addEventListener('change', () => { if (currentUser) watchPresenceFor($('att-date').value); });
   $('students-csv-input').addEventListener('change', importStudentsFile);
   $('backup-input').addEventListener('change', importBackupFile);
+  $('ap-file').addEventListener('change', (e) => onHomeBgFile(e.target));
+  $('ap-festive').addEventListener('change', (e) => saveAppearanceSetting({ festive: e.target.checked }, e.target.checked ? 'تم تفعيل زينة العام الجديد' : 'تم إخفاء الزينة'));
 
   window.addEventListener('online', updateOfflineBanner);
   window.addEventListener('offline', updateOfflineBanner);
@@ -1768,6 +2001,8 @@ function init() {
     registerActions: (map) => Object.assign(ACTIONS, map)
   });
   applyThemeIcon();
+  drawGaugeTicks();
+  try { applyAppearance(JSON.parse(localStorage.getItem(STORAGE.appearance) || '{}')); } catch (e) { applyAppearance({}); }
   renderProgramChips();
   const today = getLocalToday();
   ['att-date', 'manual-leave-date', 'req-leave-date', 'perf-date'].forEach(id => { $(id).value = today; });
