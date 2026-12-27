@@ -180,3 +180,45 @@ export function teacherWorkDays({ uid, schedules, from, to, today, approved = ne
     required: log.filter(r => r.status !== 'extra').length
   };
 }
+
+/* ---------------- العمل بدون إنترنت ---------------- */
+
+/** أيام مسموح بعدها رفع تسجيل حُفظ على الهاتف بدون إنترنت (نفس قواعد الأمان) */
+export const OFFLINE_DAYS = 3;
+
+/** التسجيل بدون إنترنت مفعّل افتراضياً، ويغلقه المدير من الإعدادات ← نظام العمل */
+export const offlineEnabled = (w) => !!w && w.offlineCheckin !== false;
+
+const millis = (t) => (t == null ? null : typeof t === 'number' ? t : typeof t.toMillis === 'function' ? t.toMillis() : t.seconds != null ? t.seconds * 1000 : null);
+
+/**
+ * تسجيل حُفظ على الهاتف ثم رُفع متأخراً: الفرق بين وقت الجهاز ووقت وصوله للخادم.
+ * يرجع وقت الرفع (ms) إذا تأخر أكثر من 10 دقائق، وإلا null.
+ */
+export function uploadedLate(r) {
+  const dev = millis(r && r.deviceAt), at = millis(r && r.createdAt);
+  return dev != null && at != null && at - dev > 10 * 60000 ? at : null;
+}
+
+/**
+ * مدرسون اختيروا منفذين في كشف حضور أُخذ بدون إنترنت (unverifiedUids)
+ * ولا يوجد لهم حضور معتمد بالبصمة في نفس اليوم.
+ * status: none (لم يسجل) | Pending (طلب معلّق) | Rejected (مرفوض)
+ */
+export function unverifiedTeachers(attendance, checkins, users = []) {
+  const byId = new Map((checkins || []).map(c => [`${c.uid}_${c.date}`, c]));
+  const names = new Map((users || []).map(u => [u.uid, u.name]));
+  const seen = new Set(), out = [];
+  (attendance || []).forEach(a => {
+    (a.unverifiedUids || []).forEach(uid => {
+      const key = `${uid}_${a.date}`;
+      if (seen.has(key)) return;
+      const c = byId.get(key);
+      if (c && c.status === 'Approved') return;
+      seen.add(key);
+      const i = (a.teacherUids || []).indexOf(uid);
+      out.push({ uid, date: a.date, name: names.get(uid) || (a.teacherNames || [])[i] || '', by: a.createdByName || '', status: c ? c.status : 'none' });
+    });
+  });
+  return out.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : String(x.name).localeCompare(String(y.name), 'ar')));
+}

@@ -18,6 +18,9 @@ const $ = (id) => document.getElementById(id);
 const isAdmin = () => me && me.role === 'Admin';
 const nowTime = () => new Date().toTimeString().slice(0, 5);
 const todayRec = () => checkins.find(c => c.uid === me.uid && c.date === ctx.getLocalToday());
+/** التسجيل بدون إنترنت (يحفظ على الهاتف ويُرفع عند الاتصال) مفعّل من الإعدادات */
+const offlineOk = () => C.offlineEnabled(workplace);
+const SAVED_LOCAL = `لا يوجد اتصال بالإنترنت الآن، فحُفظ على هاتفك وسيُرفع تلقائياً عند عودة الاتصال (خلال ${C.OFFLINE_DAYS} أيام). افتح التطبيق عند وجود الإنترنت ولا تسجّل الخروج قبل رفعه.`;
 
 export function initCheckin(context) {
   ctx = context;
@@ -72,6 +75,8 @@ const addDays = (d, n) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.get
 export const currentWorkplace = () => (C.validWorkplace(workplace) ? workplace : null);
 
 export const pendingCheckins = () => (isAdmin() ? checkins.filter(c => c.status === 'Pending').length : 0);
+/** للجرس: طلبات الحضور المعلقة + من اختير في كشف بدون إنترنت ولم يسجل حضوره */
+export const checkinAlerts = () => pendingCheckins() + unverified().length;
 
 function notifyChanges(rows) {
   const next = new Map(rows.map(r => [r._id, r.status]));
@@ -139,7 +144,7 @@ async function checkIn() {
     return showResult('ok', 'حضورك مسجّل اليوم', `سُجّل حضورك الساعة <b dir="ltr">${ctx.esc(rec.time)}</b>${rec.inside ? '' : ' بموافقة الإدارة'}.`,
       { meta: `<span><i class="fas fa-calendar-day"></i> ${ctx.esc(ctx.fmtDate(rec.date))}</span>` });
   }
-  if (!navigator.onLine) return showResult('error', 'لا يوجد اتصال بالإنترنت', 'تسجيل الحضور يحتاج اتصالاً بالإنترنت. اتصل ثم اضغط البصمة مرة أخرى.');
+  if (!navigator.onLine && !offlineOk()) return showResult('error', 'لا يوجد اتصال بالإنترنت', 'تسجيل الحضور يحتاج اتصالاً بالإنترنت. اتصل ثم اضغط البصمة مرة أخرى.');
   if (!C.validWorkplace(workplace)) {
     if (isAdmin()) {
       return showResult('info', 'حدد مكان العمل أولاً', 'لم يُحدد مكان العمل بعد. حدده مرة واحدة ليبدأ تسجيل الحضور بالبصمة.',
@@ -156,8 +161,10 @@ async function checkIn() {
   if (!loc.inside) { checking = false; fpBusy(false); return openRequest(Object.assign({}, pos, loc)); }
   try {
     const time = nowTime();
-    await DB.submitCheckin(me, { date: ctx.getLocalToday(), time, lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy, distance: loc.distance, inside: true });
-    showResult('ok', 'تم تسجيل حضورك', `سُجّل حضورك الساعة <b dir="ltr">${time}</b> من داخل ${ctx.esc(workplace.name || 'مكان العمل')}.`,
+    const res = await DB.submitCheckin(me, { date: ctx.getLocalToday(), time, lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy, distance: loc.distance, inside: true }, navigator.onLine ? 10000 : 1500);
+    const local = res === 'local';
+    showResult('ok', local ? 'تم تسجيل حضورك على هاتفك' : 'تم تسجيل حضورك',
+      `سُجّل حضورك الساعة <b dir="ltr">${time}</b> من داخل ${ctx.esc(workplace.name || 'مكان العمل')}.${local ? `<br><span class="fp-local"><i class="fas fa-wifi"></i> ${SAVED_LOCAL}</span>` : ''}`,
       { meta: `<span><i class="fas fa-location-dot"></i> على بعد ${C.distanceText(loc.distance)}</span><span><i class="fas fa-bullseye"></i> دقة الموقع ${pos.accuracy} م</span>` });
   } catch (e) { showResult('error', 'تعذر تسجيل الحضور', ctx.esc(e.message)); }
   checking = false;
@@ -188,16 +195,18 @@ function openRequest(pos, { error = '' } = {}) {
 async function sendRequest() {
   const note = $('ci-req-note').value.trim();
   if ($('ci-req-note').dataset.required && !note) return ctx.toast('اكتب سبب الطلب', 'warning');
-  if (!navigator.onLine) return ctx.toast('إرسال الطلب يحتاج اتصالاً بالإنترنت', 'warning');
+  if (!navigator.onLine && !offlineOk()) return ctx.toast('إرسال الطلب يحتاج اتصالاً بالإنترنت', 'warning');
   const p = requestPos && Number.isFinite(requestPos.lat) ? requestPos : null;
   ctx.showLoader(true);
   try {
-    await DB.submitCheckin(me, {
+    const res = await DB.submitCheckin(me, {
       date: ctx.getLocalToday(), time: nowTime(), note, inside: false,
       lat: p ? +p.lat.toFixed(6) : null, lng: p ? +p.lng.toFixed(6) : null, accuracy: p ? p.accuracy : null, distance: p && p.known ? p.distance : null
-    });
+    }, navigator.onLine ? 10000 : 1500);
     ctx.closeModal('checkin-modal');
-    showResult('wait', 'تم إرسال طلبك للإدارة', 'طلب تسجيل حضورك بانتظار موافقة الإدارة، وسيصلك إشعار عند الرد.',
+    const local = res === 'local';
+    showResult('wait', local ? 'حُفظ طلبك على هاتفك' : 'تم إرسال طلبك للإدارة',
+      local ? `طلب تسجيل حضورك ${SAVED_LOCAL.replace('فحُفظ', 'فحُفظ الطلب')}` : 'طلب تسجيل حضورك بانتظار موافقة الإدارة، وسيصلك إشعار عند الرد.',
       { meta: `<span><i class="fas fa-clock"></i> <b dir="ltr">${nowTime()}</b></span>${p && p.known ? `<span><i class="fas fa-location-dot"></i> على بعد ${C.distanceText(p.distance)} من مكان العمل</span>` : '<span><i class="fas fa-location-dot"></i> بدون موقع</span>'}` });
   } catch (e) { ctx.toast(e.message, 'error'); }
   ctx.showLoader(false);
@@ -241,8 +250,19 @@ export function render() {
   renderFp();
   renderView();
   renderWork();
-  ctx.onBadge(pendingCheckins());
+  ctx.onBadge(checkinAlerts());
 }
+
+/** يُستدعى عند تغير كشوف الحضور: يعيد الرسم فقط إذا تغيرت قائمة غير المتحقق منهم */
+let unvKey = '';
+export function refreshUnverified() {
+  if (!me || !isAdmin()) return;
+  const key = JSON.stringify(unverified());
+  if (key !== unvKey) { unvKey = key; render(); }
+}
+
+/** المدير: من اختير في كشف أُخذ بدون إنترنت ولا يوجد له حضور معتمد بالبصمة */
+const unverified = () => (isAdmin() && ctx.getAttendance ? C.unverifiedTeachers(ctx.getAttendance(), checkins, ctx.getUsers()) : []);
 
 /** البصمة في وسط الرئيسية: لونها ونصها حسب حضور اليوم، ومؤشر الحالة أعلى الواجهة */
 function renderFp() {
@@ -256,8 +276,8 @@ function renderFp() {
   const time = rec ? `<b dir="ltr">${ctx.esc(rec.time || '')}</b>` : '';
   const adminOff = st === 'off' && isAdmin();
   const [title, sub] = {
-    Approved: ['حضورك مسجّل', `الساعة ${time}${rec && !rec.inside ? ' بموافقة الإدارة' : ''}`],
-    Pending: ['بانتظار الموافقة', `أُرسل الساعة ${time}`],
+    Approved: ['حضورك مسجّل', rec && rec._pending ? `الساعة ${time} · على هاتفك، يُرفع عند الاتصال` : `الساعة ${time}${rec && !rec.inside ? ' بموافقة الإدارة' : ''}`],
+    Pending: ['بانتظار الموافقة', rec && rec._pending ? `الساعة ${time} · يُرسل عند الاتصال` : `أُرسل الساعة ${time}`],
     Rejected: ['رُفض طلب اليوم', 'اضغط للمحاولة مجدداً'],
     none: ['سجّل حضورك', 'اضغط البصمة داخل مقر العمل'],
     off: adminOff ? ['البصمة غير مفعّلة', 'حدد مكان العمل أولاً'] : ['سجّل حضورك', 'اضغط البصمة لإرسال طلبك']
@@ -297,7 +317,12 @@ function renderView() {
   const log = C.sortCheckins(checkins.filter(c => c.status !== 'Pending'
     && (!UI.from || c.date >= UI.from) && (!UI.to || c.date <= UI.to)
     && (!term || String(c.name || '').includes(term))));
-  const row = (r, actions) => `<tr><td style="font-weight:700;">${esc(r.name)}</td><td>${esc(ctx.fmtDate(r.date))}</td><td>${esc(r.time || '')}</td>
+  const late = (r) => {
+    const at = C.uploadedLate(r);
+    return at ? `<small class="ci-offline" title="سُجّل على الهاتف بدون إنترنت ورُفع لاحقاً"><i class="fas fa-wifi"></i> بدون إنترنت · رُفع ${esc(new Date(at).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</small>`
+      : r._pending ? '<small class="ci-offline"><i class="fas fa-wifi"></i> على الجهاز، لم يُرفع بعد</small>' : '';
+  };
+  const row = (r, actions) => `<tr><td style="font-weight:700;">${esc(r.name)}</td><td>${esc(ctx.fmtDate(r.date))}</td><td>${esc(r.time || '')}${late(r)}</td>
     <td>${where(r)}</td><td style="text-align:right;">${esc(r.note || '')}</td><td>${actions}</td></tr>`;
   const head = '<thead><tr><th>المدرس</th><th>التاريخ</th><th>الوقت</th><th>الموقع</th><th>السبب</th><th></th></tr></thead>';
 
@@ -318,7 +343,16 @@ function renderView() {
       <p class="muted-note">اضغط «موقعي الحالي» وأنت داخل مقر الجمعية. يُنصح بنطاق 100–200 متر لأن دقة الهاتف داخل المباني تتراوح بين 10 و50 متراً.</p>
     </div>` : '';
 
+  const unv = unverified();
+  const ST = { none: '<span class="badge bg-rejected">لم يسجل حضوره</span>', Pending: '<span class="badge bg-pending">طلب معلّق</span>', Rejected: '<span class="badge bg-rejected">طلبه مرفوض</span>' };
+  const unvCard = unv.length ? `<div class="card ci-unv">
+      <div class="card-title"><i class="fas fa-wifi"></i> اختيروا في كشوف بدون إنترنت ولم يُسجَّل حضورهم <span class="count-pill">${unv.length}</span></div>
+      <p class="muted-note" style="margin-top:0;">كشوف حضور أولاد أُخذت بدون إنترنت فلم يُتحقق وقتها من حضور المدرسين. هؤلاء لا يوجد لهم حضور معتمد بالبصمة في نفس اليوم (لا يُحسبون حاضرين في المرتبات).</p>
+      <div class="table-container"><table><thead><tr><th>المدرس</th><th>التاريخ</th><th>سجّل الكشف</th><th>الحالة</th></tr></thead><tbody>${unv.map(u => `<tr><td style="font-weight:700;">${esc(u.name)}</td><td>${esc(ctx.fmtDate(u.date))}</td><td>${esc(u.by)}</td><td>${ST[u.status] || ''}</td></tr>`).join('')}</tbody></table></div>
+    </div>` : '';
+
   root.innerHTML = `
+    ${unvCard}
     ${isAdmin() ? `<div class="card">
       <div class="card-title"><i class="fas fa-hourglass-half"></i> طلبات الحضور من خارج المكان <span class="count-pill">${pending.length}</span></div>
       <div class="table-container"><table>${head}<tbody>${pending.map(r => row(r, `<div class="ci-decide">
@@ -351,6 +385,16 @@ async function saveShifts() {
   if (shifts.morning.end > shifts.evening.start) return ctx.toast('الفترة المسائية تبدأ بعد نهاية الصباحية', 'warning');
   if (!C.validWorkplace(workplace)) return ctx.toast('حدد مكان العمل أولاً من الإدارية ← حضور المدرسين', 'warning');
   try { await DB.saveWorkplace(me, { shifts }); ['wk-ms', 'wk-me', 'wk-es', 'wk-ee'].forEach(id => delete $(id).dataset.dirty); ctx.toast('تم حفظ مواعيد العمل', 'success'); } catch (e) { ctx.toast(e.message, 'error'); }
+}
+
+async function saveOffline(el) {
+  if (!C.validWorkplace(workplace)) { el.checked = C.offlineEnabled(workplace); return ctx.toast('حدد مكان العمل أولاً من الإدارية ← حضور المدرسين', 'warning'); }
+  el.dataset.busy = '1';
+  try {
+    const res = await DB.saveWorkplace(me, { offlineCheckin: el.checked });
+    ctx.toast(el.checked ? 'تم تفعيل التسجيل بدون إنترنت' : 'تم إيقاف التسجيل بدون إنترنت', res === 'local' ? 'warning' : 'success');
+  } catch (e) { el.checked = !el.checked; ctx.toast(e.message, 'error'); }
+  delete el.dataset.busy;
 }
 
 async function saveSchedule(uid) {
@@ -389,6 +433,9 @@ function renderWork() {
   // النموذج يُرسم مرة (حتى لا تضيع اختيارات لم تُحفظ)، والتقويم والمواعيد تتحدث دائماً
   if (root.dataset.ready) {
     renderCalTable();
+    const off = $('wk-offline');
+    if (off && !off.dataset.busy) { off.checked = C.offlineEnabled(workplace); off.disabled = !C.validWorkplace(workplace); }
+    $('wk-offline-warn') && $('wk-offline-warn').classList.toggle('hidden', C.validWorkplace(workplace));
     [['wk-ms', sh.morning.start], ['wk-me', sh.morning.end], ['wk-es', sh.evening.start], ['wk-ee', sh.evening.end]].forEach(([id, v]) => {
       const el = $(id); if (el && document.activeElement !== el && !el.dataset.dirty) el.value = v;
     });
@@ -420,6 +467,17 @@ function renderWork() {
   };
   root.innerHTML = `
     <div class="card">
+      <div class="card-title"><i class="fas fa-wifi"></i> التسجيل بدون إنترنت</div>
+      <label class="ap-switch"><input type="checkbox" id="wk-offline" ${C.offlineEnabled(workplace) ? 'checked' : ''} ${C.validWorkplace(workplace) ? '' : 'disabled'}> <span>السماح بتسجيل الحضور وأخذ الغياب عند انقطاع الإنترنت في الجمعية</span></label>
+      <ul class="muted-note wk-offline-help">
+        <li><b>البصمة:</b> الموقع (GPS) يعمل بدون إنترنت، فيُسجَّل حضور المدرس داخل المقر على هاتفه ويُرفع تلقائياً عند الاتصال خلال ${C.OFFLINE_DAYS} أيام، ويظهر لك في السجل بعلامة «بدون إنترنت» مع وقت الرفع، ويمكنك رفضه.</li>
+        <li><b>كشف حضور الأولاد:</b> بدون إنترنت لا يمكن معرفة حضور الزملاء، فيُسمح باختيار أي مدرس، وعند الاتصال يطابق البرنامج ويظهر لك في الإدارية ← حضور المدرسين من اختير ولم يسجل حضوره.</li>
+        <li>عند الإغلاق: لا يُسجَّل الحضور إلا مع وجود الإنترنت، ولا يُختار في الكشف إلا من سُجّل حضوره.</li>
+      </ul>
+      <p class="ci-warn ${C.validWorkplace(workplace) ? 'hidden' : ''}" id="wk-offline-warn"><i class="fas fa-triangle-exclamation"></i> حدد مكان العمل أولاً من الإدارية ← حضور المدرسين.</p>
+    </div>
+
+    <div class="card">
       <div class="card-title"><i class="fas fa-clock"></i> مواعيد العمل</div>
       <div class="wk-shifts">
         <div><b>الفترة الصباحية</b><div class="input-row"><label>من <input type="time" id="wk-ms" class="input-field" value="${esc(sh.morning.start)}"></label><label>إلى <input type="time" id="wk-me" class="input-field" value="${esc(sh.morning.end)}"></label></div></div>
@@ -450,7 +508,10 @@ function renderWork() {
       <p class="muted-note">العطلة: لا يُطلب فيها أحد. اليوم الإضافي: يُحسب يوم عمل مطلوباً من المختارين (ومن يغيب عنه يُحسب غائباً)، ومن يحضر يوماً غير مطلوب منه يُحسب له يوماً إضافياً يعوّض غياباً، وما زاد يظهر للإدارة.</p>
     </div>`;
   renderCalTable();
-  root.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.wkDay) chipChanged(e.target); });
+  root.addEventListener('change', (e) => {
+    if (e.target.dataset && e.target.dataset.wkDay) chipChanged(e.target);
+    if (e.target.id === 'wk-offline') saveOffline(e.target);
+  });
   ['wk-ms', 'wk-me', 'wk-es', 'wk-ee'].forEach(id => $(id).addEventListener('input', (e) => { e.target.dataset.dirty = '1'; }));
 }
 

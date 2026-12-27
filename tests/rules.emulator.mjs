@@ -363,6 +363,20 @@ await t('إرجاع الدخول الأصلي', async () => {
     await assertFails(getDoc(doc(stranger, 'meta/appearance')));
   });
   await t("مواعيد الفترات مع مكان العمل (دمج)", () => assertSucceeds(setDoc(doc(admin, "meta/workplace"), { shifts: { morning: { start: "09:00", end: "14:00" } } }, { merge: true })));
+  {
+    const ago = (n) => new Date(now.getTime() - n * 86400e3).toISOString().slice(0, 10);
+    const d2 = ago(2), d5 = ago(5);
+    await t('بدون إنترنت: تسجيل حُفظ على الهاتف يُرفع بعد يومين', () => assertSucceeds(setDoc(doc(teacher, `checkins/t1_${d2}`), rec({ date: d2, deviceAt: Date.now() - 2 * 86400e3 }))));
+    await t('بدون إنترنت: الرفع بعد أكثر من 3 أيام مرفوض', () => assertFails(setDoc(doc(teacher, `checkins/t1_${d5}`), rec({ date: d5 }))));
+    await t('وقت الجهاز بغير رقم مرفوض', () => assertFails(setDoc(doc(teacher, `checkins/t1_${ago(1)}`), rec({ date: ago(1), deviceAt: 'x' }))));
+    await t('المدير يغلق التسجيل بدون إنترنت فيُرفض الرفع المتأخر', async () => {
+      await assertFails(setDoc(doc(admin, 'meta/workplace'), { offlineCheckin: 'no' }, { merge: true }));
+      await assertSucceeds(setDoc(doc(admin, 'meta/workplace'), { offlineCheckin: false }, { merge: true }));
+      await assertFails(setDoc(doc(teacher, `checkins/t1_${ago(1)}`), rec({ date: ago(1) })));
+      await assertSucceeds(setDoc(doc(admin, 'meta/workplace'), { offlineCheckin: true }, { merge: true }));
+      await assertSucceeds(setDoc(doc(teacher, `checkins/t1_${ago(1)}`), rec({ date: ago(1), status: 'Pending', inside: false })));
+    });
+  }
   await t('غير المسجل لا يسجل حضوراً', () => assertFails(setDoc(doc(anon, `checkins/t1_${today}`), rec({ status: 'Pending', inside: false }))));
 }
 

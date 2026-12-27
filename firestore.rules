@@ -105,7 +105,8 @@ service cloud.firestore {
       allow write: if isAdmin()
         && request.resource.data.lat is number && request.resource.data.lng is number
         && request.resource.data.radius is number && request.resource.data.radius >= 30 && request.resource.data.radius <= 2000
-        && request.resource.data.cosLat is number && request.resource.data.cosLat > 0 && request.resource.data.cosLat <= 1;
+        && request.resource.data.cosLat is number && request.resource.data.cosLat > 0 && request.resource.data.cosLat <= 1
+        && request.resource.data.get('offlineCheckin', true) is bool;
     }
 
     // مظهر الرئيسية: خلفية لوحة البصمة يختارها المدير أو يرفع صورة (مضغوطة) ويقرؤها الأعضاء
@@ -140,12 +141,20 @@ service cloud.firestore {
       let day = timestamp.date(int(parts[0]), int(parts[1]), int(parts[2]));
       return request.time > day - duration.value(4, 'h') && request.time < day + duration.value(24, 'h');
     }
+    // بدون إنترنت: تسجيل حُفظ على الهاتف يُقبل رفعه حتى 3 أيام بعد يومه، ما لم يغلق المدير ذلك من الإعدادات
+    function lateOffline(date) {
+      let parts = date.split('-');
+      let day = timestamp.date(int(parts[0]), int(parts[1]), int(parts[2]));
+      return exists(workplaceDoc()) && get(workplaceDoc()).data.get('offlineCheckin', true) == true
+        && request.time > day - duration.value(4, 'h') && request.time < day + duration.value(96, 'h');
+    }
     // حضور داخل المكان يُعتمد فوراً فقط إذا كان الموقع داخل النطاق، وغيره طلب معلق للمدير
     function validCheckin(id) {
       let d = request.resource.data;
       return isMember() && d.uid == myUid() && validDate(d.date) && id == myUid() + '_' + d.date
-        && d.createdAt == request.time && aroundNow(d.date)
-        && d.keys().hasOnly(['uid', 'name', 'date', 'time', 'lat', 'lng', 'accuracy', 'distance', 'inside', 'status', 'note', 'createdAt'])
+        && d.createdAt == request.time && (aroundNow(d.date) || lateOffline(d.date))
+        && d.get('deviceAt', 0) is int
+        && d.keys().hasOnly(['uid', 'name', 'date', 'time', 'lat', 'lng', 'accuracy', 'distance', 'inside', 'status', 'note', 'createdAt', 'deviceAt'])
         && (d.status == 'Pending'
             || (d.status == 'Approved' && d.lat is number && d.lng is number && exists(workplaceDoc()) && insideWorkplace(d)));
     }

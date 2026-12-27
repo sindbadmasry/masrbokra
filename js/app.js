@@ -7,7 +7,8 @@ import * as DB from './data.js';
 import { buildDashboard, isCadre, parseIds, studentsFromCSV, linkLegacyImport, tempPassword } from './logic.js';
 import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge, openForm, openSharedDoc } from './office.js';
 import { sharedProgress } from './sharedlogic.js';
-import { initCheckin, startCheckin, stopCheckin, pendingCheckins, currentWorkplace, currentShifts, currentCalendar, refreshWork } from './checkin.js';
+import { initCheckin, startCheckin, stopCheckin, pendingCheckins, currentWorkplace, currentShifts, currentCalendar, refreshWork, refreshUnverified, checkinAlerts } from './checkin.js';
+import { offlineEnabled } from './checkinlogic.js';
 import { initReport, renderReportBuilder, renderProgramFilters, setReportPeriod, reportBusy, openSharedReport, openSavedReport, setSharedList } from './report.js';
 import { setSharedDocs } from './documents.js';
 import { initPerf, refreshPerformance, renderChoicesAdmin } from './perf.js';
@@ -245,6 +246,10 @@ function showLogin() {
 }
 
 async function logout() {
+  // تسجيل الخروج قبل رفع ما حُفظ بدون إنترنت يُفقده (يُرفع بصلاحية صاحبه فقط)
+  if (!confirm(pendingCount
+    ? `لديك ${pendingCount} عملية محفوظة على هذا الجهاز لم تُرفع بعد (مثل تسجيل الحضور بدون إنترنت).\nإذا سجلت الخروج الآن قد لا تُرفع. انتظر حتى يعود الإنترنت.\n\nتسجيل الخروج على أي حال؟`
+    : 'هل تريد تسجيل الخروج؟')) return;
   stopSubscriptions();
   await DB.logout();
   location.reload();
@@ -525,6 +530,7 @@ function recompute() {
   });
   dashboardData = { status: 'success', data };
   renderHome();
+  refreshUnverified();
   populateTeacherLists();
   populatePrograms();
   renderUI(data);
@@ -570,7 +576,14 @@ function populatePrograms() {
 /* ---------- المدرسون الحاضرون (الحضور بالموقع) ---------- */
 // بعد تحديد مكان العمل: لا يُختار في كشف الحضور كمنفذ إلا مدرس سُجّل حضوره في ذلك اليوم
 // (من داخل المكان أو بموافقة الإدارة). الأيام السابقة لبدء النظام بلا شرط.
-let presence = { date: null, uids: new Set(), ready: false, unsub: null };
+let presence = { date: null, uids: new Set(), ready: false, fromCache: false, unsub: null };
+/**
+ * بدون إنترنت (والإعداد مفعّل): لا يمكن معرفة حضور الزملاء، فيُسمح باختيار أي مدرس
+ * ويُحفظ في الكشف من لم يُتحقق منه (unverifiedUids) ليطابقه المدير مع البصمة لاحقاً
+ */
+function presenceUnverifiable() {
+  return offlineEnabled(currentWorkplace()) && (!navigator.onLine || (presence.ready && presence.fromCache));
+}
 function presenceRequired(date) {
   const w = currentWorkplace();
   return !!(w && w.startDate && date && date >= w.startDate);
@@ -578,23 +591,26 @@ function presenceRequired(date) {
 function watchPresenceFor(date) {
   if (presence.date === date && presence.unsub) return;
   if (presence.unsub) presence.unsub();
-  presence = { date, uids: new Set(), ready: false, unsub: null };
+  presence = { date, uids: new Set(), ready: false, fromCache: false, unsub: null };
   if (!date || !currentUser) return populateTeacherLists();
-  presence.unsub = DB.watchPresence(date, rows => {
+  presence.unsub = DB.watchPresence(date, (rows, meta) => {
     presence.uids = new Set(rows.map(r => r.uid));
     presence.ready = true;
+    presence.fromCache = !!(meta && meta.fromCache);
     populateTeacherLists();
   }, (m) => console.warn('presence', m));
   populateTeacherLists();
 }
-const teacherPresent = (t) => !presenceRequired($('att-date').value) || presence.uids.has(t.uid);
+const teacherVerified = (t) => !presenceRequired($('att-date').value) || presence.uids.has(t.uid);
+const teacherPresent = (t) => teacherVerified(t) || presenceUnverifiable();
 
 function populateTeacherLists() {
   const users = (raw.users || []).filter(u => u.active !== false)
     .sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
   const list = users.length ? users.map(u => ({ uid: u.uid, name: u.name })) : [{ uid: currentUser.uid, name: currentUser.name }];
   const required = presenceRequired($('att-date').value);
-  const signature = list.map(t => t.uid + t.name).join('|') + `#${required}:${[...presence.uids].sort().join(',')}`;
+  const loose = required && presenceUnverifiable();
+  const signature = list.map(t => t.uid + t.name).join('|') + `#${required}:${loose}:${[...presence.uids].sort().join(',')}`;
   if (populateTeacherLists.last === signature) return; // لا تعيد رسم القائمة وتفقد الاختيار
   populateTeacherLists.last = signature;
 
@@ -606,9 +622,15 @@ function populateTeacherLists() {
   $('teacher-list-upward').innerHTML = list.map((t, i) => {
     const ok = teacherPresent(t);
     const sel = ok && (selected.has(t.uid) || selected.has(t.name));
-    return `<button type="button" class="teacher-option ${sel ? 'selected' : ''} ${ok ? '' : 'locked'}" data-action="select-teacher" data-idx="${i}" role="option" ${ok ? '' : 'aria-disabled="true" title="لم يُسجَّل حضوره في هذا اليوم"'}><span class="t-av">${esc(String(t.name || '?').trim().charAt(0))}</span><span class="t-name">${esc(t.name)}</span>${ok ? '' : '<small class="t-lock"><i class="fas fa-lock"></i> لم يسجل حضوره</small>'}</button>`;
+    const unv = ok && !teacherVerified(t);
+    return `<button type="button" class="teacher-option ${sel ? 'selected' : ''} ${ok ? '' : 'locked'}" data-action="select-teacher" data-idx="${i}" role="option" ${ok ? '' : 'aria-disabled="true" title="لم يُسجَّل حضوره في هذا اليوم"'}><span class="t-av">${esc(String(t.name || '?').trim().charAt(0))}</span><span class="t-name">${esc(t.name)}</span>${ok ? (unv ? '<small class="t-unv"><i class="fas fa-wifi"></i> يُتحقق لاحقاً</small>' : '') : '<small class="t-lock"><i class="fas fa-lock"></i> لم يسجل حضوره</small>'}</button>`;
   }).join('');
-  $('teacher-presence-note').classList.toggle('hidden', !required);
+  const note = $('teacher-presence-note');
+  note.classList.toggle('hidden', !required);
+  note.classList.toggle('is-offline', loose);
+  note.innerHTML = loose
+    ? '<i class="fas fa-wifi"></i> بدون إنترنت: يمكن اختيار أي مدرس الآن، ويتحقق البرنامج من حضوره بالبصمة عند الاتصال ويُبلغ الإدارة بمن لم يسجل حضوره.'
+    : '<i class="fas fa-fingerprint"></i> يُختار فقط المدرس الذي سُجّل حضوره في هذا اليوم (بزر البصمة في الرئيسية أو بموافقة الإدارة).';
   updateTeacherLabel();
 
   if (isAdmin()) {
@@ -666,7 +688,7 @@ function renderLeaves(d) {
   const history = leaves.filter(l => l.status !== 'Pending');
 
   if (isAdmin()) {
-    const count = (d.pendingLeavesCount ?? pending.length) + pendingCheckins();
+    const count = (d.pendingLeavesCount ?? pending.length) + checkinAlerts();
     $('header-pending-count').textContent = count;
     $('header-pending-count').classList.toggle('hidden', !count);
     $('admin-pending-badge').classList.toggle('hidden', false);
@@ -935,7 +957,8 @@ async function submitAttendance() {
 
   showLoader(true);
   try {
-    const result = await DB.submitAttendance(currentUser, { date, studentIds: ids, programs, teachers });
+    const unverifiedUids = teachers.filter(t => t.uid && !teacherVerified(t)).map(t => t.uid);
+    const result = await DB.submitAttendance(currentUser, { date, studentIds: ids, programs, teachers, unverifiedUids });
     afterSubmit(result, `تم إرسال كشف الحضور بنجاح (${ids.length} طالب)`);
     $('att-student-ids').value = '';
     updateIdsCount();
@@ -1846,13 +1869,13 @@ function checkLeaveNotifications(leaves) {
 /* ================= ربط الأحداث ================= */
 
 const ACTIONS = {
-  'logout': () => { if (confirm('هل تريد تسجيل الخروج؟')) logout(); },
+  'logout': () => logout(),
   'account-menu': () => toggleAccountMenu(),
   'toggle-theme': toggleTheme,
   'show-setup': () => { $('login-form').classList.add('hidden'); $('setup-form').classList.remove('hidden'); },
   'hide-setup': () => { $('setup-form').classList.add('hidden'); $('login-form').classList.remove('hidden'); },
   // الجرس: طلبات الحضور المعلقة أولاً إن لم توجد إجازات معلقة
-  'go-leaves': () => switchView(pendingCheckins() && !(raw.leaves || []).some(l => l.status === 'Pending') ? 'checkins' : 'leaves'),
+  'go-leaves': () => switchView(checkinAlerts() && !(raw.leaves || []).some(l => l.status === 'Pending') ? 'checkins' : 'leaves'),
   'switch-view': (el) => switchView(el.dataset.view),
   'sub-tab': (el) => switchSubTab(el.dataset.tab),
   'open-shared': (el) => openShared(el),
@@ -1972,8 +1995,10 @@ function bindEvents() {
   $('ap-file').addEventListener('change', (e) => onHomeBgFile(e.target));
   $('ap-festive').addEventListener('change', (e) => saveAppearanceSetting({ festive: e.target.checked }, e.target.checked ? 'تم تفعيل زينة العام الجديد' : 'تم إخفاء الزينة'));
 
-  window.addEventListener('online', updateOfflineBanner);
-  window.addEventListener('offline', updateOfflineBanner);
+  // تغير الاتصال يغيّر شرط اختيار المدرسين في كشف الحضور (بدون إنترنت)
+  const onNet = () => { updateOfflineBanner(); if (currentUser) populateTeacherLists(); };
+  window.addEventListener('online', onNet);
+  window.addEventListener('offline', onNet);
 }
 
 function updateProgCount() {
@@ -2010,6 +2035,7 @@ function init() {
     onCheckins: (rows) => { raw.checkins = rows; scheduleRecompute(); },
     onCalendar: () => scheduleRecompute(),
     getUsers: () => raw.users || [],
+    getAttendance: () => raw.attendance || [],
     onWorkplace: () => { if (currentUser) { watchPresenceFor($('att-date').value); scheduleRecompute(); } },
     onBadge: (n) => { setOfficeBadge('checkins', n); if (dashboardData && dashboardData.data && isAdmin()) renderLeaves(dashboardData.data); },
     registerActions: (map) => Object.assign(ACTIONS, map)

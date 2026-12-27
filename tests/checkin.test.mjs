@@ -121,3 +121,37 @@ test('الفترة والتأخير', () => {
   assert.equal(lateMinutes('08:50', sh), 0);
   assert.equal(lateMinutes('16:45', sh), 45);
 });
+
+import { offlineEnabled, uploadedLate, unverifiedTeachers } from '../js/checkinlogic.js';
+
+test('التسجيل بدون إنترنت مفعّل افتراضياً ويُغلق من الإعدادات', () => {
+  assert.equal(offlineEnabled(null), false);
+  assert.equal(offlineEnabled({ lat: 1 }), true);
+  assert.equal(offlineEnabled({ offlineCheckin: true }), true);
+  assert.equal(offlineEnabled({ offlineCheckin: false }), false);
+});
+
+test('الرفع المتأخر: أكثر من 10 دقائق بين وقت الجهاز ووقت الخادم', () => {
+  const dev = Date.UTC(2026, 11, 27, 7, 0);
+  assert.equal(uploadedLate({ deviceAt: dev, createdAt: { toMillis: () => dev + 5 * 60000 } }), null);
+  assert.equal(uploadedLate({ deviceAt: dev, createdAt: { seconds: (dev + 3 * 3600000) / 1000 } }), dev + 3 * 3600000);
+  assert.equal(uploadedLate({ createdAt: { seconds: 1 } }), null);
+  assert.equal(uploadedLate({ deviceAt: dev, createdAt: null }), null);
+});
+
+test('مطابقة كشوف بدون إنترنت مع البصمة', () => {
+  const attendance = [
+    { date: '2026-12-27', teacherUids: ['a', 'b', 'c', 'd'], teacherNames: ['أ', 'ب', 'ج', 'د'], unverifiedUids: ['b', 'c', 'd'], createdByName: 'أ' },
+    { date: '2026-12-27', teacherUids: ['c'], teacherNames: ['ج'], unverifiedUids: ['c'] },
+    { date: '2026-12-26', teacherUids: ['a'], teacherNames: ['أ'] }
+  ];
+  const checkins = [
+    { uid: 'b', date: '2026-12-27', status: 'Approved' },
+    { uid: 'c', date: '2026-12-27', status: 'Pending' },
+    { uid: 'a', date: '2026-12-26', status: 'Rejected' }
+  ];
+  const r = unverifiedTeachers(attendance, checkins, [{ uid: 'd', name: 'دينا' }]);
+  assert.deepEqual(r.map(x => [x.uid, x.status, x.name]), [['c', 'Pending', 'ج'], ['d', 'none', 'دينا']]);
+  assert.equal(r[0].by, 'أ');
+  assert.deepEqual(unverifiedTeachers([], checkins), []);
+});

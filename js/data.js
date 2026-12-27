@@ -235,12 +235,13 @@ export async function changeMyPassword(oldPassword, newPassword) {
 /* ---------------- الاشتراك في البيانات (لحظي + بدون إنترنت) ---------------- */
 
 /** اشتراك لحظي مع إعادة المحاولة إذا رُفض (مثلاً قبل وصول صلاحيات المستخدم للخادم) */
-function watch(q, fn, onError) {
+function watch(q, fn, onError, markPending = false) {
   let unsub = null, timer = null, stopped = false, tries = 0;
   const start = () => {
     unsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
       tries = 0;
-      fn(snap.docs.map(d => Object.assign({ _id: d.id }, d.data())), { fromCache: snap.metadata.fromCache, pending: snap.metadata.hasPendingWrites });
+      // markPending: سجل محفوظ على الجهاز لم يُرفع بعد (_pending)
+      fn(snap.docs.map(d => Object.assign({ _id: d.id }, d.data(), markPending && d.metadata.hasPendingWrites ? { _pending: true } : null)), { fromCache: snap.metadata.fromCache, pending: snap.metadata.hasPendingWrites });
     }, (err) => {
       if (stopped) return;
       tries++;
@@ -303,16 +304,18 @@ export const deleteCalendarDay = (id) => write(() => deleteDoc(doc(db, 'calendar
 /** المدير يرى كل السجلات، والمدرس سجلاته فقط */
 export function watchCheckins(me, fn, e) {
   const q = me.role === 'Admin' ? collection(db, 'checkins') : query(collection(db, 'checkins'), where('uid', '==', me.uid));
-  return watch(q, fn, e);
+  return watch(q, fn, e, true);
 }
 
 /** تسجيل حضور اليوم أو طلبه: سجل واحد لكل مستخدم في اليوم (uid_date) */
-export function submitCheckin(me, rec) {
+export function submitCheckin(me, rec, waitMs = 10000) {
   const id = `${me.uid}_${rec.date}`;
   const data = {
     uid: me.uid, name: me.name || '', date: rec.date, time: rec.time,
     lat: rec.lat ?? null, lng: rec.lng ?? null, accuracy: rec.accuracy ?? null, distance: rec.distance ?? null,
     inside: !!rec.inside, status: rec.inside ? 'Approved' : 'Pending', note: rec.note || '',
+    // وقت الجهاز لحظة الضغط: لو رُفع السجل متأخراً (بدون إنترنت) يظهر الفرق للمدير
+    deviceAt: Date.now(),
     createdAt: serverTimestamp()
   };
   return write(() => {
@@ -321,7 +324,7 @@ export function submitCheckin(me, rec) {
     // «حاضر اليوم» بدون الموقع: يقرؤه الجميع لاختيار المدرسين المنفذين في كشف الحضور
     if (data.status === 'Approved') b.set(doc(db, 'presence', id), presenceData(data));
     return b.commit();
-  }, 'submitCheckin', 10000);
+  }, 'submitCheckin', waitMs);
 }
 
 const presenceData = (r) => ({ uid: r.uid, name: r.name || '', date: r.date, createdAt: serverTimestamp() });
@@ -392,13 +395,13 @@ function fetchRange(name, start, end, { timeout = 6000 } = {}) {
 
 /* ---------------- الأوامر (كانت في السيرفر) ---------------- */
 
-export function submitAttendance(me, { date, studentIds, programs, teachers }) {
-  return write(() => addDoc(collection(db, 'attendance'), {
+export function submitAttendance(me, { date, studentIds, programs, teachers, unverifiedUids = [] }) {
+  return write(() => addDoc(collection(db, 'attendance'), Object.assign({
     date, studentIds, programs,
     teacherNames: teachers.map(t => t.name),
     teacherUids: teachers.map(t => t.uid).filter(Boolean),
     createdBy: me.uid, createdByName: me.name, createdAt: serverTimestamp()
-  }), 'submitAttendance');
+  }, unverifiedUids.length ? { unverifiedUids } : null)), 'submitAttendance');
 }
 
 export function deleteAttendance(id) {
