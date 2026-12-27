@@ -2048,7 +2048,9 @@ function init() {
   renderProgramChips();
   const today = getLocalToday();
   ['att-date', 'manual-leave-date', 'req-leave-date', 'perf-date'].forEach(id => { $(id).value = today; });
-  setRange(today, today);
+  // افتراضي التقارير: من بداية العام الجاري
+  setRange(...presetRanges().year);
+  markPreset();
   updateOfflineBanner();
 
   if (!DB.isConfigured) return showLogin();
