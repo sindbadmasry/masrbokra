@@ -152,8 +152,12 @@ let queued = false;
 function schedule() {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(() => { queued = false; renderOffice(); });
+  requestAnimationFrame(() => { queued = false; if (typingInside()) { waiting = true; return; } renderOffice(); });
 }
+/** تحديث وصل من جهاز آخر أثناء الكتابة: يُؤجَّل الرسم حتى يخرج المستخدم من الخانة */
+let waiting = false;
+const typingInside = () => { const a = document.activeElement, b = $('office-panel-body'); return !!(a && b && b.contains(a) && a.matches('input:not([type=checkbox]), select, textarea') && !(PANELS[UI.panel] || {}).mount); };
+document.addEventListener('focusout', () => { if (waiting) setTimeout(() => { if (waiting && !typingInside()) { waiting = false; schedule(); } }, 120); });
 
 /** اشتراك في حضور شهر معين (لحساب الغياب في المرتبات) */
 function ensureMonthAttendance(month) {
@@ -313,7 +317,7 @@ function financeTasks() {
 function financeHome() {
   const D = core.ui.data(), tasks = financeTasks(), month = thisMonth(), mt = F.monthlySummary(S.transactions, month.slice(0, 4)).find(m => m.month === month) || { income: 0, expense: 0 };
   const wait = F.sum(S.cheques.filter(c => c.direction !== 'out' && c.status === 'received'), c => c.amount);
-  return `<div class="office-summary home four">
+  return `<div class="office-summary home fin four">
       <div class="kpi green"><i class="fas fa-cash-register"></i><div><b>${money(L.balanceOf('', D))}</b><span>رصيد كل الحسابات</span></div></div>
       <div class="kpi blue"><i class="fas fa-arrow-down"></i><div><b>${money(mt.income)}</b><span>وارد ${F.monthLabel(month)}</span></div></div>
       <div class="kpi orange"><i class="fas fa-arrow-up"></i><div><b>${money(mt.expense)}</b><span>منصرف ${F.monthLabel(month)}</span></div></div>
@@ -356,11 +360,16 @@ function renderPanel() {
   if (fresh) {
     root.innerHTML = panelShell(tile ? tile.title : '', def.toolbar ? def.toolbar() : '', '');
     lastPanel = UI.panel;
+    showActiveTab(root);
   }
   // أقسام تدير رسمها بنفسها (المحرر لا يُعاد رسمه مع كل تحديث للبيانات)
   if (def.mount) { if (fresh) def.mount($('office-panel-body')); else if (def.refresh) def.refresh(); return; }
   $('office-panel-body').innerHTML = def.body();
   if (def.after) def.after();
+}
+/** القسم المفتوح يبقى ظاهراً في شريط الأقسام على الهاتف */
+function showActiveTab(root) {
+  root.querySelectorAll('.fin-nav, .fin-subnav').forEach(n => { const on = n.querySelector('.on'); if (on) { const a = on.getBoundingClientRect(), b = n.getBoundingClientRect(); n.scrollLeft += (a.left + a.width / 2) - (b.left + b.width / 2); } });
 }
 
 function table(headers, rows, empty = 'لا توجد بيانات') {

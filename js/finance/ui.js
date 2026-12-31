@@ -67,7 +67,8 @@ export function createUI(core) {
     const c = combos.get(el.id), h = document.getElementById(`${el.id}-hint`), q = norm(el.value);
     if (!h || !c) return;
     let t = '';
-    if (el.value.trim() && !el.dataset.combo) {
+    // يظهر أثناء الكتابة لا عند الخروج، حتى لا يتحرك زر الحفظ لحظة الضغط عليه
+    if (el.value.trim() && !el.dataset.combo && !c.options().some(([, l]) => norm(l) === q)) {
       const near = c.allowNew && q.length > 3 && c.options().find(([, l]) => { const n = norm(l); return n.includes(q) || q.includes(n) || n.split(' ').slice(0, 2).join(' ') === q.split(' ').slice(0, 2).join(' '); });
       t = !c.allowNew ? 'اختر من القائمة' : near ? `اسم جديد. يوجد اسم مشابه: ${near[1]}` : 'اسم جديد: سيُضاف للدليل عند الحفظ';
     }
@@ -81,7 +82,7 @@ export function createUI(core) {
     if (c && !el.dataset.combo && el.value.trim()) { const m = c.options().find(([, l]) => norm(l) === norm(el.value)); if (m) pick(el, m[0]); }
     hideCombo(el); hint(el);
   });
-  document.addEventListener('input', (e) => { if (e.target.matches && e.target.matches('.fin-combo input')) { e.target.dataset.combo = ''; showCombo(e.target); } });
+  document.addEventListener('input', (e) => { if (e.target.matches && e.target.matches('.fin-combo input')) { e.target.dataset.combo = ''; showCombo(e.target); hint(e.target); } });
   // mousedown قبل فقدان التركيز، حتى يُحتسب الاختيار باللمس والماوس
   document.addEventListener('mousedown', (e) => { const b = e.target.closest && e.target.closest('.fin-combo-list button'); if (b) { e.preventDefault(); pick(b.closest('.fin-combo').querySelector('input'), b.dataset.v); } });
   document.addEventListener('keydown', (e) => {

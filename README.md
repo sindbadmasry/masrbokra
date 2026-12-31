@@ -172,10 +172,24 @@
 - **كشوف المرتبات:** معاينة محسوبة تلقائياً ← اعتماد (يُحفظ الكشف وتصدر القسائم للموظفين) ← صرف (يُسجَّل في الخزينة). يمكن "إعادة فتح" الكشف قبل الصرف. طباعة الكشف بخانة توقيع وتصديره Excel.
   - **تنبيه الغياب:** أعلى معاينة الكشف قائمة بكل موظف غاب في الشهر (أيام سُجّل فيها حضور بالجمعية بلا حضور له ولا إجازة معتمدة) بعدد الأيام وتواريخها والخصم المستحق (أجر اليوم × الأيام). زر **«خصم»** يضيفه بند «غياب» في الكشف، أو يُخصم تلقائياً لمن فُعّل له «خصم أيام الغياب». وعند الاعتماد يُذكّر بأي غياب لم يُخصم.
 - **كشف أيام المدرس:** في التقارير ← كشف المدرسين، الضغط على عدد أيام الحضور أو الغياب أو الإجازات يفتح كشفاً بالتاريخ واليوم والحالة (مع نوع الإجازة) للفترة المختارة، مع فلتر الكل / حضور / غياب / إجازات.
-- **الخزينة والتعاملات:** الإيرادات (تبرعات، منح، اشتراكات…) والمصروفات (إيجار، مرافق، مستلزمات…) مع كشف حساب برصيد أول وآخر المدة والرصيد الجاري، وإيصال استلام/إذن صرف لكل حركة، وتصدير Excel.
 - **الصادر والوارد:** سجل المراسلات بترقيم تلقائي لكل سنة (`2026/0001`) والمتابعة.
-- **التقارير المالية:** إيرادات ومصروفات كل شهر (مع رسم بياني)، حسب البند، كشوف المرتبات، الطلبات والمطالبات، والسلف القائمة، وطباعة التقرير السنوي.
-- **الإعدادات:** الرصيد الافتتاحي للخزينة، عدد أيام الشهر لحساب أجر اليوم، أسماء المسؤول المالي ورئيس المجلس للتوقيعات، وعنوان الجمعية وتليفونها (يُطبعان أسفل المستندات).
+
+**أقسام المالية** (كل قسم له شاشاته، ومعها اختيار «سنة العمل»):
+
+| القسم | ما فيه |
+|---|---|
+| المصروفات | تسجيل سريع (مبلغ ← بند ← ممول) مع تقسيم المبلغ وصورة المستند، شبكة الشهر للإدخال كجدول، المطالبات |
+| الوارد والحسابات | دفاتر الإيصالات (نقدي، اشتراكات، عيني) برقم يُكتب يدوياً مع اقتراح التالي وكشف الناقص، الشيكات (تحت التحصيل ← مودع ← محصل، وتوزيعها على التسويات)، الخزن والبنوك والعهد والتحويلات |
+| التسويات | تسوية شهرية بنسختين (الممول بالمصاريف الإدارية، والشؤون بدونها) باعتماد ومراجعات، التسوية السنوية، إقفال الشهور |
+| الميزانية | الميزانية التقديرية لكل مشروع وسنة، والمقدر والفعلي |
+| الموظفون | البيانات وتوزيع التكلفة على الممولين، المرتبات، كشف مرات السائقين، الخصومات، السلف، الضرائب والتأمينات وسدادها |
+| التقارير | 22 تقريراً بفلتر واحد (اليوم، الشهر، السنة، فترة مخصصة، مشروع، ممول، بند…)، شاشة وطباعة وملف Excel لكل تقرير |
+| المستندات | النماذج، الصادر والوارد، العهد والأصول |
+| الإعدادات | إضافة وتعديل كل شيء: المشاريع والممولون والنسب، البنود، الجهات، الحسابات، نسب التأمينات وشرائح الضرائب، القوائم، القواعد والتنبيهات، شكل Excel، استيراد الملفات القديمة، الترقية والنسخ الاحتياطي، سجل التعديلات |
+
+- المرتب يُحمَّل على الممول كاملاً شاملاً الضرائب والتأمينات، والجزاء لا يُنقصه. الشيك يدخل الرصيد عند الإيداع.
+- أي حركة تُلغى بسبب ولا تُحذف. الشهر المقفل لا يُعدَّل، ويفتحه المدير فقط.
+- **أول استخدام بعد التحديث:** الإعدادات ← الترقية (تنزّل نسخة احتياطية وتعرض الأرصدة قبل وبعد). تُنشر قواعد `firestore.rules` قبل نشر الموقع.
 
 ### النماذج والمستندات (الإدارية ← النماذج والمستندات)
 
@@ -236,9 +250,17 @@
 | `advances/{auto}` | `employeeId, employeeUid, amount, installments, startMonth, status` |
 | `payrolls/{YYYY-MM}` | `status (approved/paid), lines[], totals` — للمالية فقط |
 | `payslips/{YYYY-MM_employeeId}` | قسيمة كل موظف (يقرؤها صاحبها فقط) |
-| `transactions/{auto}` | `date, type (income/expense), category, amount, party, method, reference, description, source?` |
+| `transactions/{auto}` | الدفتر الوحيد للنقدية: `date, period (YYYY-MM), type (income/expense/transfer), amount, category, accountId, toAccountId?, lines[{projectId, itemId, funderId, amount}], offsets[{kind, amount}], partyId?, voucherNo?, chequeId?, settles?, source?, noCash?, imported?, void?, voidReason?` ومجموع `lines` = `amount` + مجموع `offsets` |
+| `accounts` `items` `parties` `projects` | دليل الحسابات (خزنة، بنك، عهدة)، البنود، الجهات (`roles[]`)، والمشاريع (`funders[{partyId, adminPct}]`) |
+| `receipts/{book_no}` | `book (cash/subscription/inkind), receiptNo, date, amount, partyId, method, transactionId?, chequeId?, review?, void?` |
+| `cheques/{auto}` | `direction (in/out), chequeNo, date, amount, status, allocations[{projectId, funderId, period, amount}], transactionId?` |
+| `settlements/{project_YYYY-MM}` `budgets/{project_YYYY}` | التسويات المعتمدة (`snapshot, revision, overrides`) والميزانيات (`sections[], adminPct, status`) |
+| `tripSheets/{employee_YYYY-MM}` `assets` | كشف مرات السائق، والعهد العينية (يقرؤها صاحبها) |
+| `periods/{YYYY-MM}` | `status (open/closed)` — يكتبها المدير فقط |
+| `attachments/{auto}` | صورة مستند مضغوطة: `ownerCol, ownerId, mime, data` |
+| `auditLog/{auto}` | سجل التعديلات: إضافة فقط، لا يُعدَّل ولا يُحذف |
 | `correspondence/{auto}` | `direction (in/out), serial, date, party, subject, reference, followUp` |
-| `meta/finance` | `openingBalance, workDaysPerMonth, financeOfficer, chairman, orgAddress, orgPhone` |
+| `meta/finance` | `openingBalance, defaultAccountId, workDaysPerMonth, rates[], costReducing[], schemaVersion, التوقيعات والعنوان وشكل Excel` — و`meta/financeLists` للقوائم التي يراها كل الموظفين |
 | `documents/{auto}` | `type, title, subtitle, ref, date, meta, params, tables, texts, signatures, createdBy, updatedAt, sharing?, sharedId?, sharedEditors?, reportType? ('program'), program?` — للمالية فقط |
 | `logins/{username}` | بريد حساب الدخول الحالي بعد «تعيين كلمة مرور جديدة» — يُقرأ قبل الدخول، ويكتبه المدير فقط |
 | `shared/{auto}` | نسخة مثبتة للتعديل المشترك: `kind (report/document), title, subtitle, content, docId, rev, status (open/closed), audience (['all'] أو معرّفات مدرسين؛ [] بعد الإنهاء), editors[], createdBy, updatedBy, reportType? ('program'), program?` — يقرؤها المدير ومن في `audience`، ويعدّل المدرس `content` فقط وهي مفتوحة |
@@ -291,7 +313,12 @@ js/app.js               الواجهة والأحداث
 js/data.js              طبقة Firebase (دخول، اشتراكات لحظية، أوامر الكتابة، النسخ الاحتياطي)
 js/logic.js             الحسابات (كانت في السيرفر): الحضور، الغياب، الرصيد، التقارير، استيراد CSV
 js/finance.js           الحسابات المالية: المرتبات، أقساط السلف، كشف الخزينة، الملخصات، التفقيط
-js/office.js            واجهة الشؤون الإدارية والمالية
+js/office.js            واجهة الشؤون الإدارية والمالية: التنقل والرئيسية وشؤون الموظفين والنموذج العام
+js/finance/ledger.js    حسابات الدفتر: الأرصدة والتسويات والميزانية والمرتبات والترقية (دوال خالصة مختبرة)
+js/finance/models.js    نموذج كل تقرير مرة واحدة: للشاشة والطباعة وExcel
+js/finance/workbook.js  مولّد ملفات Excel للتقارير
+js/finance/             ui (أدوات مشتركة) cash settle people reports settings importer importui defaults
+css/finance.css         شاشات المالية
 js/reportlogic.js       تحليلات التقرير الشامل (دوال خالصة مختبرة): المؤشرات، المقارنة، الاتجاهات، التوصيات، صياغة الأعداد بالعربية
 js/report.js            واجهة التقرير الشامل: الإعداد، المستند، الرسم، تصدير Word و Excel
 js/perf.js              نافذة «تسجيل الأداء اليومي» وشاشة إدارة الاختيارات في الإعدادات
@@ -314,6 +341,7 @@ npm install --legacy-peer-deps
 npm test                 # اختبارات منطق الحسابات (بدون أي خدمات)
 npm run test:rules       # اختبار قواعد الأمان على Firebase Emulator (يحتاج Java)
 npm run test:e2e         # اختبار شامل في المتصفح على Emulator (يحتاج Java + Playwright)
+npm run test:e2e:finance # اختبار شاشات المالية كلها على لاب وهاتف معاً (يحتاج Java + Playwright)
 npm run build:firebase   # إعادة بناء مكتبة Firebase بعد تحديث نسختها
 ```
 

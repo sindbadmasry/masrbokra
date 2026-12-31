@@ -11,7 +11,8 @@ const CONFIG = `export const firebaseConfig = { apiKey: "demo-key", authDomain: 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(cond ? 'ok  ' : 'FAIL', name, cond ? '' : extra); };
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
-const browser = await chromium.launch({ args: ['--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights'] });
+// أسماء الملفات العربية تحتاج UTF-8 في بيئة التشغيل
+const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' }, args: ['--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights'] });
 
 async function newApp(viewport) {
   const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', deviceScaleFactor: SHOTS ? 2 : 1, acceptDownloads: true }), p = await ctx.newPage();
@@ -55,7 +56,7 @@ const ym = await A.evaluate(() => { const d = new Date(); return `${d.getFullYea
 
 const tab = async (p, t) => { await panel(p, 'settings'); await p.click(`[data-action="fin-settings"][data-tab="${t}"]`); await wait(100); };
 const files = [];
-const grab = async (p, click) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 10000 }), click()]); const f = `${OUT}x-${files.length}-${d.suggestedFilename()}`; await d.saveAs(f); files.push(f); return fs.readFileSync(f).slice(0, 2).toString() === 'PK'; };
+const grab = async (p, click) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 10000 }), click()]); const f = `${OUT}x-${files.length}-${d.suggestedFilename()}`; await d.saveAs(f); files.push(f); return /[ء-ي].*\.xlsx$/.test(f) && fs.readFileSync(f).slice(0, 2).toString() === 'PK'; };
 /** كل قسم مستقل: تعطل قسم لا يوقف الباقي */
 const step = async (name, fn) => {
   const t = Date.now();
@@ -238,6 +239,19 @@ await panel(A, 'expenses'); ok('ويصل للاب بعد عودة الاتصال
 await step('سجل التعديلات', async () => {
 await tab(A, 'audit'); await A.click('[data-action="fin-preset"][data-p="month"]'); await A.click('[data-action="audit-load"]'); await wait(1500);
 ok('سجل التعديلات يعرض العمليات ومن قام بها', await has(A, 'إضافة') && await has(A, 'المدير')); await shot(A, 'audit');
+});
+
+/* ---------- ترقية البيانات القديمة ---------- */
+await step('ترقية البيانات القديمة', async () => {
+const fs_ = (id, f) => fetch(`http://127.0.0.1:8080/v1/projects/${PROJECT}/databases/(default)/documents/transactions?documentId=${id}`, { method: 'POST', headers: { authorization: 'Bearer owner', 'content-type': 'application/json' }, body: JSON.stringify({ fields: f }) });
+const s = (v) => ({ stringValue: v }), r = await fs_('old1', { date: s(`${year}-02-10`), type: s('expense'), category: s('إيجار'), amount: { doubleValue: 40 }, party: s('مالك'), createdAt: { timestampValue: `${year}-02-10T10:00:00Z` } });
+ok('زرع حركة بالشكل القديم', r.ok, await r.text());
+await tab(A, 'upgrade'); await A.waitForSelector('[data-action="up-run"]');
+await A.click('[data-action="up-run"]'); ok('المعاينة تؤكد تطابق الأرصدة', /الأرصدة متطابقة/.test(await A.innerText('#office-form')));
+const [bk] = await Promise.all([A.waitForEvent('download'), A.click('#office-form button[type=submit]')]); const f = `${OUT}backup.json`; await bk.saveAs(f);
+const j = JSON.parse(fs.readFileSync(f, 'utf8')); fs.rmSync(f); ok('نسخة احتياطية فيها كل المجموعات قبل الترقية', JSON.stringify(j).includes('مالك') && JSON.stringify(j).includes('مشروع تجريبي'));
+ok('اكتمال الترقية', await has(A, 'أحدث شكل'), await text(A));
+await panel(A, 'expenses'); ok('الحركة القديمة تنتظر التوزيع', /[1-9]/.test(await A.innerText('.fin-subnav')));
 });
 
 /* ---------- عرض الشاشات بلا تمرير أفقي للصفحة ---------- */
