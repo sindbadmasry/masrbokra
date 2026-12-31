@@ -3,6 +3,8 @@
    المرتبات، السلف، الخزينة، الملخصات
    ========================================================= */
 
+import { COST_REDUCING } from './finance/defaults.js';
+
 export const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 export const sum = (arr, fn = (x) => x) => round2(arr.reduce((t, x) => t + (Number(fn(x)) || 0), 0));
 
@@ -78,6 +80,50 @@ export function advanceRemaining(adv, approvedMonths) {
   return round2(round2(adv.amount) - paid);
 }
 
+/* ---------------- السائقون ---------------- */
+
+export const tripSheetId = (employeeId, period) => `${employeeId}_${period}`;
+export function tripTotals(sheet) {
+  const routes = (sheet && sheet.routes) || [];
+  const counts = routes.map((_, i) => Object.values((sheet && sheet.days) || {}).reduce((t, d) => t + (+(d || [])[i] || 0), 0));
+  const amounts = routes.map((r, i) => round2(counts[i] * (+r.rate || 0)));
+  return { counts, amounts, count: counts.reduce((a, b) => a + b, 0), amount: sum(amounts), days: Object.values((sheet && sheet.days) || {}).filter(d => (d || []).some(x => +x)).length };
+}
+
+/* ---------------- الضرائب والتأمينات ---------------- */
+
+/** النسب السارية في شهر */
+export function ratesFor(rates, month) {
+  return [...(rates || [])].filter(r => r.from && r.from.slice(0, 7) <= month).sort((a, b) => b.from.localeCompare(a.from))[0] || null;
+}
+export function insuranceOf(employee, rate) {
+  if (!employee.insured || !rate) return { base: 0, employee: round2(employee.insurance), employer: 0 };
+  let base = round2(employee.insuranceWage || employee.baseSalary);
+  if (+rate.insMin) base = Math.max(base, +rate.insMin);
+  if (+rate.insMax) base = Math.min(base, +rate.insMax);
+  return { base, employee: round2(base * (+rate.employeeInsPct || 0) / 100), employer: round2(base * (+rate.employerInsPct || 0) / 100) };
+}
+/** ضريبة الشهر من الشرائح السنوية: [{ upTo, pct }] والأخيرة بلا حد */
+export function taxOf(monthlyTaxable, rate) {
+  const br = (rate && rate.taxBrackets) || [];
+  if (!br.length) return 0;
+  const annual = Math.max(0, monthlyTaxable * 12 - (+rate.personalExemption || 0));
+  let tax = 0, from = 0;
+  for (const b of [...br].sort((x, y) => (+x.upTo || Infinity) - (+y.upTo || Infinity))) {
+    const to = +b.upTo || Infinity;
+    if (annual > from) tax += (Math.min(annual, to) - from) * (+b.pct || 0) / 100;
+    from = to;
+  }
+  return round2(tax / 12);
+}
+
+/** نوع خصم مسجل يدوياً حسب بنده */
+export function adjustmentKind(category, reducing = COST_REDUCING) {
+  if (category === 'تأمينات') return 'insurance';
+  if (category === 'ضرائب') return 'tax';
+  return reducing.includes(category) ? 'absence' : 'penalty';
+}
+
 /* ---------------- المرتبات ---------------- */
 
 /**
@@ -88,24 +134,28 @@ export function advanceRemaining(adv, approvedMonths) {
  * @param {Array}  p.adjustments     خصومات ومكافآت (kind: deduction|bonus, month)
  * @param {Array}  p.advances        السلف
  * @param {Map|object} p.absences    uid -> { absentDays, unpaidLeaveDays, absentDates? }
- * @param {object} p.settings        { workDaysPerMonth }
+ * @param {object} p.settings        { workDaysPerMonth, rates, costReducing }
+ * @param {Array}  p.tripSheets      كشوف حضور السائقين
  */
 export function computePayroll(p) {
   const { month } = p;
   const workDays = Math.max(1, Number(p.settings && p.settings.workDaysPerMonth) || 30);
+  const rate = ratesFor(p.settings && p.settings.rates, month);
+  const reducing = (p.settings && p.settings.costReducing) || COST_REDUCING;
   const absences = p.absences instanceof Map ? p.absences : new Map(Object.entries(p.absences || {}));
 
   const lines = (p.employees || [])
     .filter(e => e.active !== false && (!e.hireDate || e.hireDate.slice(0, 7) <= month))
     .map(e => {
-      const base = round2(e.baseSalary);
+      const trips = e.payType === 'trip' || e.payType === 'day' ? tripTotals((p.tripSheets || []).find(t => t.employeeId === e._id && t.period === month)) : null;
+      const base = trips ? trips.amount : round2(e.baseSalary);
       const allowances = round2(e.allowances);
-      const daily = round2(base / workDays);
+      const daily = trips ? 0 : round2(base / workDays);
       const items = [];
       const earn = (label, amount) => { if (round2(amount)) items.push({ kind: 'earning', label, amount: round2(amount) }); };
-      const deduct = (label, amount) => { if (round2(amount)) items.push({ kind: 'deduction', label, amount: round2(amount) }); };
+      const deduct = (label, amount, cat) => { if (round2(amount)) items.push({ kind: 'deduction', label, amount: round2(amount), cat }); };
 
-      earn('الراتب الأساسي', base);
+      earn(trips ? `أجر ${trips.count} ${e.payType === 'day' ? 'يوم' : 'مرة'}` : 'الراتب الأساسي', base);
       earn('بدلات ثابتة', allowances);
 
       const myAdj = (p.adjustments || []).filter(a => a.employeeId === e._id && a.month === month);
@@ -122,23 +172,28 @@ export function computePayroll(p) {
         manualAmount: sum(absenceAdj, a => round2(a.amount))
       };
       const unpaidDays = abs.unpaidLeaveDays || 0;
-      if (absentDays) deduct(`غياب ${absentDays} يوم`, daily * absentDays);
-      if (unpaidDays) deduct(`إجازة بدون أجر ${unpaidDays} يوم`, daily * unpaidDays);
+      if (absentDays) deduct(`غياب ${absentDays} يوم`, daily * absentDays, 'absence');
+      if (unpaidDays) deduct(`إجازة بدون أجر ${unpaidDays} يوم`, daily * unpaidDays, 'absence');
 
-      myAdj.filter(a => a.kind === 'deduction').forEach(a => deduct(`${a.category}${a.reason ? ' — ' + a.reason : ''}`, a.amount));
+      myAdj.filter(a => a.kind === 'deduction').forEach(a => deduct(`${a.category}${a.reason ? ' — ' + a.reason : ''}`, a.amount, adjustmentKind(a.category, reducing)));
 
       (p.advances || []).filter(a => a.employeeId === e._id).forEach(a => {
         const inst = advanceInstallmentFor(a, month);
-        if (inst) deduct('قسط سلفة', inst);
+        if (inst) deduct('قسط سلفة', inst, 'advance');
       });
 
-      deduct('تأمينات اجتماعية', e.insurance);
-
       const gross = sum(items.filter(i => i.kind === 'earning'), i => i.amount);
+      const ins = insuranceOf(e, rate);
+      deduct('تأمينات اجتماعية', ins.employee, 'insurance');
+      const unearned = sum(items.filter(i => i.cat === 'absence'), i => i.amount);
+      const tax = !e.taxable ? 0 : +e.taxFixed ? round2(e.taxFixed) : taxOf(round2(gross - unearned - ins.employee), rate);
+      deduct('ضريبة كسب العمل', tax, 'tax');
+
       const deductions = sum(items.filter(i => i.kind === 'deduction'), i => i.amount);
       return {
         employeeId: e._id, employeeUid: e.uid || '', name: e.name, jobTitle: e.jobTitle || '',
         paymentMethod: e.paymentMethod || 'نقدي',
+        payType: e.payType || 'monthly', trips: trips ? trips.count : 0, insured: !!e.insured, insuranceBase: ins.base, employerInsurance: ins.employer, tax,
         baseSalary: base, dailyRate: daily, absentDays, unpaidLeaveDays: unpaidDays, absence,
         items, gross, deductions, net: round2(gross - deductions)
       };
@@ -159,6 +214,8 @@ export function computePayroll(p) {
 
 /* ---------------- الخزينة ---------------- */
 
+/** الحركات التي تدخل ملخصات الخزينة: لا ملغاة ولا تحويل بين الحسابات ولا بيانات تاريخية مستوردة */
+export const inTotals = (t) => !t.void && !t.noCash && t.type !== 'transfer';
 const signed = (t) => (t.type === 'income' ? 1 : -1) * round2(t.amount);
 /** وقت إنشاء السجل لترتيب حركات اليوم الواحد (السجل الذي لم يُرفع بعد يُعتبر الأحدث) */
 export function createdMillis(r) {
@@ -173,7 +230,7 @@ const byDate = (a, b) => String(a.date).localeCompare(String(b.date)) || created
 
 /** كشف حساب الخزينة لفترة مع الرصيد الجاري */
 export function treasuryStatement({ transactions, openingBalance = 0, start, end }) {
-  const all = [...(transactions || [])].sort(byDate);
+  const all = (transactions || []).filter(inTotals).sort(byDate);
   const opening = round2((Number(openingBalance) || 0) + sum(all.filter(t => start && t.date < start), signed));
   let balance = opening;
   const rows = all.filter(t => (!start || t.date >= start) && (!end || t.date <= end)).map(t => {
@@ -187,7 +244,7 @@ export function treasuryStatement({ transactions, openingBalance = 0, start, end
 
 export function summarizeByCategory(transactions) {
   const map = new Map();
-  for (const t of transactions || []) {
+  for (const t of (transactions || []).filter(inTotals)) {
     const key = `${t.type}|${t.category || 'غير مصنف'}`;
     if (!map.has(key)) map.set(key, { type: t.type, category: t.category || 'غير مصنف', total: 0, count: 0 });
     const r = map.get(key);
@@ -201,7 +258,7 @@ export function monthlySummary(transactions, year) {
   const rows = [];
   for (let m = 1; m <= 12; m++) {
     const month = `${year}-${String(m).padStart(2, '0')}`;
-    const list = (transactions || []).filter(t => String(t.date).startsWith(month));
+    const list = (transactions || []).filter(t => inTotals(t) && String(t.date).startsWith(month));
     const income = sum(list.filter(t => t.type === 'income'), t => t.amount);
     const expense = sum(list.filter(t => t.type === 'expense'), t => t.amount);
     const payroll = sum(list.filter(t => t.type === 'expense' && t.category === 'مرتبات'), t => t.amount);

@@ -381,6 +381,100 @@ await t('إرجاع الدخول الأصلي', async () => {
 }
 
 // ---- إيقاف الحساب ----
+// ---- النظام المالي الجديد ----
+{
+  const by = { createdBy: 'f1', createdAt: serverTimestamp() };
+  const tx = (o = {}) => ({ date: '2025-03-10', period: '2025-03', type: 'expense', amount: 100, accountId: 'cash', lines: [], ...by, ...o });
+  const put = (db, path, d) => setDoc(doc(db, path), d);
+  await t('المدرس لا يقرأ أي مجموعة مالية جديدة', async () => {
+    for (const c of ['accounts', 'items', 'parties', 'projects', 'receipts', 'cheques', 'settlements', 'budgets', 'tripSheets', 'assets', 'attachments', 'periods', 'auditLog']) await assertFails(getDocs(collection(teacher, c)));
+  });
+  await t('المحاسب يضيف حساباً وبنداً وجهة ومشروعاً', async () => {
+    await assertSucceeds(put(finance, 'accounts/cash', { name: 'الخزنة', type: 'cash', openingBalance: 0 }));
+    await assertSucceeds(put(finance, 'items/i1', { name: 'بند', kind: 'expense' }));
+    await assertSucceeds(put(finance, 'parties/p1', { name: 'جهة', roles: ['funder'] }));
+    await assertSucceeds(put(finance, 'projects/pr1', { name: 'مشروع', funders: [] }));
+    await assertFails(put(finance, 'items/i2', { name: '', kind: 'expense' }));
+    await assertFails(deleteDoc(doc(finance, 'items/i1')));
+  });
+  await t('حركة صحيحة تُقبل، والتحويل لنفس الحساب مرفوض', async () => {
+    await assertSucceeds(put(finance, 'transactions/x1', tx()));
+    await assertFails(put(finance, 'transactions/x2', tx({ type: 'transfer', toAccountId: 'cash' })));
+    await assertSucceeds(put(finance, 'transactions/x2', tx({ type: 'transfer', toAccountId: 'bank' })));
+    await assertFails(put(finance, 'transactions/x3', tx({ period: '2025-13' })));
+  });
+  await t('الحركة لا تُحذف حتى من المدير، وتُلغى بسبب فقط', async () => {
+    await assertFails(deleteDoc(doc(admin, 'transactions/x1')));
+    await assertFails(updateDoc(doc(finance, 'transactions/x1'), { void: true }));
+    await assertSucceeds(updateDoc(doc(finance, 'transactions/x1'), { void: true, voidReason: 'خطأ' }));
+  });
+  await t('إقفال الشهر للمدير فقط ويمنع الإضافة والتعديل والنقل إليه', async () => {
+    await assertFails(put(finance, 'periods/2025-04', { status: 'closed' }));
+    await assertSucceeds(put(finance, 'transactions/x4', tx({ date: '2025-04-02', period: '2025-04' })));
+    await assertSucceeds(put(admin, 'periods/2025-04', { status: 'closed' }));
+    await assertFails(put(finance, 'transactions/x5', tx({ date: '2025-04-02', period: '2025-04' })));
+    await assertFails(put(finance, 'transactions/x5', tx({ date: '2025-05-02', period: '2025-04' })));
+    await assertFails(updateDoc(doc(finance, 'transactions/x4'), { amount: 5 }));
+    await assertFails(updateDoc(doc(finance, 'transactions/x4'), { date: '2025-05-02', period: '2025-05' }));
+    await assertSucceeds(updateDoc(doc(finance, 'transactions/x4'), { attachmentCount: 1 }));
+    await assertSucceeds(put(admin, 'periods/2025-04', { status: 'open' }));
+    await assertSucceeds(updateDoc(doc(finance, 'transactions/x4'), { amount: 5 }));
+  });
+  await t('دفعة كبيرة على خمسة شهور مختلفة تُقبل', async () => {
+    const b = writeBatch(finance);
+    for (let i = 0; i < 60; i++) { const m = `2024-0${1 + i % 5}`; b.set(doc(finance, `transactions/b${i}`), tx({ date: `${m}-05`, period: m })); }
+    await assertSucceeds(b.commit());
+  });
+  await t('رقم الإيصال لا يتكرر في نفس الدفتر', async () => {
+    const rc = (o = {}) => ({ book: 'cash', receiptNo: '10', date: '2025-03-01', amount: 50, ...by, ...o });
+    await assertSucceeds(put(finance, 'receipts/cash_10', rc()));
+    await assertFails(put(finance, 'receipts/cash_10', rc({ amount: 70 })));
+    await assertFails(put(finance, 'receipts/other', rc()));
+    await assertSucceeds(updateDoc(doc(finance, 'receipts/cash_10'), { void: true, voidReason: 'لاغي' }));
+    await assertSucceeds(put(finance, 'receipts/inkind_10', rc({ book: 'inkind' })));
+    await assertFails(deleteDoc(doc(admin, 'receipts/cash_10')));
+  });
+  await t('الشيك: رقم نصي وحالة معروفة', async () => {
+    const c = { direction: 'in', chequeNo: '0012', date: '2025-03-01', amount: 10, status: 'received', allocations: [] };
+    await assertSucceeds(put(finance, 'cheques/c1', c));
+    await assertFails(put(finance, 'cheques/c2', { ...c, chequeNo: 12 }));
+    await assertFails(put(finance, 'cheques/c2', { ...c, status: 'lost' }));
+  });
+  await t('التسوية المعتمدة لا يغيرها إلا المدير', async () => {
+    const s = { projectId: 'pr1', period: '2025-03', status: 'draft', overrides: [] };
+    await assertSucceeds(put(finance, 'settlements/pr1_2025-03', s));
+    await assertFails(put(finance, 'settlements/x', s));
+    await assertSucceeds(updateDoc(doc(finance, 'settlements/pr1_2025-03'), { status: 'approved' }));
+    await assertFails(updateDoc(doc(finance, 'settlements/pr1_2025-03'), { status: 'draft' }));
+    await assertSucceeds(updateDoc(doc(admin, 'settlements/pr1_2025-03'), { status: 'draft' }));
+  });
+  await t('السائق يقرأ كشفه هو فقط', async () => {
+    await assertSucceeds(put(finance, 'tripSheets/e1_2025-03', { employeeId: 'e1', employeeUid: 't1', period: '2025-03', routes: [], days: {} }));
+    await assertSucceeds(put(finance, 'tripSheets/e9_2025-03', { employeeId: 'e9', employeeUid: 'zz', period: '2025-03', routes: [], days: {} }));
+    await assertSucceeds(getDoc(doc(teacher, 'tripSheets/e1_2025-03')));
+    await assertFails(getDoc(doc(teacher, 'tripSheets/e9_2025-03')));
+  });
+  await t('المرفقات: صورة بحجم محدود، ولا يقرؤها المدرس', async () => {
+    const a = { ownerCol: 'transactions', ownerId: 'x1', name: 'a.jpg', mime: 'image/jpeg', data: 'abc', size: 3 };
+    await assertSucceeds(put(finance, 'attachments/a1', a));
+    await assertFails(put(finance, 'attachments/a2', { ...a, mime: 'text/html' }));
+    await assertFails(put(finance, 'attachments/a2', { ...a, data: 'x'.repeat(900001) }));
+    await assertFails(getDoc(doc(teacher, 'attachments/a1')));
+  });
+  await t('سجل التعديلات إضافة فقط وباسم صاحبه', async () => {
+    const l = { col: 'transactions', docId: 'x1', action: 'update', ...by };
+    await assertSucceeds(put(finance, 'auditLog/l1', l));
+    await assertFails(put(finance, 'auditLog/l2', { ...l, createdBy: 'a1' }));
+    await assertFails(updateDoc(doc(admin, 'auditLog/l1'), { action: 'x' }));
+    await assertFails(deleteDoc(doc(admin, 'auditLog/l1')));
+  });
+  await t('قوائم الاختيار يقرؤها المدرس ولا يعدلها', async () => {
+    await assertSucceeds(put(finance, 'meta/financeLists', { claims: ['أ'] }));
+    await assertSucceeds(getDoc(doc(teacher, 'meta/financeLists')));
+    await assertFails(put(teacher, 'meta/financeLists', { claims: [] }));
+  });
+}
+
 await t('الحساب الموقوف يفقد الوصول', async () => {
   await assertSucceeds(updateDoc(doc(admin, 'users/t1'), { active: false }));
   await assertFails(getDocs(collection(teacher, 'students')));

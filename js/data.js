@@ -484,9 +484,9 @@ export function deleteStudent(id) {
 
 /** كتابة مجموعة كبيرة على دفعات (حد Firestore 500 عملية للدفعة) */
 async function batchedSet(entries) {
-  for (let i = 0; i < entries.length; i += 400) {
+  for (const part of chunkWrites(entries, ([, data]) => data)) {
     const batch = writeBatch(db);
-    entries.slice(i, i + 400).forEach(([ref, data]) => batch.set(ref, data, { merge: true }));
+    part.forEach(([ref, data]) => batch.set(ref, data, { merge: true }));
     await batch.commit();
   }
 }
@@ -523,7 +523,8 @@ export function saveChoices(me, { add = [], update = [], remove = [] } = {}) {
 /* ---------------- الشؤون الإدارية والمالية ---------------- */
 
 /** المجموعات المسموح الكتابة فيها من شاشة الشؤون الإدارية (والصلاحيات تفرضها firestore.rules) */
-const OFFICE_COLLECTIONS = new Set(['employees', 'requests', 'claims', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'documents', 'meta']);
+const OFFICE_COLLECTIONS = new Set(['employees', 'requests', 'claims', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'documents', 'meta',
+  'accounts', 'items', 'parties', 'projects', 'receipts', 'cheques', 'settlements', 'budgets', 'tripSheets', 'assets', 'attachments', 'periods', 'auditLog']);
 
 /** مجموعات يُسمح بالاشتراك فيها للقراءة فقط من الشؤون الإدارية */
 const OFFICE_READ_ONLY = new Set(['leaves']);
@@ -543,17 +544,49 @@ export function watchOffice(col, fn, onError, field, value) {
   return watch(q, fn, onError);
 }
 
-export function watchFinanceSettings(fn, onError) {
+/** قوائم الاختيار (بنود المطالبات، طرق الدفع...): يقرؤها كل الأعضاء لأنها تظهر في نماذجهم */
+export const watchFinanceLists = (fn, onError) => watchMeta('financeLists', fn, onError);
+export const watchFinanceSettings = (fn, onError) => watchMeta('finance', fn, onError);
+
+function watchMeta(id, fn, onError) {
   let unsub = null;
   try {
-    unsub = onSnapshot(doc(db, 'meta', 'finance'), snap => fn(snap.exists() ? snap.data() : {}), err => onError && onError(translateError(err)));
+    unsub = onSnapshot(doc(db, 'meta', id), snap => fn(snap.exists() ? snap.data() : {}), err => onError && onError(translateError(err)));
   } catch (e) { onError && onError(translateError(e)); }
   return () => unsub && unsub();
 }
 
+/** سجلات مرتبطة بسجل آخر أو بفترة، تُقرأ عند الحاجة فقط (المرفقات، سجل التعديلات) */
+export async function fetchOffice(col, ...conds) {
+  if (!OFFICE_COLLECTIONS.has(col)) throw new Error('مجموعة غير مسموحة: ' + col);
+  const snap = await getDocs(query(collection(db, col), ...conds.map(([f, op, v]) => where(f, op, v))));
+  return snap.docs.map(d => Object.assign({ _id: d.id }, d.data()));
+}
+
+/**
+ * تقسيم الكتابات إلى دفعات. قواعد الأمان تقرأ حالة إقفال كل شهر تمسه الدفعة،
+ * وFirestore يسمح بعدد محدود من هذه القراءات في الدفعة الواحدة.
+ */
+const MAX_MONTHS = 5;
+function chunkWrites(list, dataOf) {
+  const out = [];
+  let cur = [], months = new Set(), bytes = 0;
+  for (const w of list) {
+    const d = dataOf(w) || {};
+    const mine = [d.period, typeof d.date === 'string' ? d.date.slice(0, 7) : ''].filter(Boolean);
+    const next = new Set([...months, ...mine]);
+    if (cur.length && (cur.length >= 450 || next.size > MAX_MONTHS || bytes > 4e6)) { out.push(cur); cur = []; months = new Set(mine); bytes = 0; } else months = next;
+    bytes += typeof d.data === 'string' ? d.data.length : 0;
+    cur.push(w);
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
 /**
  * تنفيذ عدة عمليات معاً (كلها تنجح أو كلها تفشل) — تعمل بدون إنترنت.
- * ops: [{ op: 'add'|'set'|'update'|'delete', col, id?, data? }]
+ * ops: [{ op: 'add'|'set'|'update'|'delete', col, id?, data?, months? }]
+ * months: الشهور التي يمسها تعديل لا يحمل تاريخاً (لتقسيم الدفعات الكبيرة)
  * يرجع { result: 'synced'|'local', ids: [...] } — ids هي معرفات السجلات المضافة بالترتيب.
  */
 export async function officeBatch(me, ops, label = 'officeBatch') {
@@ -568,18 +601,19 @@ export async function officeBatch(me, ops, label = 'officeBatch') {
       data.updatedBy = me.uid;
       if (o.op === 'add') { data.createdAt = serverTimestamp(); data.createdBy = me.uid; data.createdByName = me.name; }
     }
-    return { op: o.op, ref: r, data, merge: o.merge };
+    return { op: o.op, ref: r, data, merge: o.merge, months: o.months };
   });
   const result = await write(async () => {
-    for (let i = 0; i < prepared.length; i += 450) {
+    // الدفعات تُرسل معاً بلا انتظار متتابع حتى تُطبق كلها على الجهاز فوراً حتى بدون إنترنت
+    await Promise.all(chunkWrites(prepared, p => p.months || p.data).map(part => {
       const batch = writeBatch(db);
-      prepared.slice(i, i + 450).forEach(p => {
+      part.forEach(p => {
         if (p.op === 'delete') batch.delete(p.ref);
         else if (p.op === 'update') batch.update(p.ref, p.data);
         else batch.set(p.ref, p.data, p.merge ? { merge: true } : {});
       });
-      await batch.commit();
-    }
+      return batch.commit();
+    }));
   }, label);
   return { result, ids };
 }
@@ -587,11 +621,20 @@ export async function officeBatch(me, ops, label = 'officeBatch') {
 /* ---------------- النسخ الاحتياطي ---------------- */
 
 const BACKUP_COLLECTIONS = ['users', 'students', 'activities', 'attendance', 'performance', 'leaves',
-  'employees', 'requests', 'claims', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'documents'];
+  'employees', 'requests', 'claims', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'documents',
+  'accounts', 'items', 'parties', 'projects', 'receipts', 'cheques', 'settlements', 'budgets', 'tripSheets', 'assets', 'financeMeta'];
+/** مجموعات تُحفظ في النسخة ولا تُسترجع آلياً: سجل التعديلات لا يُكتب إلا لحظة التعديل، والإقفال قرار المدير */
+const BACKUP_READ_ONLY = ['auditLog', 'periods'];
+const FINANCE_META = ['finance', 'financeLists'];
 
-export async function exportBackup() {
+export async function exportBackup({ attachments = false } = {}) {
   const out = { app: 'masrbokra', version: 1, exportedAt: new Date().toISOString(), collections: {} };
-  for (const name of BACKUP_COLLECTIONS) {
+  for (const name of [...BACKUP_COLLECTIONS, ...BACKUP_READ_ONLY, ...(attachments ? ['attachments'] : [])]) {
+    if (name === 'financeMeta') {
+      const docs = await Promise.all(FINANCE_META.map(id => getDoc(doc(db, 'meta', id))));
+      out.collections[name] = docs.filter(d => d.exists()).map(d => { const { updatedAt, ...data } = d.data(); return Object.assign({ _id: d.id }, data); });
+      continue;
+    }
     const snap = await getDocs(collection(db, name));
     out.collections[name] = snap.docs.map(d => {
       const data = d.data();
@@ -606,13 +649,13 @@ export async function exportBackup() {
 export async function importBackup(backup) {
   if (!backup || !backup.collections) throw new Error('ملف غير صالح');
   const entries = [];
-  for (const name of BACKUP_COLLECTIONS) {
+  for (const name of [...BACKUP_COLLECTIONS, 'attachments']) {
     if (name === 'users') continue; // الحسابات تُنشأ من شاشة المستخدمين فقط
     for (const row of backup.collections[name] || []) {
       const data = Object.assign({}, row);
       const id = data._id || (name === 'students' ? String(data.id) : null);
       delete data._id;
-      entries.push([id ? doc(db, name, String(id)) : doc(collection(db, name)), data]);
+      entries.push([id ? doc(db, name === 'financeMeta' ? 'meta' : name, String(id)) : doc(collection(db, name)), data]);
     }
   }
   await batchedSet(entries);

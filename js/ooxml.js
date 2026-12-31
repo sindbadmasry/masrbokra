@@ -481,16 +481,19 @@ function coreProps(title) {
    ========================================================= */
 
 /** سجل أنماط Excel: كل نمط يُعرَّف بخصائصه ويُعاد رقمه (بدون تكرار) */
-function styleRegistry() {
+/** أنماط الخلايا. palette وnumFmts للملفات المالية متعددة الأوراق (finance/workbook.js) */
+export function styleRegistry({ palette, numFmts = [] } = {}) {
+  const P = palette ? { border: 'B6C2D1', navy: palette.primary, maroon: palette.accent } : C;
   const fonts = [], fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'], borders = [], xfs = [];
   const idx = (list, x) => { let i = list.indexOf(x); if (i < 0) { list.push(x); i = list.length - 1; } return i; };
   const font = ({ bold, size = 11, color, underline } = {}) => idx(fonts, `<font>${bold ? '<b/>' : ''}${underline ? '<u/>' : ''}<sz val="${size}"/>${color ? `<color rgb="FF${color}"/>` : ''}<name val="Arial"/><family val="2"/></font>`);
   const fill = (rgb) => rgb ? idx(fills, `<fill><patternFill patternType="solid"><fgColor rgb="FF${rgb}"/><bgColor indexed="64"/></patternFill></fill>`) : 0;
   const side = (s) => `<${s.name} style="${s.style}"><color rgb="FF${s.color}"/></${s.name}>`;
   const border = (kind) => {
-    if (kind === 'thin') return idx(borders, `<border>${['left', 'right', 'top', 'bottom'].map(n => side({ name: n, style: 'thin', color: C.border })).join('')}<diagonal/></border>`);
-    if (kind === 'grand') return idx(borders, `<border>${side({ name: 'left', style: 'thin', color: C.border })}${side({ name: 'right', style: 'thin', color: C.border })}${side({ name: 'top', style: 'double', color: C.navy })}${side({ name: 'bottom', style: 'thin', color: C.border })}<diagonal/></border>`);
-    if (kind === 'rule') return idx(borders, `<border><left/><right/><top/>${side({ name: 'bottom', style: 'double', color: C.maroon })}<diagonal/></border>`);
+    if (kind === 'thin') return idx(borders, `<border>${['left', 'right', 'top', 'bottom'].map(n => side({ name: n, style: 'thin', color: P.border })).join('')}<diagonal/></border>`);
+    if (kind === 'grand') return idx(borders, `<border>${side({ name: 'left', style: 'thin', color: P.border })}${side({ name: 'right', style: 'thin', color: P.border })}${side({ name: 'top', style: 'double', color: P.navy })}${side({ name: 'bottom', style: 'thin', color: P.border })}<diagonal/></border>`);
+    if (kind === 'rule') return idx(borders, `<border><left/><right/><top/>${side({ name: 'bottom', style: 'double', color: P.maroon })}<diagonal/></border>`);
+    if (kind === 'boxTop' || kind === 'boxBottom') return idx(borders, `<border>${side({ name: 'left', style: 'thin', color: P.border })}${side({ name: 'right', style: 'thin', color: P.border })}${kind === 'boxTop' ? side({ name: 'top', style: 'medium', color: P.navy }) + '<bottom/>' : '<top/>' + side({ name: 'bottom', style: 'thin', color: P.border })}<diagonal/></border>`);
     return idx(borders, '<border><left/><right/><top/><bottom/><diagonal/></border>');
   };
   border('none'); font({});
@@ -505,7 +508,7 @@ function styleRegistry() {
   };
   xf({ wrap: false }); // النمط 0
   const toXml = () => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="${borders.length}">${borders.join('')}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${numFmts.length ? `<numFmts count="${numFmts.length}">${numFmts.map(([id, code]) => `<numFmt numFmtId="${id}" formatCode="${xml(code)}"/>`).join('')}</numFmts>` : ''}<fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="${borders.length}">${borders.join('')}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>${numFmts.length ? '<dxfs count="1"><dxf><font><b/><color rgb="FFB91C1C"/></font><fill><patternFill><bgColor rgb="FFFEE2E2"/></patternFill></fill></dxf></dxfs>' : ''}</styleSheet>`;
   return { xf, toXml };
 }
 

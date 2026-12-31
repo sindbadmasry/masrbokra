@@ -182,6 +182,11 @@ service cloud.firestore {
     match /meta/finance {
       allow read, write: if isFinance();
     }
+    // قوائم الاختيار (بنود المطالبات، أنواع الطلبات): تظهر في نماذج كل الموظفين
+    match /meta/financeLists {
+      allow read: if isMember();
+      allow write: if isFinance();
+    }
 
     // الطلبات الإدارية والمطالبات المالية: الموظف يقدّم ويتابع طلباته، والمالية تعتمد وتصرف
     match /requests/{id} {
@@ -232,13 +237,111 @@ service cloud.firestore {
       allow read, write: if isFinance();
     }
 
-    // الخزينة: كل حركة لها تاريخ ونوع ومبلغ موجب
+    // إقفال الشهور: المدير يقفل ويفتح، والشهر المقفل لا تُضاف إليه حركة ولا تُعدّل
+    function validPeriod(p) { return p is string && p.matches('^[0-9]{4}-(0[1-9]|1[0-2])$'); }
+    function monthOpen(p) {
+      let path = /databases/$(database)/documents/periods/$(p);
+      return !exists(path) || get(path).data.status != 'closed';
+    }
+    function monthsOpen(d) { return monthOpen(d.date[0:7]) && (!('period' in d) || d.period == d.date[0:7] || monthOpen(d.period)); }
+    match /periods/{id} {
+      allow read: if isFinance();
+      allow create, update: if isAdmin() && validPeriod(id) && request.resource.data.status in ['open', 'closed'];
+    }
+
+    // دفتر الحسابات: كل حركة لها تاريخ ونوع ومبلغ موجب، ولا تُحذف بل تُلغى بسبب
+    function validTx(d) {
+      return validDate(d.date) && d.type in ['income', 'expense', 'transfer']
+        && d.amount is number && d.amount > 0
+        && (!('period' in d) || validPeriod(d.period))
+        && d.get('lines', []) is list && d.get('offsets', []) is list
+        && (d.type != 'transfer' || (d.accountId is string && d.toAccountId is string && d.accountId != d.toAccountId))
+        && (d.get('void', false) != true || (d.voidReason is string && d.voidReason.size() > 0));
+    }
     match /transactions/{id} {
       allow read: if isFinance();
+      allow create: if isFinance() && validTx(request.resource.data) && monthsOpen(request.resource.data);
+      allow update: if isFinance() && validTx(request.resource.data)
+        && ((monthsOpen(request.resource.data) && monthsOpen(resource.data)) || onlyChanged(['attachmentCount', 'updatedAt', 'updatedBy']));
+    }
+
+    // الدليل: لا يُحذف بند أو جهة إلا من المدير (والتطبيق يمنع حذف ما استُخدم)
+    function hasName() { return request.resource.data.name is string && request.resource.data.name.size() > 0; }
+    match /accounts/{id} {
+      allow read: if isFinance();
+      allow create, update: if isFinance() && hasName() && request.resource.data.type in ['cash', 'bank', 'custody'] && request.resource.data.openingBalance is number;
+      allow delete: if isAdmin();
+    }
+    match /items/{id} {
+      allow read: if isFinance();
+      allow create, update: if isFinance() && hasName() && request.resource.data.kind in ['expense', 'income'];
+      allow delete: if isAdmin();
+    }
+    match /parties/{id} {
+      allow read: if isFinance();
+      allow create, update: if isFinance() && hasName() && request.resource.data.roles is list;
+      allow delete: if isAdmin();
+    }
+    match /projects/{id} {
+      allow read: if isFinance();
+      allow create, update: if isFinance() && hasName() && request.resource.data.funders is list;
+      allow delete: if isAdmin();
+    }
+
+    // دفاتر الإيصالات: المعرّف = الدفتر + الرقم، فلا يتكرر رقم. جهاز ثانٍ يسجل نفس الرقم
+    // بدون إنترنت يصل كتعديل بتاريخ إنشاء مختلف فيُرفض (والاسترجاع من نسخة للمدير تاريخه نص)
+    match /receipts/{id} {
+      allow read: if isFinance();
       allow create, update: if isFinance() && validDate(request.resource.data.date)
-        && request.resource.data.type in ['income', 'expense']
-        && request.resource.data.amount is number && request.resource.data.amount > 0;
-      allow delete: if isFinance();
+        && request.resource.data.book in ['cash', 'subscription', 'inkind']
+        && request.resource.data.receiptNo is string && id == request.resource.data.book + '_' + request.resource.data.receiptNo
+        && request.resource.data.get('amount', 0) is number && request.resource.data.get('amount', 0) >= 0
+        && (resource == null || request.resource.data.createdAt == resource.data.createdAt || (isAdmin() && request.resource.data.createdAt is string));
+    }
+    match /cheques/{id} {
+      allow read: if isFinance();
+      allow create, update: if isFinance() && validDate(request.resource.data.date)
+        && request.resource.data.direction in ['in', 'out'] && request.resource.data.chequeNo is string
+        && request.resource.data.amount is number && request.resource.data.amount > 0
+        && request.resource.data.status in ['received', 'deposited', 'cleared', 'issued', 'bounced', 'cancelled']
+        && request.resource.data.get('allocations', []) is list;
+    }
+    // التسوية المعتمدة لا يغيرها إلا المدير
+    match /settlements/{id} {
+      allow read: if isFinance();
+      allow create, update: if isFinance() && validPeriod(request.resource.data.period)
+        && id == request.resource.data.projectId + '_' + request.resource.data.period
+        && request.resource.data.status in ['draft', 'approved']
+        && (resource == null || resource.data.status != 'approved' || isAdmin());
+    }
+    match /budgets/{id} {
+      allow read: if isFinance();
+      allow create, update: if isFinance() && request.resource.data.sections is list && request.resource.data.status in ['draft', 'approved']
+        && (resource == null || resource.data.status != 'approved' || isAdmin());
+      allow delete: if isAdmin();
+    }
+    // كشف مرات السائق والعهد العينية: صاحبها يراها
+    match /tripSheets/{id} {
+      allow read: if isFinance() || owns('employeeUid');
+      allow create, update: if isFinance() && validPeriod(request.resource.data.period) && request.resource.data.days is map
+        && id == request.resource.data.employeeId + '_' + request.resource.data.period;
+    }
+    match /assets/{id} {
+      allow read: if isFinance() || owns('employeeUid');
+      allow create, update: if isFinance() && hasName();
+      allow delete: if isAdmin();
+    }
+    match /attachments/{id} {
+      allow read, delete: if isFinance();
+      allow create: if isFinance() && request.resource.data.ownerId is string
+        && request.resource.data.mime in ['image/jpeg', 'image/png', 'application/pdf']
+        && request.resource.data.data is string && request.resource.data.data.size() < 900000;
+    }
+    // سجل التعديلات: إضافة فقط، لا يعدله أو يحذفه أحد ولا المدير
+    match /auditLog/{id} {
+      allow read: if isFinance();
+      allow create: if isFinance() && isOwnRecord() && request.resource.data.createdAt == request.time
+        && request.resource.data.col is string && request.resource.data.action is string;
     }
 
     match /correspondence/{id} {
