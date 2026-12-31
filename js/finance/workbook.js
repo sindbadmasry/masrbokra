@@ -63,12 +63,17 @@ function drawingXml(N, head, NS) {
 
 function sheetXml(m, S, C, logo, footer, active) {
   const tables = m.tables || [];
-  const N = Math.max(3, m.minCols || 0, ...tables.map(t => t.columns.length));
+  // العمود قد يمتد على أكثر من عمود في الورقة (span) حتى لا يغير جدول ثانوي عرض أعمدة الجدول الأول
+  const spanOf = (c) => c.span || 1;
+  tables.forEach(t => { t.at = []; t.columns.reduce((at, c) => { t.at.push(at); return at + spanOf(c); }, 0); t.width = t.columns.reduce((s, c) => s + spanOf(c), 0); });
+  const N = Math.max(3, m.minCols || 0, ...tables.map(t => t.width));
   const L = (i) => colLetter(i);
   /* ---- عرض الأعمدة ---- */
   const len = (v, type) => type === 'money' ? 12 : String(v ?? '').length;
   const widths = Array(N).fill(0);
-  tables.forEach(t => t.columns.forEach((c, i) => {
+  tables.forEach(t => t.columns.forEach((c, k) => {
+    if (spanOf(c) > 1) return;
+    const i = t.at[k];
     const all = (t.sections ? t.sections.flatMap(s => s.rows) : t.rows || []);
     const longest = all.reduce((x, r) => Math.max(x, len(r[c.key], c.type)), 0);
     const auto = NUMERIC.has(c.type) || c.type === 'date' ? W[c.type] : Math.min(46, Math.max(W[c.type] || W.text, longest * 1.05 + 2));
@@ -80,6 +85,20 @@ function sheetXml(m, S, C, logo, footer, active) {
   if (total0 < target) { const wide = widths.map((w, i) => ({ w, i })).filter(x => x.w >= 14); const add = (target - total0) / (wide.length || N); (wide.length ? wide : widths.map((w, i) => ({ i }))).forEach(x => { widths[x.i] += add; }); }
   const totalW = widths.reduce((a, b) => a + b, 0);
 
+  /** تقسيم عرض الورقة إلى k أجزاء متقاربة العرض */
+  const split = (k) => {
+    const out = [];
+    let from = 0, acc = 0;
+    for (let i = 0; i < k; i++) {
+      let to = from, goal = totalW * (i + 1) / k;
+      acc += widths[from];
+      while (to < N - (k - i) && Math.abs(acc + widths[to + 1] - goal) < Math.abs(acc - goal)) acc += widths[++to];
+      if (i === k - 1) to = N - 1;
+      out.push([from, to]);
+      from = to + 1;
+    }
+    return out;
+  };
   const rows = [], merges = [], cf = [];
   let r = 0, titleRow = null, freezeRow = null, filter = null;
   const add = (cells, ht) => { r++; rows.push({ r, ht, cells }); return r; };
@@ -102,8 +121,8 @@ function sheetXml(m, S, C, logo, footer, active) {
   /* ---- صندوق الملخص ---- */
   if (m.kpis && m.kpis.length) {
     add([], 6);
-    const k = Math.min(m.kpis.length, N), step = N / k;
-    const slots = m.kpis.slice(0, k).map((x, i) => [Math.round(i * step), Math.round((i + 1) * step) - 1, x]);
+    const k = Math.min(m.kpis.length, N);
+    const slots = split(k).map(([a, b], i) => [a, b, m.kpis[i]]);
     const top = r + 1;
     add(slots.flatMap(([a, b, x]) => span(a, b, xf({ font: { size: 9, bold: true, color: '64748B' }, fill: C.box, border: 'boxTop', h: 'center' }), { v: x.label })), 17);
     add(slots.flatMap(([a, b, x]) => span(a, b, xf({ font: { size: 14, bold: true, color: x.v < 0 ? 'B91C1C' : C.primary }, fill: C.box, border: 'boxBottom', h: 'center', type: x.type || 'money', wrap: false }), { v: x.v, f: x.f })), 25);
@@ -113,12 +132,16 @@ function sheetXml(m, S, C, logo, footer, active) {
   const info = [...(m.meta || []).filter(([, v]) => String(v ?? '') !== '').map(([label, v]) => ({ label, v })), ...(m.params || [])];
   if (info.length) {
     add([], 6);
+    let lt = 0, lw = widths[0];
+    while (lw < 24 && lt < N - 2) lw += widths[++lt];
+    const vc = lt + 1, ve = Math.max(vc, headTo);
     info.forEach(p => {
       const rowNo = r + 1;
-      if (p.id) pos.params[p.id] = `$${L(1)}$${rowNo}`;
+      if (p.id) pos.params[p.id] = `$${L(vc)}$${rowNo}`;
       const vs = xf({ border: 'thin', type: p.type, h: 'right', font: p.id ? { bold: true, color: '0000FF' } : {}, fill: p.id ? 'FFFBE6' : undefined });
-      add([{ c: 0, s: xf({ font: { bold: true, color: C.primary }, fill: C.tint, border: 'thin' }), v: p.label }, ...span(1, p.id ? 1 : Math.max(1, headTo), vs, { v: p.v })], Math.max(18, 15 * lines(p.v, totalW - widths[0])));
-      if (!p.id) merge(1, Math.max(1, headTo), rowNo);
+      add([...span(0, lt, xf({ font: { bold: true, color: C.primary }, fill: C.tint, border: 'thin' }), { v: p.label }), ...span(vc, p.id ? vc : ve, vs, { v: p.v })], Math.max(18, 15 * lines(p.v, totalW - lw)));
+      merge(0, lt, rowNo);
+      if (!p.id) merge(vc, ve, rowNo);
     });
   }
 
@@ -126,9 +149,14 @@ function sheetXml(m, S, C, logo, footer, active) {
   for (const t of tables) {
     add([], 8);
     if (t.title) merge(0, last, add(span(0, last, xf({ font: { bold: true, size: 12, color: C.primary } }), { v: t.title }), 20));
-    const cols = t.columns, T = pos.tables[t.id || 'main'] = { cols: Object.fromEntries(cols.map((c, i) => [c.key, i])), foot: {}, subs: [] };
+    const cols = t.columns, at = t.at, W2 = t.width, T = pos.tables[t.id || 'main'] = { cols: Object.fromEntries(cols.map((c, i) => [c.key, at[i]])), foot: {}, subs: [] };
+    const wide = cols.map((c, i) => [at[i], at[i] + spanOf(c) - 1]).filter(([a, b]) => b > a);
+    const cw = cols.map((c, i) => widths.slice(at[i], at[i] + spanOf(c)).reduce((a, b) => a + b, 0));
+    const mergeWide = (from = 0) => wide.forEach(([a, b]) => { if (a >= from) merge(a, b, r); });
+    const spread = (cell, i) => span(at[i], at[i] + spanOf(cols[i]) - 1, cell.s, { v: cell.v, f: cell.f });
     const hs = xf({ font: { bold: true, color: 'FFFFFF', size: cols.length > 9 ? 10 : 11 }, fill: C.primary, border: 'thin', h: 'center' });
-    const headRow = add(cols.map((c, i) => ({ c: i, s: hs, v: c.label })), Math.max(24, 15 * Math.max(...cols.map((c, i) => lines(c.label, widths[i])))));
+    const headRow = add(cols.flatMap((c, i) => spread({ s: hs, v: c.label }, i)), Math.max(24, 15 * Math.max(...cols.map((c, i) => lines(c.label, cw[i])))));
+    mergeWide();
     if (titleRow === null) { titleRow = headRow; if (!m.noFreeze) freezeRow = headRow; }
     const cellOf = (c, i, row, style) => {
       let v = row[c.key], type = c.type;
@@ -139,44 +167,44 @@ function sheetXml(m, S, C, logo, footer, active) {
     };
     const body = (list) => {
       const a = r + 1;
-      list.forEach((row, k) => add(cols.map((c, i) => cellOf(c, i, row, { fill: k % 2 ? C.zebra : undefined })), Math.max(18, 15 * Math.max(...cols.map((c, i) => NUMERIC.has(c.type) ? 1 : lines(row[c.key], widths[i]))) + 3)));
-      if (!list.length) merge(0, cols.length - 1, add(span(0, cols.length - 1, xf({ border: 'thin', h: 'center', font: { color: '94A3B8' } }), { v: 'لا توجد بيانات' }), 20));
+      list.forEach((row, k) => { add(cols.flatMap((c, i) => spread(cellOf(c, i, row, { fill: k % 2 ? C.zebra : undefined }), i)), Math.max(18, 15 * Math.max(...cols.map((c, i) => NUMERIC.has(c.type) ? 1 : lines(row[c.key], cw[i]))) + 3)); mergeWide(); });
+      if (!list.length) merge(0, W2 - 1, add(span(0, W2 - 1, xf({ border: 'thin', h: 'center', font: { color: '94A3B8' } }), { v: 'لا توجد بيانات' }), 20));
       return [a, r];
     };
     const firstTotal = cols.findIndex(c => c.total);
-    const labelTo = firstTotal > 0 ? firstTotal - 1 : 0;
+    const labelTo = firstTotal > 0 ? firstTotal - 1 : 0, labelEnd = at[labelTo] + spanOf(cols[labelTo]) - 1;
     const totalCells = (label, values, formula, style) => [
-      ...span(0, labelTo, xf(Object.assign({ border: 'thin', h: 'center' }, style)), { v: label }),
-      ...cols.slice(labelTo + 1).map((c, k) => { const i = labelTo + 1 + k; const has = c.total; return { c: i, s: xf(Object.assign({ border: 'thin', h: 'center', type: has ? c.type : undefined }, style)), v: has ? values(c) : undefined, f: has ? (X) => formula(c, i, X) : undefined }; })
+      ...span(0, labelEnd, xf(Object.assign({ border: 'thin', h: 'center' }, style)), { v: label }),
+      ...cols.slice(labelTo + 1).flatMap((c, k) => { const i = labelTo + 1 + k; const has = c.total; return spread({ s: xf(Object.assign({ border: 'thin', h: 'center', type: has ? c.type : undefined }, style)), v: has ? values(c) : undefined, f: has ? (X) => formula(c, at[i], X) : undefined }, i); })
     ];
     const sumOf = (list, c) => Math.round(list.reduce((s, x) => s + (+x[c.key] || 0), 0) * 100) / 100;
     if (t.sections) {
       t.sections.forEach(sec => {
-        merge(0, cols.length - 1, add(span(0, cols.length - 1, xf({ font: { bold: true, color: C.primary }, fill: C.tint, border: 'thin' }), { v: sec.title }), 20));
+        merge(0, W2 - 1, add(span(0, W2 - 1, xf({ font: { bold: true, color: C.primary }, fill: C.tint, border: 'thin' }), { v: sec.title }), 20));
         const [a, b] = body(sec.rows);
         T.subs.push(add(totalCells(`إجمالي ${sec.title}`, c => sumOf(sec.rows, c), (c, i) => `SUM(${L(i)}${a}:${L(i)}${b})`, { font: { bold: true }, fill: C.sub }), 20));
-        merge(0, labelTo, r);
+        merge(0, labelEnd, r); mergeWide(labelEnd + 1);
       });
     } else [T.first, T.last] = body(t.rows || []);
     const allRows = t.sections ? t.sections.flatMap(s => s.rows) : t.rows || [];
-    if (t.filter && !t.sections && allRows.length > 1) filter = `A${headRow}:${L(cols.length - 1)}${T.last}`;
+    if (t.filter && !t.sections && allRows.length > 1) filter = `A${headRow}:${L(W2 - 1)}${T.last}`;
     if (firstTotal >= 0 && t.totalLabel !== false) {
       T.total = add(totalCells(t.totalLabel || 'الإجمالي', c => c.totalV !== undefined ? c.totalV : sumOf(allRows, c), (c, i, X) => c.totalF ? c.totalF(X) : t.sections ? (T.subs.length ? T.subs.map(x => `${L(i)}${x}`).join('+') : '0') : `SUM(${L(i)}${T.first}:${L(i)}${T.last})`, { font: { bold: true, size: 12 }, fill: C.grand, border: 'grand' }), 22);
-      merge(0, labelTo, T.total);
+      merge(0, labelEnd, T.total); mergeWide(labelEnd + 1);
     }
     (t.footer || []).forEach(ft => {
       const row = T.foot[ft.id] = r + 1;
       const st = { font: { bold: true, size: ft.strong ? 12 : 11 }, fill: ft.strong ? C.grand : C.sub, border: 'thin' };
-      const to = ft.labelTo !== undefined ? ft.labelTo : labelTo;
-      add([...span(0, to, xf(Object.assign({}, st, { h: 'center' })), { v: ft.label }), ...cols.slice(to + 1).map((c, k) => {
+      const to = labelTo;
+      add([...span(0, labelEnd, xf(Object.assign({}, st, { h: 'center' })), { v: ft.label }), ...cols.slice(to + 1).flatMap((c, k) => {
         const x = (ft.cells || {})[c.key];
-        return { c: to + 1 + k, s: xf(Object.assign({}, st, { h: 'center', type: x ? x.type || c.type : undefined })), v: x && x.v, f: x && x.f };
+        return spread({ s: xf(Object.assign({}, st, { h: 'center', type: x ? x.type || c.type : undefined })), v: x && x.v, f: x && x.f }, to + 1 + k);
       })], 21);
-      merge(0, to, row);
+      merge(0, labelEnd, row); mergeWide(labelEnd + 1);
     });
     cols.forEach((c, i) => {
       if (!c.bar || t.sections || !allRows.length) return;
-      const ref = `${L(i)}${T.first}:${L(i)}${T.last}`;
+      const ref = `${L(at[i])}${T.first}:${L(at[i])}${T.last}`;
       cf.push(`<conditionalFormatting sqref="${ref}"><cfRule type="cellIs" dxfId="0" priority="${cf.length * 2 + 1}" operator="greaterThan"><formula>1</formula></cfRule><cfRule type="dataBar" priority="${cf.length * 2 + 2}"><dataBar><cfvo type="num" val="0"/><cfvo type="num" val="1"/><color rgb="FF9DB8D9"/></dataBar></cfRule></conditionalFormatting>`);
     });
   }
@@ -187,7 +215,7 @@ function sheetXml(m, S, C, logo, footer, active) {
   const signs = (m.signatures || []).filter(s => s.label);
   if (signs.length) {
     add([], 14);
-    const k = Math.min(signs.length, N), at = signs.slice(0, k).map((s, i) => [Math.round(i * N / k), Math.round((i + 1) * N / k) - 1, s]);
+    const k = Math.min(signs.length, N), at = split(k).map(([a, b], i) => [a, b, signs[i]]);
     [[(s) => s.label, { bold: true, color: C.primary }, 18], [() => '', {}, 26], [() => '..............................', { color: '94A3B8' }, 14], [(s) => s.name || '', {}, 18]].forEach(([fn, font, h]) => {
       const row = add(at.flatMap(([a, b, s]) => span(a, b, xf({ font, h: 'center' }), { v: fn(s) })), h);
       at.forEach(([a, b]) => merge(a, b, row));

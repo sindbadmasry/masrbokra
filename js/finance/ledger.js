@@ -414,3 +414,13 @@ export function applyPlan(data, ops) {
   });
   return Object.assign(cols, { settings });
 }
+
+/* ---------------- أرقام مكتوبة باليد ---------------- */
+
+/** ١٢٣٫٥ أو 1,234.50 أو 12،5 ← رقم. نص غير مفهوم يرجع NaN، والفارغ '' */
+export function parseNum(text) {
+  let s = String(text ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[\s\u00a0\u066C]/g, '').replace(/\u066B/g, '.').replace(/،/g, ',');
+  if (!s) return '';
+  if (s.includes(',') && (s.includes('.') || /^-?\d{1,3}(,\d{3})+$/.test(s))) s = s.replace(/,/g, ''); else s = s.replace(',', '.');
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN;
+}

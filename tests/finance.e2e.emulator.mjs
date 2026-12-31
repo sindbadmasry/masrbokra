@@ -1,0 +1,256 @@
+// اختبار شاشات المالية كاملة في المتصفح على Firebase Emulator: npm run test:e2e:finance
+// كل الأسماء والأرقام هنا وهمية. FA_DIR و SHOTS للقطات الشاشة فقط.
+import { createRequire } from 'module';
+const { chromium } = createRequire(import.meta.url)('playwright');
+import fs from 'fs'; import path from 'path';
+import { zip } from '../js/ooxml.js';
+const ROOT = new URL('..', import.meta.url).pathname, OUT = process.env.OUT_DIR || '/tmp/', FA = process.env.FA_DIR || '', SHOTS = !!process.env.SHOTS;
+const PROJECT = process.env.E2E_PROJECT || 'demo-masrbokra', BASE = 'http://localhost:5556';
+const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.woff2': 'font/woff2' };
+const CONFIG = `export const firebaseConfig = { apiKey: "demo-key", authDomain: "${PROJECT}.firebaseapp.com", projectId: "${PROJECT}", appId: "demo" };\nexport const USERNAME_DOMAIN = "masrbokra.app";`;
+let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(cond ? 'ok  ' : 'FAIL', name, cond ? '' : extra); };
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+const browser = await chromium.launch({ args: ['--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights'] });
+
+async function newApp(viewport) {
+  const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', deviceScaleFactor: SHOTS ? 2 : 1, acceptDownloads: true }), p = await ctx.newPage();
+  p.setDefaultTimeout(4000); p.errors = []; p.ctx = ctx;
+  p.on('pageerror', e => p.errors.push(e.message + ' ' + String(e.stack).split('\n')[1]));
+  p.on('console', m => { if (m.type() === 'error' && !/ERR_|net::|Failed to load resource/.test(m.text())) p.errors.push(m.text()); });
+  p.on('dialog', d => d.accept());
+  await p.addInitScript(() => { window.print = () => { window.printed = document.getElementById('print-area').innerText; }; });
+  await p.route(BASE + '/**', r => {
+    const pth = decodeURIComponent(new URL(r.request().url()).pathname);
+    if (pth.endsWith('/js/firebase-config.js')) return r.fulfill({ status: 200, contentType: 'application/javascript', body: CONFIG });
+    const f = path.join(ROOT, pth === '/' ? 'index.html' : pth);
+    if (!fs.existsSync(f)) return r.fulfill({ status: 404, body: '' });
+    r.fulfill({ status: 200, contentType: types[path.extname(f)] || 'application/octet-stream', body: fs.readFileSync(f) });
+  });
+  await p.route('https://cdn.jsdelivr.net/**', r => r.fulfill({ status: 200, contentType: 'application/javascript', body: '' }));
+  if (!SHOTS) await p.route(/fonts\.googleapis|fonts\.gstatic/, r => r.fulfill({ status: 200, body: '' }));
+  await p.route(/cdnjs/, r => { const u = new URL(r.request().url()).pathname, f = FA && path.join(FA, u.replace(/^.*6\.4\.0/, '')); if (!f || !fs.existsSync(f)) return r.fulfill({ status: 200, body: '' }); r.fulfill({ status: 200, contentType: types[path.extname(f)] || 'font/ttf', headers: { 'access-control-allow-origin': '*' }, body: fs.readFileSync(f) }); });
+  await p.goto(BASE + '/index.html?emulator=1');
+  return p;
+}
+const text = async (p) => p.evaluate(() => { const b = document.getElementById('office-panel-body'); return b ? b.innerText : document.getElementById('office-root').innerText; });
+const has = (p, s) => p.waitForFunction((v) => { const b = document.getElementById('office-panel-body') || document.getElementById('office-root'); return b.innerText.includes(v); }, s, { timeout: 5000 }).then(() => true, () => false);
+const home = async (p) => { if (!(await p.isVisible('#office-root'))) await p.click('.nav-item[data-view="office"]'); if (await p.locator('[data-action="of-home"]').count()) await p.click('[data-action="of-home"]'); };
+const panel = async (p, id) => { await home(p); await p.click(`[data-action="of-open"][data-panel="${id}"]`); await p.waitForSelector('#office-panel-body'); };
+const submit = async (p, name) => { await p.click('#office-form button[type=submit]:not([data-again])'); const done = await p.waitForSelector('#office-modal', { state: 'hidden', timeout: 5000 }).then(() => true, () => false); if (!done) { ok(name || 'حفظ النموذج', false, await p.innerText('#office-form-error')); await p.click('#office-modal [data-action="close-modal"]').catch(() => {}); } return done; };
+const pick = async (p, sel, value) => { await p.fill(sel, value); await p.click(`${sel}-list button >> nth=0`); };
+const shot = async (p, name) => { if (SHOTS) { await wait(500); await p.screenshot({ path: `${OUT}${name}.png`, fullPage: false }); } };
+const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+const A = await newApp({ width: 1366, height: 820 });
+await A.waitForSelector('#setup-link:not(.hidden)', { timeout: 15000 });
+await A.click('#setup-link');
+await A.fill('#setup-name', 'المدير'); await A.fill('#setup-username', 'admin'); await A.fill('#setup-password', 'secret1');
+await A.click('#setup-form button[type=submit]');
+await A.waitForSelector('#app-content', { state: 'visible', timeout: 15000 }).catch(async (e) => { console.log(await A.innerText('#login-screen'), A.errors); throw e; });
+const B = await newApp({ width: 390, height: 844 });
+await B.fill('#user-input', 'admin'); await B.fill('#pass-input', 'secret1'); await B.click('#login-form button[type=submit]');
+await B.waitForSelector('#app-content', { state: 'visible', timeout: 15000 });
+const ym = await A.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }), year = ym.slice(0, 4);
+
+const tab = async (p, t) => { await panel(p, 'settings'); await p.click(`[data-action="fin-settings"][data-tab="${t}"]`); await wait(100); };
+const files = [];
+const grab = async (p, click) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 10000 }), click()]); const f = `${OUT}x-${files.length}-${d.suggestedFilename()}`; await d.saveAs(f); files.push(f); return fs.readFileSync(f).slice(0, 2).toString() === 'PK'; };
+/** كل قسم مستقل: تعطل قسم لا يوقف الباقي */
+const step = async (name, fn) => {
+  const t = Date.now();
+  try { await fn(); } catch (e) { ok(`${name} (توقف)`, false, String(e.message).split('\n').slice(0, 3).join(' ') + ' ' + (String(e.stack).match(/finance\.e2e[^)]*/g) || []).slice(-1)); for (const p of [A, B]) { await p.keyboard.press('Escape').catch(() => {}); if (await p.isVisible('#office-modal')) await p.click('#office-modal [data-action="close-modal"]').catch(() => {}); } }
+  if (process.env.TIMES) console.log(`     ${name}: ${((Date.now() - t) / 1000).toFixed(1)}s`);
+};
+
+/* ---------- الإعدادات: المشروع والممول والحسابات ---------- */
+await step('الإعدادات: المشروع والممول والحسابات', async () => {
+await home(A);
+ok('الرئيسية تقترح إضافة أول مشروع', await has(A, 'أضف المشروع والممول'));
+await A.click('[data-action="fin-task"][data-tab="projects"]');
+await A.click('[data-action="set-new"][data-col="projects"]');
+await A.fill('#of-f-name', 'مشروع تجريبي');
+await A.click('#pf-list [data-add]'); await A.fill('#pf-0', 'مؤسسة نور'); await A.fill('[data-pct="0"]', '١٠');
+await submit(A, 'حفظ المشروع');
+ok('إضافة مشروع وممول جديد بنسبة (أرقام عربية)', await has(A, 'مؤسسة نور 10%'), await text(A));
+await tab(A, 'accounts');
+await A.click('[data-action="set-new"]'); await A.fill('#of-f-name', 'بنك تجريبي'); await A.selectOption('#of-f-type', 'bank'); await A.fill('#of-f-openingBalance', '5000'); await submit(A);
+ok('إضافة حساب بنكي مع بقاء الخزنة', await has(A, 'بنك تجريبي') && await has(A, 'الخزنة'), await text(A));
+await A.click('[data-action="set-new"]'); await A.fill('#of-f-name', 'عهدة سامي'); await A.selectOption('#of-f-type', 'custody'); await submit(A);
+await tab(A, 'items');
+await A.click('[data-action="set-new"]'); await A.fill('#of-f-name', 'بند تجريبي جديد'); await A.fill('#of-f-group', 'أخرى'); await submit(A);
+ok('إضافة بند مع بقاء البنود الأصلية', await has(A, 'بند تجريبي جديد') && await has(A, 'وجبات'));
+await A.locator('.fin-item', { hasText: 'إيجار' }).first().locator('[data-action="set-edit"]').click(); await A.check('#of-f-recurring'); await submit(A);
+await A.fill('[data-of-input="setSearch"]', 'تجريبي'); await wait(150);
+ok('البحث في الإعدادات يحتفظ بالتركيز', await A.evaluate(() => document.activeElement.dataset.ofInput === 'setSearch') && (await A.locator('.fin-item').count()) === 1);
+await A.click('[data-action="set-delete"]'); await wait(600);
+ok('حذف بند غير مستخدم', (await A.locator('.fin-item').count()) === 0);
+await tab(A, 'lists');
+await A.click('[data-action="list-edit"][data-k="claims"]'); await A.fill('#of-f-v', 'مواصلات\nقرطاسية'); await submit(A);
+ok('تعديل قائمة تصنيفات', await has(A, 'قرطاسية'));
+await tab(A, 'rates');
+await A.click('[data-action="rate-new"]'); await A.fill('#of-f-from', `${year}-01-01`); await A.fill('#of-f-employeeInsPct', '10'); await A.fill('#of-f-employerInsPct', '20'); await submit(A);
+ok('حفظ نسب التأمينات', await has(A, 'الموظف 10%'));
+for (const [t, b] of [['general', 'of-edit-settings'], ['rules', 'rules-edit'], ['excel', 'excel-edit']]) { await tab(A, t); await A.click(`[data-action="${b}"]`); await submit(A, 'إعدادات ' + t); }
+ok('كل أقسام الإعدادات تفتح', await (async () => { for (const t of ['general', 'projects', 'items', 'parties', 'accounts', 'rates', 'lists', 'rules', 'excel', 'import', 'upgrade', 'audit']) { await tab(A, t); if ((await text(A)).length < 30) return false; } return true; })());
+});
+
+/* ---------- المصروفات ---------- */
+await step('المصروفات', async () => {
+await home(A);
+await A.click('[data-action="fin-new-expense"]');
+await A.fill('#of-f-amount', '١٢٥٠٫٥'); await pick(A, '#lines-i0', 'وجب');
+await shot(A, 'expense-form');
+await A.click('#office-form [data-again]'); await wait(900);
+ok('حفظ وإضافة آخر يفتح نموذجاً فارغاً', await A.isVisible('#office-form') && (await A.inputValue('#of-f-amount')) === '');
+await A.fill('#of-f-amount', '300'); await pick(A, '#lines-i0', 'انتقال'); await A.click('[data-ln-add]'); await A.fill('[data-ln-amount="0"]', '100');
+await submit(A, 'مصروف مقسم');
+await panel(A, 'expenses');
+ok('المصروف يظهر بمبلغه', await has(A, '1,250.5') || await has(A, '1,250.50'), await text(A));
+await B.click('.nav-item[data-view="office"]'); await panel(B, 'expenses');
+ok('الجهاز الثاني يستلم المصروف لحظياً', await has(B, '1,250.50'), await text(B));
+await A.click('.fin-fab'); await A.fill('#of-f-amount', '77'); await pick(A, '#lines-i0', 'نظاف'); await submit(A);
+await A.click('[data-action="fin-undo"]'); await wait(700);
+ok('التراجع يلغي الحركة ويبقيها في السجل', await has(A, 'تراجع بعد التسجيل') || (await A.locator('.fin-item.void').count()) === 0);
+});
+
+/* ---------- شبكة الشهر ---------- */
+await step('شبكة الشهر', async () => {
+await panel(B, 'grid');
+const cell = B.locator('tr', { hasText: 'إنترنت' }).locator('.fin-cell').first();
+await cell.fill('220'); await cell.press('Enter'); await wait(1200);
+ok('خانة الشبكة تُحفظ على الهاتف', (await B.locator('.fin-cell-state.bad').count()) === 0);
+await panel(A, 'grid');
+ok('الشبكة على اللاب تعرض ما كُتب على الهاتف', await A.waitForFunction(() => [...document.querySelectorAll('.fin-cell')].some(x => x.value === '220') || document.querySelector('.fin-grid').innerText.includes('220'), null, { timeout: 5000 }).then(() => true, () => false));
+await shot(A, 'grid'); await shot(B, 'm-grid');
+});
+
+/* ---------- التسوية ---------- */
+await step('التسوية', async () => {
+await panel(A, 'settlement');
+// ممول: 1250.5 + 100 + 220 = 1570.5 + 10% = 1727.55
+ok('التسوية: المستحق على الممول شامل الإداري', await has(A, '1,727.55'), await text(A));
+await shot(A, 'settlement');
+ok('ملف Excel لكل نسخة من التسوية', await (async () => { let good = true; for (const b of await A.locator('[data-action="st-excel"]').all()) good = await grab(A, () => b.click()) && good; return good && files.length >= 2; })());
+await A.click('[data-action="st-print"] >> nth=0'); ok('طباعة التسوية', /1,727\.55/.test(await A.evaluate(() => window.printed || '')));
+await A.click('[data-action="st-approve"]'); await wait(900);
+ok('اعتماد التسوية', /معتمد/.test(await text(A)), await text(A));
+});
+
+/* ---------- الإيصالات والشيكات ---------- */
+await step('الإيصالات والشيكات', async () => {
+await home(A); await A.click('[data-action="fin-new-receipt"]');
+await A.fill('#of-f-receiptNo', '501'); await A.fill('#of-f-amount', '2000'); await A.fill('#of-f-party', 'متبرع تجريبي'); await submit(A, 'إيصال نقدي');
+await panel(A, 'receipts'); ok('الإيصال في الدفتر', await has(A, 'متبرع تجريبي'));
+await A.click('[data-action="fin-new-receipt"]');
+ok('رقم الإيصال التالي مقترح', (await A.inputValue('#of-f-receiptNo')) === '502');
+await A.fill('#of-f-receiptNo', '501'); await A.fill('#of-f-amount', '5'); await A.fill('#of-f-party', 'شخص'); await A.click('#office-form button[type=submit]:not([data-again])'); await wait(500);
+ok('رقم مكرر يُرفض برسالة', await A.isVisible('#office-form-error') && (await A.innerText('#office-form-error')).length > 5);
+await A.fill('#of-f-receiptNo', '504'); await A.fill('#of-f-amount', '1727.55'); await pick(A, '#of-f-party', 'نور'); await A.selectOption('#of-f-method', 'شيك'); await A.fill('#of-f-chequeNo', '900100'); await submit(A, 'إيصال بشيك');
+await panel(A, 'receipts');
+ok('الأرقام الناقصة ظاهرة', /2 رقم غير مسجل/.test(await text(A)), await text(A));
+await A.click('[data-action="fin-new-receipt"]'); await A.selectOption('#of-f-book', 'inkind'); await A.fill('#of-f-receiptNo', '1'); await A.fill('#of-f-itemDescription', 'بطاطين'); await A.fill('#of-f-quantity', '20'); await A.fill('#of-f-party', 'متبرع تجريبي'); await submit(A, 'تبرع عيني');
+await panel(A, 'cheques'); ok('الشيك دخل دفتر الشيكات تحت التحصيل', await has(A, '900100'));
+await shot(A, 'cheques');
+await A.click('[data-action="fin-cheque-alloc"]'); await submit(A, 'توزيع الشيك');
+await A.click('[data-action="fin-cheque-deposit"]'); await submit(A, 'إيداع الشيك');
+await panel(A, 'treasury');
+ok('البنك = افتتاحي 5000 + الشيك عند الإيداع', await has(A, '6,727.55'), await text(A));
+await A.click('[data-action="fin-transfer"]'); await A.fill('#of-f-amount', '700'); await A.selectOption('#of-f-to', { label: 'عهدة سامي' }); await submit(A, 'تحويل للعهدة');
+ok('التحويل ينقص البنك', await has(A, '6,027.55'), await text(A));
+await shot(A, 'treasury'); await panel(B, 'treasury'); await shot(B, 'm-treasury');
+});
+
+/* ---------- الميزانية ---------- */
+await step('الميزانية', async () => {
+await panel(A, 'budget'); await A.click('[data-action="bg-new"]');
+await A.fill('[data-bg="title"] >> nth=0', 'وجبات'); await A.selectOption('[data-bg="itemId"] >> nth=0', { label: 'وجبات' }); await A.fill('[data-bg="qty"] >> nth=0', '12'); await A.fill('[data-bg="price"] >> nth=0', '1000');
+await shot(A, 'budget'); await A.click('[data-action="bg-save"]'); await wait(900);
+ok('حفظ الميزانية بالمصاريف الإدارية', /13,200|12,000/.test(await text(A)), await text(A));
+await panel(A, 'budget-actual'); ok('المقدر والفعلي', await has(A, 'وجبات') && await has(A, '1,250.5'));
+});
+
+/* ---------- الموظفون والسائق والمرتبات ---------- */
+await step('الموظفون والسائق والمرتبات', async () => {
+await panel(A, 'employees'); await A.click('[data-action="of-new-employee"]');
+await A.fill('#of-f-name', 'سائق تجريبي'); await A.selectOption('#of-f-payType', 'trip');
+await A.click('#al-box [data-add]'); await submit(A, 'موظف سائق');
+await A.click('[data-action="of-new-employee"]'); await A.fill('#of-f-name', 'موظفة تجريبية'); await A.fill('#of-f-baseSalary', '4000'); await A.check('#of-f-insured'); await A.click('#al-box [data-add]'); await shot(A, 'employee'); await submit(A, 'موظفة مؤمن عليها');
+await panel(B, 'trips'); await B.click('[data-action="tr-routes"]'); await B.fill('#tr-list [data-f="name"]', 'خط المدرسة'); await B.fill('#tr-list [data-f="rate"]', '150'); await submit(B, 'خطوط السائق');
+for (let i = 0; i < 3; i++) await B.click('.fin-tap >> nth=0'); await B.click('.fin-tap >> nth=1'); await wait(1800);
+ok('كشف السائق: 4 مرات × 150', await has(B, '600'), await text(B)); await shot(B, 'm-trips');
+await panel(A, 'trips'); ok('كشف السائق يظهر على الجهاز الآخر', await has(A, '600')); await A.click('.fin-tap >> nth=0', { button: 'right' }); await wait(1500); ok('زر الماوس الأيمن ينقص مرة', await has(A, '450'), await text(A));
+await panel(A, 'payroll'); await wait(400);
+// 450 للسائق + 4000 − 400 تأمينات = 4050
+ok('كشف المرتبات يشمل السائق والتأمينات', await has(A, '4,050'), await text(A));
+await A.click('[data-action="of-approve-payroll"]'); await wait(1000); await A.click('[data-action="of-pay-payroll"]'); await submit(A, 'صرف المرتبات');
+await shot(A, 'payroll');
+await panel(A, 'liabilities'); ok('التأمينات المستحقة: 400 + 800', await has(A, '1,200'), await text(A));
+await A.click('[data-action="lb-pay"][data-kind="insurance"]'); await submit(A, 'سداد التأمينات'); ok('سداد التأمينات يقفل الالتزام', await has(A, 'مسدد'), await text(A));
+await panel(A, 'settlement'); ok('المرتب محمل كاملاً (4000 + 450) والتسوية المعتمدة تنبه للتغيير', await has(A, '4,450') || /تغير|اختلف|مراجعة/.test(await text(A)), await text(A));
+await panel(A, 'assets'); await A.click('[data-action="as-new"]'); await A.fill('#of-f-name', 'لابتوب تجريبي'); await A.selectOption('#of-f-employeeId', { label: 'موظفة تجريبية' }); await submit(A, 'عهدة'); ok('العهدة مسجلة', await has(A, 'لابتوب تجريبي') && await has(A, 'عهدة سامي'));
+});
+
+/* ---------- كل التقارير: شاشة وExcel ---------- */
+await step('كل التقارير: شاشة وExcel', async () => {
+await panel(A, 'reports'); await shot(A, 'reports');
+const ids = await A.$$eval('[data-action="rp-open"]', l => l.map(x => x.dataset.id));
+const badReports = [];
+for (const id of ids) { await A.click(`[data-action="rp-open"][data-id="${id}"]`); try { await A.click('[data-action="fin-preset"][data-p="year"]', { timeout: 300 }); } catch (e) { /* تقرير بلا فترة */ } if (!(await grab(A, () => A.click('[data-action="rp-xl"]')).catch(() => false))) badReports.push(id); if (id === 'full') await shot(A, 'report-full'); await A.click('[data-action="rp-open"][data-id=""]'); }
+ok(`كل التقارير (${ids.length}) تُعرض وتُصدر Excel`, ids.length >= 20 && !badReports.length, badReports.join());
+await panel(A, 'annual'); ok('التسوية السنوية وExcel', await grab(A, () => A.click('[data-action="fin-xl"]')));
+});
+
+/* ---------- استيراد ملف قديم ---------- */
+await step('استيراد ملف قديم', async () => {
+const xl = (rows) => { const col = (i) => String.fromCharCode(65 + i), sheet = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows.map((r, i) => `<row r="${i + 1}">${r.map((v, j) => v === null ? '' : typeof v === 'number' ? `<c r="${col(j)}${i + 1}"><v>${v}</v></c>` : `<c r="${col(j)}${i + 1}" t="inlineStr"><is><t>${v}</t></is></c>`).join('')}</row>`).join('')}</sheetData></worksheet>`; return Buffer.from(zip([['xl/workbook.xml', '<workbook xmlns:r="r"><sheets><sheet name="1" sheetId="1" r:id="rId1"/></sheets></workbook>'], ['xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'], ['xl/worksheets/sheet1.xml', sheet]])); };
+const importFile = async (rows) => { await tab(A, 'import'); fs.writeFileSync(OUT + 'old.xlsx', xl(rows)); await A.setInputFiles('[data-im-file]', OUT + 'old.xlsx'); await A.waitForSelector('[data-action="im-save"]'); };
+await importFile([['م', 'رقم الايصال', 'المتبرع', 'المبلغ', 'نقدا / رقم الشيك', 'التاريخ'], [1, 11, 'متبرع قديم', 100, 'نقدا', 45000], [2, 12, 'لاغي', 0, null, null], [3, 13, 'متبرع قديم', 250, '123456', '15/3/2023']]);
+await shot(A, 'import'); await A.click('[data-action="im-save"]'); await wait(1200);
+await panel(A, 'receipts'); await A.selectOption('[data-of-change="rcBook"]', 'cash'); const all = await A.evaluate(() => { const s = document.querySelector('[data-action="fin-preset"][data-p="custom"]'); s && s.click(); return !!s; });
+if (all) { await A.fill('[data-fin-range="start"]', '2023-01-01'); await A.dispatchEvent('[data-fin-range="start"]', 'change'); await wait(300); }
+ok('استيراد سجل التبرعات: يعلّم المشكوك فيه', await has(A, 'متبرع قديم') && await has(A, 'للمراجعة'), await text(A));
+await panel(A, 'treasury'); await A.evaluate(() => document.querySelector('[data-action="fin-preset"][data-p="month"]').click());
+const months = ['يناير', 'فبراير', 'مارس', 'ابريل', 'مايو', 'يونية', 'يوليو', 'اغسطس', 'سبتمبر', 'اكتوبر', 'نوفمبر', 'ديسمبر'];
+await importFile([['البيان', ...months, 'الاجمالي'], ['وجبات', ...Array(12).fill(100), 1200], ['بند غريب', 50, ...Array(11).fill(null), 50], ['الاجمالي', 150, ...Array(11).fill(100), 1250], ['مصاريف ادارية 10%', 15, ...Array(11).fill(10), 125], ['الشيكات', null, 165, ...Array(10).fill(null), 165]]);
+await A.fill('[data-im="year"]', '2020'); await A.dispatchEvent('[data-im="year"]', 'change'); await A.click('[data-action="im-save"]'); await wait(1500);
+await A.selectOption('[data-of-year]', '2020').catch(() => {});
+});
+
+/* ---------- الإقفال ---------- */
+await step('الإقفال', async () => {
+await panel(A, 'periods'); await A.click(`[data-action="fin-close-period"][data-p="${year}-01"]`).catch(async () => { await A.selectOption('[data-of-year]', year); await A.click(`[data-action="fin-close-period"][data-p="${year}-01"]`); }); await wait(900);
+await A.click('[data-action="of-home"]'); await A.click('[data-action="fin-new-expense"]'); await A.fill('#of-f-amount', '10'); await A.fill('#of-f-date', `${year}-01-15`); await pick(A, '#lines-i0', 'وجب'); await A.click('#office-form button[type=submit]:not([data-again])'); await wait(500);
+ok('الشهر المقفل يرفض الحركة برسالة واضحة', /مقفل/.test(await A.innerText('#office-form-error').catch(() => '')), await A.innerText('#office-form-error').catch(() => 'no form'));
+await A.click('#office-modal [data-action="close-modal"]').catch(() => {});
+});
+
+/* ---------- بدون إنترنت ---------- */
+await step('بدون إنترنت', async () => {
+await B.ctx.setOffline(true); await B.evaluate(() => window.dispatchEvent(new Event('offline')));
+await home(B); await B.click('[data-action="fin-new-expense"]'); await B.fill('#of-f-amount', '88.25'); await pick(B, '#lines-i0', 'كهرب'); await submit(B, 'مصروف بدون إنترنت');
+await panel(B, 'expenses'); ok('المصروف محفوظ على الهاتف بدون إنترنت', await has(B, '88.25'));
+await B.ctx.setOffline(false); await B.evaluate(() => window.dispatchEvent(new Event('online')));
+await panel(A, 'expenses'); ok('ويصل للاب بعد عودة الاتصال', await A.waitForFunction(() => document.getElementById('office-panel-body').innerText.includes('88.25'), null, { timeout: 15000 }).then(() => true, () => false));
+});
+
+/* ---------- سجل التعديلات ---------- */
+await step('سجل التعديلات', async () => {
+await tab(A, 'audit'); await A.click('[data-action="fin-preset"][data-p="month"]'); await A.click('[data-action="audit-load"]'); await wait(1500);
+ok('سجل التعديلات يعرض العمليات ومن قام بها', await has(A, 'إضافة') && await has(A, 'المدير')); await shot(A, 'audit');
+});
+
+/* ---------- عرض الشاشات بلا تمرير أفقي للصفحة ---------- */
+await step('عرض الشاشات بلا تمرير أفقي للصفحة', async () => {
+await home(A); await shot(A, 'home'); await home(B); await shot(B, 'm-home');
+const panels = await A.$$eval('.fin-sections [data-panel]', l => l.map(x => x.dataset.panel)), wide = [];
+for (const [p, name] of [[A, 'لاب'], [B, 'هاتف']]) for (const id of panels) { await panel(p, id); await wait(60); if (await overflow(p) > 1) wide.push(`${name}:${id}`); if (SHOTS && ['settlement', 'expenses', 'cheques', 'liabilities', 'payroll'].includes(id)) await shot(p, `${name === 'هاتف' ? 'm-' : ''}panel-${id}`); }
+ok(`${panels.length} شاشة على اللاب والهاتف بلا تمرير أفقي`, panels.length > 18 && !wide.length, wide.join('، '));
+if (SHOTS) { for (const p of [A, B]) await p.evaluate(() => { document.documentElement.dataset.theme = 'dark'; }); await home(A); await shot(A, 'dark-home'); await panel(B, 'settlement'); await shot(B, 'm-dark-settlement'); await home(B); await B.click('[data-action="fin-new-expense"]'); await shot(B, 'm-dark-expense'); }
+});
+
+ok('لا أخطاء برمجية في المتصفح', !A.errors.length && !B.errors.length, [...new Set([...A.errors, ...B.errors])].slice(0, 6).join('\n'));
+await browser.close();
+if (!SHOTS) files.forEach(f => fs.rmSync(f, { force: true }));
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

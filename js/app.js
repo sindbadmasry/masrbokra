@@ -1308,7 +1308,8 @@ function openModal(id) {
   const m = $(id);
   m.style.display = 'flex';
   const focusable = m.querySelector('input, select, textarea, button:not(.close-modal)');
-  if (focusable) setTimeout(() => focusable.focus({ preventScroll: true }), 50);
+  // لا يُسحب المؤشر ممن بدأ الكتابة فعلاً
+  if (focusable) setTimeout(() => { if (!m.contains(document.activeElement)) focusable.focus({ preventScroll: true }); }, 50);
 }
 
 function closeModal(id) {
