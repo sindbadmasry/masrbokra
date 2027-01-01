@@ -194,3 +194,20 @@ button.fin-item { font: inherit; color: inherit; text-align: start; width: 100%;
 /* ---------- بيانات التقرير في Excel ---------- */
 #rd-year { width: auto; min-width: 100px; }
 .rd-changes { margin: 0; padding-inline-start: 18px; font-size: 13.5px; line-height: 1.8; max-height: 260px; overflow-y: auto; }
+
+/* ---------- معاينة Excel ---------- */
+.xl-pair { display: inline-flex; gap: 4px; } .xl-pair > .btn { flex: 1 1 auto; }
+.btn-row > .xl-pair, .office-toolbar > .xl-pair { flex: 0 1 auto; }
+body.xp-open { overflow: hidden; }
+.xp { position: fixed; inset: 0; z-index: 6000; background: #525b68; display: flex; flex-direction: column; }
+.xp-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 14px; background: var(--card-bg); color: var(--text-dark); padding: 9px 14px; box-shadow: 0 2px 12px rgba(0,0,0,.25); }
+.xp-name { min-width: 0; flex: 1 1 220px; } .xp-name b { font-size: 15px; } .xp-name span { display: block; font-size: 12.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xp-tools { display: flex; align-items: center; gap: 6px; }
+.xp-body { flex: 1; overflow: auto; padding: 12px; outline: 0; }
+.xp-page { position: relative; margin: 0 auto; background: #fff; color: #000; padding: 24px; box-shadow: 0 6px 24px rgba(0,0,0,.35); color-scheme: light; }
+.xp-page table { table-layout: fixed; border-collapse: collapse; min-width: 0; margin: 0; } .xp-page tr, .xp-page tr:hover, .xp-page tr:hover td { background: none; }
+.xp-page td { padding: 1px 5px; border: 0; line-height: 1.35; font-family: Arial, sans-serif; overflow-wrap: anywhere; background: none; color: #000; font-weight: 400; white-space: pre-line; } .xp-page td.dots { white-space: nowrap; overflow: hidden; }
+.xp-logo { position: absolute; top: 24px; left: 40px; height: 66px; } .xp-more { text-align: center; color: #475569; }
+.xp-tabs { display: flex; gap: 2px; overflow-x: auto; background: var(--card-bg); padding: 5px 10px calc(5px + env(safe-area-inset-bottom)); }
+.xp-tabs button { flex: 0 0 auto; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--text-muted); font: inherit; font-size: 13px; font-weight: 700; padding: 8px 12px; min-height: 40px; cursor: pointer; } .xp-tabs button.on { color: var(--success); border-bottom-color: var(--success); }
+@media (max-width: 759px) { .btn-row > .xl-pair, .office-toolbar > .xl-pair { flex: 1 1 100%; } }

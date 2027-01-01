@@ -18,11 +18,16 @@ export function initSettle(core) {
   const projectSelect = (key, value, all) => `<select class="input-field" data-of-change="${key}" aria-label="المشروع">${options([...(all ? [['', 'كل المشاريع']] : []), ...ui.projects(true).map(p => [p._id, p.name])], value)}</select>`;
   const base = (p, m) => { const s = stored(p, m); return { projectId: p._id, period: m, status: (s && s.status) || 'draft', overrides: (s && s.overrides) || [], revision: (s && s.revision) || 0 }; };
   const saveS = (p, m, data, msg) => run([{ op: stored(p, m) ? 'update' : 'add', col: 'settlements', id: L.settlementId(p._id, m), data: Object.assign(base(p, m), data) }], msg);
-  const noProject = () => ui.empty('أضف مشروعاً أولاً', btn('fin-settings', 'إضافة مشروع', 'fa-plus', 'btn-primary', 'data-tab="projects"'));
+  /** نسخة لكل ممول ونسخة الشؤون، حتى لو الشهر بلا بيانات */
+  const exportButtons = (p) => { const fs = p ? ui.funders(p._id).filter(([f]) => f !== L.ORG) : [['none', 'الممول']]; return fs.map(([f, n]) => btn('st-excel', `Excel نسخة ${esc(n)}`, 'fa-file-excel', 'btn-success', `data-funder="${esc(f)}"`)).join('') + btn('st-excel', 'Excel نسخة الشؤون (كل الجهات)', 'fa-file-excel', 'btn-success') + fs.map(([f, n]) => btn('st-print', `طباعة ${esc(n)}`, 'fa-print', 'btn-outline', `data-funder="${esc(f)}"`)).join('') + btn('st-print', 'طباعة نسخة الشؤون', 'fa-print', 'btn-outline'); };
+  const noProject = (more = '') => ui.empty('أضف مشروعاً أولاً', btn('fin-settings', 'إضافة مشروع', 'fa-plus', 'btn-primary', 'data-tab="projects"')) + more;
+  /** نموذج فارغ يُعاين ويُصدَّر قبل إضافة أول مشروع أو ميزانية */
+  const blankProject = () => ({ _id: '', name: 'المشروع', funders: [{ partyId: 'none', adminPct: 0 }] });
+  const budgetOrBlank = () => budget() || { projectId: (project() || {})._id || '', year: ui.year(), funderId: 'all', adminPct: +(((project() || {}).funders || [])[0] || {}).adminPct || 0, status: 'draft', sections: [] };
 
   function settlementHTML() {
     const p = project(), m = month();
-    if (!p) return noProject();
+    if (!p) return noProject(`<div class="btn-row">${exportButtons(null)}</div>`);
     const s = compute(p, m), closed = ui.isClosed(m), ok = s.status === 'approved', open = openTx(m), fs = s.funders;
     const cell = (r, f) => { const v = r.cells[f.id] || 0, o = r.over && f.id in r.over; return `<td data-l="${esc(f.name)}"><button class="fin-cell-ro ${o ? 'over' : ''}" ${ok ? `data-action="fin-drill" data-go="${esc(JSON.stringify({ period: m, projectId: p._id, itemId: r.itemId, funderId: f.id }))}"` : `data-action="st-cell" data-item="${esc(r.itemId)}" data-funder="${esc(f.id)}"`} ${o ? `title="تعديل يدوي: ${esc(r.over[f.id])}"` : ''}>${core.plain(v)}${o ? ' ✎' : ''}</button></td>`; };
     const row = (label, fn, cls) => `<tr class="${cls}"><td class="t">${label}</td>${fs.map(f => `<td data-l="${esc(f.name)}">${fn(f)}</td>`).join('')}<td data-l="الإجمالي">${fn(null)}</td></tr>`;
@@ -34,18 +39,17 @@ export function initSettle(core) {
       ${ok && Math.abs(s.drift) > 0.004 ? `<p class="fin-note warn">تغيرت الحركات بعد الاعتماد: يوجد فرق ${money(s.drift)} عن المعتمد. ${isAdmin() ? '<button class="chip" data-action="st-revise">إصدار مراجعة جديدة</button>' : 'اطلب من المدير إصدار مراجعة.'}</p>` : ''}
       ${s.rows.length ? `<div class="table-container"><table class="office-table fin-grid ro"><thead><tr><th class="t">البند</th>${fs.map(f => `<th>${esc(f.name)}</th>`).join('')}<th>الإجمالي</th></tr></thead>
         <tbody>${s.rows.map(r => `<tr><td class="t"><b>${esc(r.name)}</b></td>${fs.map(f => cell(r, f)).join('')}<td class="tot" data-l="الإجمالي">${core.plain(r.total)}</td></tr>`).join('')}</tbody>
-        <tfoot>${row('الإجمالي', f => core.plain(f ? s.totals[f.id].subtotal : s.total), 'sub')}${row('المصاريف الإدارية', f => f ? (s.totals[f.id].adminPct ? `${core.plain(s.totals[f.id].admin)}<small>${s.totals[f.id].adminPct}%</small>` : '-') : core.plain(all('admin')), 'sub')}${row('المستحق', f => `<b>${core.plain(f ? s.totals[f.id].due : all('due'))}</b>`, 'grand')}
+        <tfoot>${row('الإجمالي', f => core.plain(f ? s.totals[f.id].subtotal : s.total), 'sub')}${row('المصاريف الإدارية', f => f ? (s.totals[f.id].adminPct ? `${core.plain(s.totals[f.id].admin)} <small>${s.totals[f.id].adminPct}%</small>` : '-') : core.plain(all('admin')), 'sub')}${row('المستحق', f => `<b>${core.plain(f ? s.totals[f.id].due : all('due'))}</b>`, 'grand')}
         ${row('المحصّل بالشيكات', f => !f || f.id === L.ORG ? '' : core.plain(L.collectedFor(S.cheques, { projectId: p._id, period: m, funderId: f.id })), 'sub')}</tfoot></table></div>
         ${ok ? '' : '<p class="muted-note">اضغط على أي مبلغ لتفاصيله أو لتعديله يدوياً بسبب. التعديل يخص التسوية فقط ولا يغير الحركات.</p>'}`
       : ui.empty(`لا توجد مصروفات على ${esc(p.name)} في ${esc(monthLabel(m))}`, btn('fin-new-expense', 'تسجيل مصروف', 'fa-plus'))}
-      <div class="btn-row">${s.rows.length ? `${fs.filter(f => f.id !== L.ORG).map(f => btn('st-excel', `Excel نسخة ${esc(f.name)}`, 'fa-file-excel', 'btn-success', `data-funder="${esc(f.id)}"`)).join('')}${btn('st-excel', 'Excel نسخة الشؤون (كل الجهات)', 'fa-file-excel', 'btn-success')}
-        ${fs.filter(f => f.id !== L.ORG).map(f => btn('st-print', `طباعة ${esc(f.name)}`, 'fa-print', 'btn-outline', `data-funder="${esc(f.id)}"`)).join('')}${btn('st-print', 'طباعة نسخة الشؤون', 'fa-print', 'btn-outline')}` : ''}
+      <div class="btn-row">${exportButtons(p)}
         ${!ok && s.rows.length ? btn('st-approve', 'اعتماد التسوية', 'fa-check', 'btn-primary') : ''}${ok && isAdmin() ? btn('st-reopen', 'إعادة فتح التسوية', 'fa-lock-open', 'btn-outline') : ''}
         ${isAdmin() ? (closed ? btn('fin-open-period', 'فتح الشهر', 'fa-lock-open', 'btn-outline', `data-p="${m}"`) : btn('fin-close-period', `إقفال ${monthLabel(m)}`, 'fa-lock', 'btn-outline', `data-p="${m}"`)) : ''}</div>`;
   }
 
   /* ---------------- السنوية ---------------- */
-  const annualModel = () => { const list = ui.projects(true).filter(p => !UI.anProject || p._id === UI.anProject); return list.length ? M.annualSettlement(ui.data(), { projects: list, year: ui.year(), funderId: UI.anFunder || 'all' }) : null; };
+  const annualModel = () => { const list = ui.projects(true).filter(p => !UI.anProject || p._id === UI.anProject); return M.annualSettlement(ui.data(), { projects: list.length ? list : [blankProject()], year: ui.year(), funderId: UI.anFunder || 'all' }); };
   const allFunders = () => [...new Map(ui.projects(true).flatMap(p => ui.funders(p._id))).entries()];
 
   /* ---------------- الميزانية ---------------- */
@@ -64,7 +68,7 @@ export function initSettle(core) {
       if (!b) { const prev = S.budgets.find(x => x._id === L.budgetId(p._id, +ui.year() - 1)), docs = S.documents.filter(d => d.type === 'budget' && !d.trashed); return ui.empty(`لا توجد ميزانية لـ ${esc(p.name)} في ${ui.year()}`, `<div class="btn-row">${btn('bg-new', 'ميزانية جديدة', 'fa-plus')}${prev ? btn('bg-copy', `نسخ ميزانية ${+ui.year() - 1}`, 'fa-copy', 'btn-outline') : ''}${docs.length ? btn('bg-from-doc', 'نقل من مستندات الميزانية القديمة', 'fa-file-import', 'btn-outline') : ''}</div>`); }
       const ok = b.status === 'approved';
       return `<div class="fin-status">${ui.statusChip(ok ? 'معتمدة' : 'مسودة', ok ? 'ok' : 'wait')}</div>${ui.modelHTML(M.budgetPlan(ui.data(), b))}
-        <div class="btn-row">${!ok || isAdmin() ? btn('bg-edit', 'تعديل', 'fa-pen') : ''}${!ok ? btn('bg-approve', 'اعتماد', 'fa-check', 'btn-success') : ''}${btn('fin-xl', 'Excel', 'fa-file-excel', 'btn-success', 'data-model="budget"')}${btn('fin-print', 'طباعة', 'fa-print', 'btn-outline', 'data-model="budget"')}</div>`;
+        <div class="btn-row">${!ok || isAdmin() ? btn('bg-edit', 'تعديل', 'fa-pen') : ''}${!ok ? btn('bg-approve', 'اعتماد', 'fa-check', 'btn-success') : ''}${btn('fin-print', 'طباعة', 'fa-print', 'btn-outline', 'data-model="budget"')}</div>`;
     }
     const t = L.budgetTotals(clean(draft)), items = [['', 'بند المصروف...'], ...ui.items('expense').map(i => [i._id, i.name])];
     return `<div class="fin-budget"><div class="fin-form-row"><label>الممول<select class="input-field" data-bg="funderId">${options([['all', 'كل الجهات'], ...ui.funders(p._id)], draft.funderId)}</select></label><label>المصاريف الإدارية %<input class="input-field" inputmode="decimal" data-bg="adminPct" value="${esc(draft.adminPct)}"></label></div>
@@ -101,7 +105,7 @@ export function initSettle(core) {
     periods: {
       body: () => `<p class="muted-note">الشهر المقفل لا تُضاف إليه حركة ولا تُعدّل من أي جهاز. الإقفال والفتح للمدير فقط، وكل فتح يُسجل بسببه.</p><div class="fin-months">${L.periodsOfYear(ui.year()).map(p => { const c = ui.isClosed(p), d = S.periods.find(x => x._id === p), n = S.transactions.filter(t => L.isLive(t) && L.periodOf(t) === p).length, open = openTx(p).length; return `<div class="fin-month ${c ? 'closed' : ''}"><b>${esc(monthLabel(p))}</b><small>${n} حركة${open ? ` • <span class="neg">${open} بلا توزيع</span>` : ''}</small>${c ? `<small><i class="fas fa-lock"></i> ${esc(d.closedByName || '')}</small>` : d && d.reason ? `<small>فُتح: ${esc(d.reason)}</small>` : ''}${isAdmin() ? (c ? btn('fin-open-period', 'فتح', 'fa-lock-open', 'btn-outline', `data-p="${p}"`) : btn('fin-close-period', 'إقفال', 'fa-lock', 'btn-outline', `data-p="${p}"`)) : ''}</div>`; }).join('')}</div>`
     },
-    budget: { toolbar: () => projectSelect('stProject', (project() || {})._id), mount: (el) => { el.innerHTML = budgetHTML(); }, refresh: (force) => { const el = document.getElementById('office-panel-body'); if (el && (force || !editing())) el.innerHTML = budgetHTML(); } },
+    budget: { toolbar: () => `${projectSelect('stProject', (project() || {})._id)}${btn('fin-xl', 'Excel', 'fa-file-excel', 'btn-success', 'data-model="budget"')}`, mount: (el) => { el.innerHTML = budgetHTML(); }, refresh: (force) => { const el = document.getElementById('office-panel-body'); if (el && (force || !editing())) el.innerHTML = budgetHTML(); } },
     'budget-actual': {
       toolbar: () => `${projectSelect('stProject', (project() || {})._id)}${btn('fin-xl', 'Excel', 'fa-file-excel', 'btn-success', 'data-model="budgetActual"')}${btn('fin-print', 'طباعة', 'fa-print', 'btn-outline', 'data-model="budgetActual"')}`,
       body: () => { if (!project()) return noProject(); return budget() ? ui.modelHTML(M.budgetActual(ui.data(), budget(), lastMonth())) : ui.empty('أدخل الميزانية التقديرية أولاً', `<button class="btn btn-primary btn-sm" data-action="of-open" data-panel="budget">الميزانية التقديرية</button>`); }
@@ -159,6 +163,6 @@ export function initSettle(core) {
       }
     })
   };
-  const model = (funderId) => { const D = ui.data(), a = { project: project(), period: month(), funderId }; return funderId ? M.funderSettlement(D, a) : M.fullSettlement(D, a); };
-  return { panels, actions, compute, models: { annual: annualModel, budget: () => budget() && M.budgetPlan(ui.data(), budget()), budgetActual: () => budget() && M.budgetActual(ui.data(), budget(), lastMonth()) } };
+  const model = (funderId) => { const D = ui.data(), a = { project: project() || blankProject(), period: month(), funderId }; return funderId ? M.funderSettlement(D, a) : M.fullSettlement(D, a); };
+  return { panels, actions, compute, models: { annual: annualModel, budget: () => M.budgetPlan(ui.data(), budgetOrBlank()), budgetActual: () => M.budgetActual(ui.data(), budgetOrBlank(), lastMonth()) } };
 }

@@ -8,6 +8,7 @@ import { buildDashboard, isCadre } from './logic.js';
 import * as R from './reportlogic.js';
 import { rankedText, sortChoices, isActivity, normText } from './perflogic.js';
 import { buildDocx, buildXlsx } from './ooxml.js';
+import { deliverXlsx } from './xlsxpreview.js';
 import { ORG, footerTextOf, letterheadHTML } from './doctemplates.js';
 import { financeSnapshot, officeSettings, moneyText, canSeeFinance, openForm } from './office.js';
 import { documentById } from './documents.js';
@@ -107,6 +108,13 @@ export function initReport(context) {
     'report-adjust': adjustForm,
     'report-word': exportWord,
     'report-excel': exportExcel,
+    // من لوحة الإعداد مباشرة: يُنشأ التقرير أولاً إن لم يكن معروضاً بنفس الفترة والبرنامج
+    'report-build-excel': async (el) => {
+      const kind = el.dataset.kind, { start, end } = ctx.getRange(), A = state.A;
+      const ready = A && state.kind === kind && isShown() && A.period.start === start && A.period.end === end && (kind !== 'program' || A.program === $('prb-program').value);
+      if (!ready) await generate(kind);
+      if (state.A && state.kind === kind) await exportExcel();
+    },
     'report-share': () => (state.shared ? finishShare() : pinReport()),
     'report-shared-save': () => saveShared(true),
     'remove-section': (el) => {
@@ -1594,8 +1602,8 @@ async function exportExcel() {
   if (!state.A && !saved) return ctx.toast('ملف Excel يُنشأ من البيانات مباشرة: اضغط «تقرير جديد» لإنشائه', 'warning');
   try {
     const model = saved ? JSON.parse(saved) : excelModel();
-    download(buildXlsx(model, { logo: await getLogo() }), fileBase() + ' - بيانات.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    ctx.toast('تم تنزيل بيانات التقرير بصيغة Excel', 'success');
+    const bytes = buildXlsx(model, { logo: await getLogo() }), name = fileBase() + ' - بيانات.xlsx';
+    if (deliverXlsx(bytes, name, () => download(bytes, name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'))) ctx.toast('تم تنزيل بيانات التقرير بصيغة Excel', 'success');
   } catch (e) {
     console.error(e);
     ctx.toast('تعذر إنشاء ملف Excel', 'error');

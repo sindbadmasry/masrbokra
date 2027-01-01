@@ -6,6 +6,7 @@ import { buildDashboard, isCadre } from './logic.js';
 import { buildReportAnalytics } from './reportlogic.js';
 import { buildDataWorkbook, fileRange, planImport, applyOps } from './reportdata.js';
 import { readXlsx } from './finance/importer.js';
+import { deliverXlsx } from './xlsxpreview.js';
 
 const $ = (id) => document.getElementById(id);
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -66,8 +67,8 @@ export function initReportData(ctx) {
   ctx.registerActions({
     'rd-export': () => busy(async () => {
       const y = sel.value, start = `${y}-01-01`, end = `${y}-12-31`, db = await load(start, end);
-      save(buildDataWorkbook(db, { start, end, users: users(), programs: programs(db), exportedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') }), `بيانات التقرير السنوي ${y}.xlsx`, XLSX);
-      ctx.toast('تم تنزيل ملف البيانات', 'success');
+      const bytes = buildDataWorkbook(db, { start, end, users: users(), programs: programs(db), exportedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') }), name = `بيانات التقرير السنوي ${y}.xlsx`;
+      if (deliverXlsx(bytes, name, () => save(bytes, name, XLSX))) ctx.toast('تم تنزيل ملف البيانات', 'success');
     }),
     'rd-import': () => { if (ctx.isAdmin()) $('rd-file').click(); },
     'rd-save': (el) => {

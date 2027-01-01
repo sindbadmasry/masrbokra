@@ -405,8 +405,10 @@ function table(headers, rows, empty = 'لا توجد بيانات') {
     <tbody>${rows.length ? rows.join('') : `<tr><td colspan="${headers.length}" class="muted-note" style="padding:20px;">${empty}</td></tr>`}</tbody></table></div>`;
 }
 
-const btn = (action, label, icon, cls = 'btn-primary', extra = '') => `<button class="btn ${cls} btn-sm" data-action="${action}" ${extra}><i class="fas ${icon}"></i> ${label}</button>`;
-const mini = (action, icon, title, color, extra = '') => `<button class="icon-btn mini" data-action="${action}" title="${title}" aria-label="${title}" ${extra} style="color:${color}"><i class="fas ${icon}"></i></button>`;
+const btn1 = (action, label, icon, cls = 'btn-primary', extra = '') => `<button class="btn ${cls} btn-sm" data-action="${action}" ${extra}><i class="fas ${icon}"></i> ${label}</button>`;
+/** كل زر Excel يظهر ومعه زر معاينة لنفس الملف */
+const btn = (action, label, icon, cls, extra = '') => icon === 'fa-file-excel' ? `<span class="xl-pair">${btn1(action, label, icon, cls, extra)}${btn1(action, 'معاينة', 'fa-eye', 'btn-outline', `${extra} data-preview aria-label="معاينة ${label}"`)}</span>` : btn1(action, label, icon, cls, extra);
+const mini = (action, icon, title, color, extra = '') => (icon === 'fa-file-excel' ? mini(action, 'fa-eye', `معاينة ${title}`, 'var(--text-muted)', `${extra} data-preview`) : '') + `<button class="icon-btn mini" data-action="${action}" title="${title}" aria-label="${title}" ${extra} style="color:${color}"><i class="fas ${icon}"></i></button>`;
 const monthInput = (key) => `<input type="month" class="input-field" data-of-change="${key}" value="${esc(core.ui.month(key))}">`;
 const statusFilter = (key, list) => `<select class="input-field" data-of-change="${key}">${options([['', 'كل الحالات'], ...list.map(s => [s, F.STATUS_LABELS[s]])], UI[key])}</select>`;
 
@@ -946,8 +948,8 @@ const ACTIONS = {
     fields: [{ id: 'note', label: 'سبب الرفض', type: 'textarea', required: true }],
     onSubmit: (v) => run([{ op: 'update', col: el.dataset.col, id: el.dataset.id, data: decision('Rejected', v.note) }], 'تم الرفض')
   }),
-  'of-export-requests': () => ctx.downloadCSV(`الطلبات_${today()}.csv`, ['التاريخ', 'مقدم الطلب', 'النوع', 'العنوان', 'التفاصيل', 'المبلغ', 'الحالة', 'ملاحظة القرار'],
-    S.requests.sort(byNewest).map(r => [r.date, r.requesterName, r.type, r.title, r.details, r.amount || '', F.STATUS_LABELS[r.status] || r.status, r.decisionNote || ''])),
+  'of-export-requests': () => ctx.exportTable(`الطلبات ${today()}`, 'الطلبات الإدارية', ['التاريخ', 'مقدم الطلب', 'النوع', 'العنوان', 'التفاصيل', 'المبلغ', 'الحالة', 'ملاحظة القرار'],
+    [...S.requests].filter(r => (!UI.reqStatus || r.status === UI.reqStatus) && (!UI.reqType || r.type === UI.reqType)).sort(byNewest).map(r => [r.date, r.requesterName, r.type, r.title, r.details, +r.amount || '', F.STATUS_LABELS[r.status] || r.status, r.decisionNote || ''])),
 
   /* ----- المطالبات ----- */
   'of-approve-claim': (el) => openForm({

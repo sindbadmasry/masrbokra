@@ -10,7 +10,7 @@ import { RECEIPT_BOOKS } from './defaults.js';
 const CATALOG = [
   ['عام', [
     ['full', 'التقرير الشامل للفترة', 'fa-layer-group', ['project'], (D, f) => M.comprehensive(D, f)],
-    ['annual', 'التسوية السنوية', 'fa-calendar-check', ['project', 'funder'], (D, f) => M.annualSettlement(D, { projects: D.projects.filter(p => !f.projectId || p._id === f.projectId), year: (f.end || '').slice(0, 4) || f.year, funderId: f.funderId || 'all' })]]],
+    ['annual', 'التسوية السنوية', 'fa-calendar-check', ['project', 'funder'], (D, f) => M.annualSettlement(D, { projects: D.projects.some(p => !f.projectId || p._id === f.projectId) ? D.projects.filter(p => !f.projectId || p._id === f.projectId) : [{ _id: '', name: 'المشروع', funders: [] }], year: (f.end || '').slice(0, 4) || f.year, funderId: f.funderId || 'all' })]]],
   ['المشاريع', [
     ['projects', 'مصروفات المشاريع بالبنود', 'fa-diagram-project', ['project', 'funder', 'item'], M.projectsSummary], ['months', 'مقارنة الشهور', 'fa-chart-column', ['project', 'funder', 'item'], M.monthsCompare],
     ['expenses', 'تفصيل المصروفات', 'fa-list-ul', ['project', 'funder', 'item'], M.expenseDetail]]],

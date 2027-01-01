@@ -5,10 +5,13 @@
    ========================================================= */
 import * as DB from './data.js';
 import { buildDashboard, isCadre, parseIds, studentsFromCSV, linkLegacyImport, tempPassword } from './logic.js';
-import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge, openForm, openSharedDoc } from './office.js';
+import { officeSettings, initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge, openForm, openSharedDoc } from './office.js';
 import { sharedProgress } from './sharedlogic.js';
 import { initCheckin, startCheckin, stopCheckin, pendingCheckins, currentWorkplace, currentShifts, currentCalendar, refreshWork, refreshUnverified, checkinAlerts } from './checkin.js';
 import { offlineEnabled } from './checkinlogic.js';
+import { buildXlsx } from './ooxml.js';
+import { ORG, footerTextOf } from './doctemplates.js';
+import { deliverXlsx } from './xlsxpreview.js';
 import { initReportData } from './reportdataui.js';
 import { initReport, renderReportBuilder, renderProgramFilters, setReportPeriod, reportBusy, openSharedReport, openSavedReport, setSharedList } from './report.js';
 import { setSharedDocs } from './documents.js';
@@ -1801,21 +1804,32 @@ function applyDateFilter() {
 
 function stamp() { return `${$('report-start-date').value}_${$('report-end-date').value}`; }
 
+/** جدول واحد إلى ملف Excel بترويسة الجمعية (أو معاينته) */
+function exportTable(fileName, title, headers, rows, subtitle = '') {
+  const longest = (i) => rows.reduce((n, r) => Math.max(n, String(r[i] ?? '').length), headers[i].length);
+  const columns = headers.map((label, i) => { const num = rows.length > 0 && rows.every(r => typeof r[i] === 'number' || r[i] === ''); return { label, width: Math.min(3.2, Math.max(0.8, longest(i) / 11)), num, center: num }; });
+  const bytes = buildXlsx({ orientation: headers.length > 6 ? 'landscape' : 'portrait', header: ORG, docLine: { ref: '', date: fmtDate(getLocalToday()) }, title, subtitle, sheetName: title, signatures: [], footer: footerTextOf(officeSettings()),
+    blocks: [{ kind: 'table', columns, rows: rows.map((r, i) => ({ type: 'data', stripe: i % 2 === 1, cells: r.map(v => ({ v: v ?? '' })) })) }, ...(rows.length ? [] : [{ kind: 'para', text: 'لا توجد بيانات', align: 'center' }])] }, {});
+  const name = `${fileName.replace(/[\\/:*?"<>|]/g, '-')}.xlsx`;
+  deliverXlsx(bytes, name, () => { const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })), a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000); });
+}
+const periodText = () => `من ${$('report-start-date').value} إلى ${$('report-end-date').value}`;
+
 function exportStudents() {
-  downloadCSV(`الطلاب_${stamp()}.csv`, ['الكود', 'الاسم', 'الفترة', 'أيام الحضور', 'الحصص', 'المستوى', 'البرامج'],
-    visibleStudents.map(s => [s.id, s.name, s.shift, s.days || 0, s.lectures || 0, s.newLevel || s.currentLevel || '', [...new Set(s.programs || [])].join(' - ')]));
+  exportTable(`الطلاب_${stamp()}`, 'حضور الطلاب', ['الكود', 'الاسم', 'الفترة', 'أيام الحضور', 'الحصص', 'المستوى', 'البرامج'],
+    visibleStudents.map(s => [String(s.id), s.name, s.shift, s.days || 0, s.lectures || 0, s.newLevel || s.currentLevel || '', [...new Set(s.programs || [])].join(' - ')]), periodText());
 }
 function exportAbsence() {
-  downloadCSV(`متابعة_الغياب_${stamp()}.csv`, ['الكود', 'الاسم', 'الفترة', 'أيام الحضور', 'الهاتف'],
-    absenceList.map(s => [s.id, s.name, s.shift, s.days, studentPhone(s)]));
+  exportTable(`متابعة_الغياب_${stamp()}`, 'متابعة الغياب', ['الكود', 'الاسم', 'الفترة', 'أيام الحضور', 'الهاتف'],
+    absenceList.map(s => [String(s.id), s.name, s.shift, s.days || 0, String(studentPhone(s) || '')]), periodText());
 }
 function exportTeachers() {
-  downloadCSV(`المدرسين_${stamp()}.csv`, ['المدرس', 'حضور', 'غياب', 'إجازات', 'الرصيد'],
-    (dashboardData.data.teachersReport || []).map(t => [t.name, t.presentDays || 0, t.absentDays || 0, t.leaveDays || 0, t.balance || 0]));
+  exportTable(`المدرسين_${stamp()}`, 'كشف المدرسين', ['المدرس', 'حضور', 'غياب', 'إجازات', 'الرصيد'],
+    (((dashboardData || {}).data || {}).teachersReport || []).map(t => [t.name, t.presentDays || 0, t.absentDays || 0, t.leaveDays || 0, t.balance || 0]), periodText());
 }
 function exportLeaves() {
-  downloadCSV(`الإجازات_${stamp()}.csv`, ['المدرس', 'التاريخ', 'النوع', 'الحالة'],
-    getAllLeaves(dashboardData.data).map(l => [l.teacher || currentUser.name, fmtDate(l.date), l.type || '', { Approved: 'مقبول', Rejected: 'مرفوض', Pending: 'قيد المراجعة' }[l.status] || l.status]));
+  exportTable(`الإجازات_${stamp()}`, 'سجل الإجازات', ['المدرس', 'التاريخ', 'النوع', 'الحالة'],
+    getAllLeaves(dashboardData.data).map(l => [l.teacher || currentUser.name, l.date, l.type || '', { Approved: 'مقبول', Rejected: 'مرفوض', Pending: 'قيد المراجعة' }[l.status] || l.status]));
 }
 
 /* ================= الوضع الليلي ================= */
@@ -2019,7 +2033,7 @@ function renderProgramChips() {
 function init() {
   bindEvents();
   initOffice({
-    esc, toast, showLoader, openModal, closeModal, fmtDate, getLocalToday, downloadCSV, loadScript, notify, LIBS, switchView,
+    esc, toast, showLoader, openModal, closeModal, fmtDate, getLocalToday, downloadCSV, exportTable, loadScript, notify, LIBS, switchView,
     getUsers: () => raw.users || [],
     getCheckins: () => raw.checkins || [],
     getCheckinStart: () => (currentWorkplace() || {}).startDate || null,

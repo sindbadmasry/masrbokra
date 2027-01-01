@@ -11,7 +11,8 @@ async function inflate(bytes) {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
-async function unzip(buffer) {
+/** الاسم ← دالة تقرأ الملف نصاً، أو بايتات مع raw */
+export async function unzip(buffer) {
   const b = new Uint8Array(buffer), v = new DataView(b.buffer, b.byteOffset, b.length), files = new Map();
   let end = b.length - 22;
   while (end >= 0 && v.getUint32(end, true) !== 0x06054b50) end--;
@@ -21,12 +22,12 @@ async function unzip(buffer) {
     const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), n = v.getUint16(p + 28, true), at = v.getUint32(p + 42, true);
     const name = text.decode(b.subarray(p + 46, p + 46 + n));
     const start = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true);
-    files.set(name, async () => { const raw = b.slice(start, start + size); return text.decode(method ? await inflate(raw) : raw); });
+    files.set(name, async (raw) => { const z = b.slice(start, start + size), x = method ? await inflate(z) : z; return raw ? x : text.decode(x); });
     p += 46 + n + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
   }
   return files;
 }
-const unxml = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+export const unxml = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 const runs = (s) => unxml([...s.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(m => m[1]).join(''));
 const attr = (s, k) => (s.match(new RegExp(`\\b${k}="([^"]*)"`)) || [])[1];
 const colIndex = (ref) => [...ref.replace(/\d/g, '')].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;

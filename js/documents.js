@@ -17,6 +17,7 @@ import {
   doclineHTML, themeVars, fileNameOf, dayDate, shortDate, figureOf, footerLines, footerTextOf, thumbSVG, isBlankRow, ORG
 } from './doctemplates.js';
 import { buildDocx, buildXlsx } from './ooxml.js';
+import { deliverXlsx } from './xlsxpreview.js';
 import { lessonSections, aggregatePerformance, issuesOverall, rankedText } from './perflogic.js';
 import { count } from './reportlogic.js';
 import { editorsText } from './sharedlogic.js';
@@ -417,6 +418,7 @@ function docCard(r) {
         ${iconBtn('dc-print', 'fa-print', 'طباعة / PDF', r._id)}
         ${iconBtn('dc-word', 'fa-file-word', 'تصدير Word', r._id, 'word')}
         ${iconBtn('dc-excel', 'fa-file-excel', 'تصدير Excel', r._id, 'excel')}
+        ${iconBtn('dc-excel', 'fa-eye', 'معاينة Excel', r._id, '').replace('data-action', 'data-preview data-action')}
         <details class="dc-more dc-card-more">
           <summary class="dc-iconbtn" title="المزيد" aria-label="المزيد"><i class="fas fa-ellipsis-vertical"></i></summary>
           <div class="dc-menu">
@@ -543,6 +545,7 @@ function barHTML(t, d) {
       <button class="dc-btn" data-action="dc-print" title="طباعة أو حفظ PDF (Ctrl+P)"><i class="fas fa-print"></i><span>طباعة</span></button>
       <button class="dc-btn word" data-action="dc-word" title="تصدير إلى Word"><i class="fas fa-file-word"></i><span>Word</span></button>
       <button class="dc-btn excel" data-action="dc-excel" title="تصدير إلى Excel"><i class="fas fa-file-excel"></i><span>Excel</span></button>
+      <button class="dc-btn" data-action="dc-excel" data-preview title="معاينة ملف Excel"><i class="fas fa-eye"></i><span>معاينة Excel</span></button>
       <details class="dc-more" ${UI.shared ? 'hidden' : ''}>
         <summary class="dc-ib" title="المزيد" aria-label="المزيد"><i class="fas fa-ellipsis-vertical"></i></summary>
         <div class="dc-menu">
@@ -1539,7 +1542,8 @@ async function exportWord(d) {
 }
 async function exportExcel(d) {
   const bytes = buildXlsx(documentModel(d, api.settings()), { logo: await getLogo() });
-  download(bytes, fileNameOf(d) + '.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  const name = fileNameOf(d) + '.xlsx';
+  deliverXlsx(bytes, name, () => download(bytes, name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
 }
 
 /* =========================================================

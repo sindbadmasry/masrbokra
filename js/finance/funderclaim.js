@@ -99,12 +99,13 @@ export function initFunderClaim(core) {
     'funder-claim': {
       body: () => {
         const list = funders();
-        if (!list.length) return ui.empty('أضف مشروعاً وممولاً أولاً', btn('fin-settings', 'إضافة مشروع', 'fa-plus', 'btn-primary', 'data-tab="projects"'));
+        const xl = `<div class="btn-row">${btn('fc-excel', 'Excel', 'fa-file-excel', 'btn-success')}</div>`;
+        if (!list.length) return ui.empty('أضف مشروعاً وممولاً أولاً', btn('fin-settings', 'إضافة مشروع', 'fa-plus', 'btn-primary', 'data-tab="projects"')) + xl;
         const p = pick(), { c, letter } = current(), banks = ui.accounts().filter(a => a.accountNumber), sel = (k, label, opts, v) => `<label>${label}<select class="input-field" data-of-change="${k}">${options(opts, v)}</select></label>`;
         const loose = S.cheques.filter(x => x.partyId === p.funderId && L.chequeCounts(x) && L.chequeUnallocated(x) > 0.004), draft = c.rows.filter(r => r.draft), again = old().filter(r => r.funderClaim.funderId === p.funderId && r.funderClaim.from <= p.to && r.funderClaim.to >= p.from && (!p.projectId || !r.funderClaim.projectId || r.funderClaim.projectId === p.projectId));
         const top = `<div class="fin-form-row">${sel('fcFunder', 'الممول', list, p.funderId)}${sel('fcProject', 'المشروع', [['', 'كل مشروعاته'], ...ui.projects(true).filter(x => (x.funders || []).some(f => f.partyId === p.funderId)).map(x => [x._id, x.name])], p.projectId)}<label>من شهر<input type="month" class="input-field" data-of-change="fcFrom" value="${p.from}"></label><label>إلى شهر<input type="month" class="input-field" data-of-change="fcTo" value="${p.to}"></label>${banks.length ? sel('fcAccount', 'السداد', [['', 'شيك باسم الجمعية'], ...banks.map(a => [a._id, `تحويل: ${a.name}`])], UI.fcAccount) : ''}</div>`;
         const history = old().length ? `<h4 class="office-group">مطالبات سابقة</h4><div class="fin-list">${old().slice(0, 30).map(r => `<div class="fin-item"><div class="fin-item-main"><b>${esc(r.party)}</b> <small>صادر ${esc(r.serial)} • ${esc(ctx.fmtDate(r.date))} • ${esc(monthLabel(r.funderClaim.from))}${r.funderClaim.to !== r.funderClaim.from ? ` إلى ${esc(monthLabel(r.funderClaim.to))}` : ''} • ${esc(r.followUp || '')}</small></div><div class="fin-item-side">${money(r.funderClaim.amount)}<div class="fin-item-actions">${core.mini('fc-print', 'fa-print', 'طباعة', 'var(--text-muted)', `data-id="${esc(r._id)}"`)}${core.mini('fc-word', 'fa-file-word', 'Word', 'var(--primary)', `data-id="${esc(r._id)}"`)}${core.mini('fc-excel', 'fa-file-excel', 'Excel', 'var(--success)', `data-id="${esc(r._id)}"`)}</div></div></div>`).join('')}</div>` : '';
-        if (!c.rows.length) return `${top}${ui.empty(`لا يوجد مستحق على ${esc(c.funder)} في هذه الفترة`)}${history}`;
+        if (!c.rows.length) return `${top}${ui.empty(`لا يوجد مستحق على ${esc(c.funder)} في هذه الفترة`)}${xl}${history}`;
         return `${top}
           ${again.length ? `<p class="fin-note warn">سبق إصدار مطالبة لنفس الممول عن شهور من هذه الفترة: ${again.map(r => `صادر ${esc(r.serial)}`).join('، ')}. المبلغ هنا هو المتبقي بعد الشيكات الموزعة فقط.</p>` : ''}
           ${draft.length ? `<p class="fin-note warn">تسويات لم تُعتمد بعد: ${[...new Set(draft.map(r => monthLabel(r.period)))].map(esc).join('، ')}. الأفضل اعتمادها قبل إرسال المطالبة حتى لا يتغير المبلغ.</p>` : ''}
@@ -118,7 +119,7 @@ export function initFunderClaim(core) {
   };
   const target = (el) => el.dataset.id ? saved(el.dataset.id) : current();
   const actions = {
-    'fc-print': (el) => { const x = target(el); if (x) print(x); }, 'fc-word': (el) => { const x = target(el); if (x) word(x); }, 'fc-excel': (el) => { const x = target(el); if (x) ui.excel(claimModel(x.c, S.settings)); },
+    'fc-print': (el) => { const x = target(el); if (x) print(x); }, 'fc-word': (el) => { const x = target(el); if (x) word(x); }, 'fc-excel': (el) => { const x = target(el) || { c: Object.assign(claimData(ui.data(), pick()), { funder: 'الممول' }) }; ui.excel(claimModel(x.c, S.settings)); },
     'fc-save': () => {
       const { c, letter } = current();
       core.openForm({

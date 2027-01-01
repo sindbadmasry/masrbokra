@@ -211,6 +211,19 @@ const [repXl] = await Promise.all([A.waitForEvent('download'), A.click('[data-ac
 ok('تصدير التقرير Word و Excel', (await fileHead(repWord)) === 'PK' && (await fileHead(repXl)) === 'PK');
 await A.screenshot({ path: OUT + 'e2e-report.png' });
 
+/* ---------- معاينة Excel في التقارير ---------- */
+{
+  const pv = async (sel) => { await A.click(sel); await A.waitForSelector('.xp-page td', { timeout: 15000 }); const t = await A.innerText('.xp-page'); await A.click('.xp [data-xp="close"]'); return t; };
+  ok('معاينة بيانات التقرير الشامل', /سجل حضور الطلاب/.test(await pv('[data-action="report-excel"][data-preview]')));
+  ok('معاينة ملف بيانات التقرير', /طريقة الاستخدام/.test(await pv('[data-action="rd-export"][data-preview]')));
+  ok('معاينة من لوحة الإعداد', /سجل حضور الطلاب/.test(await pv('[data-action="report-build-excel"][data-kind="general"][data-preview]')));
+  for (const [tab, act, word] of [['students', 'export-students', 'حضور الطلاب'], ['absence', 'export-absence', 'متابعة الغياب'], ['teachers', 'export-teachers', 'كشف المدرسين']]) {
+    await A.click(`#tab-btn-${tab}`); ok(`معاينة ${word}`, (await pv(`[data-action="${act}"][data-preview]`)).includes(word));
+    const [d] = await Promise.all([A.waitForEvent('download'), A.click(`[data-action="${act}"]:not([data-preview])`)]); ok(`تصدير ${word} ملف Excel حقيقي`, fs.readFileSync(await d.path()).slice(0, 2).toString() === 'PK');
+  }
+  await A.click('#tab-btn-general');
+}
+
 /* ---------- بيانات التقرير في Excel ---------- */
 {
   const { readXlsx } = await import('../js/finance/importer.js'), { zip } = await import('../js/ooxml.js');
@@ -371,6 +384,7 @@ ok('المعاينة تعرض المستند بترويسة الجمعية', (aw
 await A.click('[data-action="dc-view"][data-view="edit"]'); await wait(200);
 await A.waitForFunction(() => { const t = document.getElementById('dc-status').textContent; return t.includes('محفوظ') && !t.includes('غير'); }, null, { timeout: 10000 }).catch(() => {});
 const [wordDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-word"]')]);
+await A.click('[data-action="dc-excel"][data-preview]:visible'); await A.waitForSelector('.xp-page td'); ok('معاينة Excel لمستند من النماذج', (await A.locator('.xp-page td').count()) > 10); await A.click('.xp [data-xp="close"]');
 const [xlDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-excel"]')]);
 const head = async (d) => (await import('fs')).readFileSync(await d.path()).slice(0, 2).toString();
 ok('تصدير Word و Excel', (await head(wordDl)) === 'PK' && (await head(xlDl)) === 'PK');

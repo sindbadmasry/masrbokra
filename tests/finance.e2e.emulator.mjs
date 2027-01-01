@@ -66,6 +66,17 @@ const step = async (name, fn) => {
   if (process.env.TIMES) console.log(`     ${name}: ${((Date.now() - t) / 1000).toFixed(1)}s`);
 };
 
+/* ---------- التصدير والمعاينة بلا أي بيانات ---------- */
+const preview = async (p, sel) => { await p.click(sel); await p.waitForSelector('.xp-page td'); const o = await p.evaluate(() => ({ cells: document.querySelectorAll('.xp-page td').length, text: document.querySelector('.xp-page').innerText, name: document.querySelector('.xp-name span').textContent })); await p.click('.xp [data-xp="close"]'); return o; };
+await step('التصدير والمعاينة بلا بيانات', async () => {
+const bad = [], list = { claims: 'fin-xl', requests: 'of-export-requests', expenses: 'fin-xl', receipts: 'fin-xl', cheques: 'fin-xl', treasury: 'fin-xl', settlement: 'st-excel', 'funder-claim': 'fc-excel', annual: 'fin-xl', budget: 'fin-xl', 'budget-actual': 'fin-xl', payroll: 'fin-xl', trips: 'fin-xl', liabilities: 'fin-xl', assets: 'fin-xl' };
+for (const [id, act] of Object.entries(list)) { await panel(A, id); const n = await A.locator(`[data-action="${act}"]:not([data-preview])`).count(), o = await preview(A, `[data-action="${act}"][data-preview] >> nth=0`).catch(e => ({ cells: 0, text: String(e.message).slice(0, 90) })); if (!n || o.cells < 8 || /undefined|NaN/.test(o.text + o.name)) bad.push(`${id}: ${n} ${o.cells} ${o.text.slice(0, 120)}`); }
+ok(`${Object.keys(list).length} شاشة: زر Excel والمعاينة يعملان بلا بيانات`, !bad.length, bad.join('\n'));
+await panel(A, 'reports'); const ids = await A.$$eval('[data-action="rp-open"]', l => l.map(x => x.dataset.id)), badR = [];
+for (const id of ids) { await panel(A, 'reports'); await A.click(`[data-action="rp-open"][data-id="${id}"]`); const o = await preview(A, '[data-action="rp-xl"][data-preview]').catch(e => ({ cells: 0, text: e.message })); if (o.cells < 8 || /undefined|NaN/.test(o.text)) badR.push(`${id} ${o.text.slice(0, 80)}`); }
+ok(`معاينة كل التقارير (${ids.length}) بلا بيانات`, ids.length > 20 && !badR.length, badR.join());
+});
+
 /* ---------- الإعدادات: المشروع والممول والحسابات ---------- */
 await step('الإعدادات: المشروع والممول والحسابات', async () => {
 await home(A);
@@ -134,7 +145,10 @@ await panel(A, 'settlement');
 // ممول: 1250.5 + 100 + 220 = 1570.5 + 10% = 1727.55
 ok('التسوية: المستحق على الممول شامل الإداري', await has(A, '1,727.55'), await text(A));
 await shot(A, 'settlement');
-ok('ملف Excel لكل نسخة من التسوية', await (async () => { let good = true; for (const b of await A.locator('[data-action="st-excel"]').all()) good = await grab(A, () => b.click()) && good; return good && files.length >= 2; })());
+ok('ملف Excel لكل نسخة من التسوية', await (async () => { let good = true; for (const b of await A.locator('[data-action="st-excel"]:not([data-preview])').all()) good = await grab(A, () => b.click()) && good; return good && files.length >= 2; })());
+{ const before = files.length, o = await preview(A, '[data-action="st-excel"][data-preview] >> nth=0'); ok('معاينة التسوية بنفس أرقام الملف وبلا تنزيل', /1,727\.55/.test(o.text) && /مؤسسة نور/.test(o.text) && files.length === before, o.text.slice(0, 300)); }
+await A.click('[data-action="st-excel"][data-preview] >> nth=0'); await A.waitForSelector('.xp-page td'); await shot(A, 'preview'); ok('التنزيل من داخل المعاينة', await grab(A, () => A.click('.xp [data-xp="save"]'))); await A.keyboard.press('Escape'); ok('زر Esc يغلق المعاينة', !(await A.locator('.xp').count()));
+await panel(B, 'settlement'); await B.click('[data-action="st-excel"][data-preview] >> nth=0'); await B.waitForSelector('.xp-page td'); await shot(B, 'm-preview'); await B.click('.xp [data-xp="close"]'); await shot(B, 'm-settle-btns');
 await A.click('[data-action="st-print"] >> nth=0'); ok('طباعة التسوية', /1,727\.55/.test(await A.evaluate(() => window.printed || '')));
 await A.click('[data-action="st-approve"]'); await wait(900);
 ok('اعتماد التسوية', /معتمد/.test(await text(A)), await text(A));

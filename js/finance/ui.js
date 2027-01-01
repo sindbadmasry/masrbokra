@@ -8,6 +8,7 @@ import { round2, sum, STATUS_LABELS } from '../finance.js';
 import { DEFAULT_ITEMS } from './defaults.js';
 import { sheetsOf } from './models.js';
 import { buildWorkbook } from './workbook.js';
+import { deliverXlsx } from '../xlsxpreview.js';
 import { footerTextOf } from '../doctemplates.js';
 
 const LAST = 'masrbokra-finance-last';
@@ -279,7 +280,8 @@ export function createUI(core) {
       const signatures = S.settings.excelSignatures !== false;
       const sheets = sheetsOf(m).map(s => signatures ? s : Object.assign({}, s, { signatures: [] }));
       const bytes = buildWorkbook({ title: m.title, sheets, footer: footerTextOf(S.settings), theme: S.settings.excelTheme || 'navy' }, { logo: S.settings.excelLogo === false ? null : await getLogo() });
-      ui.download(bytes, `${m.fileName.replace(/[\\/:*?"<>|]/g, '-')}.xlsx`);
+      const name = `${m.fileName.replace(/[\\/:*?"<>|]/g, '-')}.xlsx`;
+      deliverXlsx(bytes, name, () => ui.download(bytes, name));
     } catch (e) { core.ctx.toast('تعذر إنشاء الملف: ' + e.message, 'error'); }
   };
 
