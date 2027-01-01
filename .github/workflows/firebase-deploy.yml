@@ -43,13 +43,14 @@ jobs:
         with:
           node-version: 20
 
-      - name: نشر الموقع
-        if: steps.key.outputs.ok == 'true'
-        run: npx --yes firebase-tools@13 deploy --only hosting --project masrbokrafordevelopment --non-interactive
-
+      # القواعد قبل الموقع: لو فشلت لا يُنشر إصدار يعتمد عليها
       - name: نشر قواعد الأمان
         if: ${{ steps.key.outputs.ok == 'true' && github.event_name == 'workflow_dispatch' && inputs.rules }}
         run: npx --yes firebase-tools@13 deploy --only firestore:rules --project masrbokrafordevelopment --non-interactive
+
+      - name: نشر الموقع
+        if: steps.key.outputs.ok == 'true'
+        run: npx --yes firebase-tools@13 deploy --only hosting --project masrbokrafordevelopment --non-interactive
 
       - name: حذف المفتاح
         if: always()
