@@ -45,7 +45,7 @@ export async function renderXlsx(bytes) {
   if (img) { const b = await files.get(img)(true); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); logo = `<img class="xp-logo" alt="" src="data:image/${/jpe?g$/.test(img) ? 'jpeg' : 'png'};base64,${btoa(s)}">`; }
   const out = [];
   for (const sh of blocks(await get('xl/workbook.xml'), 'sheet')) {
-    const x = await get(`xl/${rels.get(attr(sh.a, 'r:id'))}`), cols = [], skip = new Set(), span = new Map();
+    const x = await get(`xl/${rels.get(attr(sh.a, 'r:id'))}`), cols = [], skip = new Set(), span = new Map(), file = rels.get(attr(sh.a, 'r:id')).split('/').pop(), ext = new Map(blocks(await get(`xl/worksheets/_rels/${file}.rels`), 'Relationship').map(r => [attr(r.a, 'Id'), unxml(attr(r.a, 'Target') || '')])), links = new Map(blocks(inner(x, 'hyperlinks'), 'hyperlink').map(h => [attr(h.a, 'ref'), ext.get(attr(h.a, 'r:id')) || '']));
     blocks(inner(x, 'cols'), 'col').forEach(c => { for (let i = +attr(c.a, 'min'); i <= Math.min(+attr(c.a, 'max'), 60); i++) cols[i - 1] = { w: Math.round((+attr(c.a, 'width') || 9) * 7 + 5), hidden: attr(c.a, 'hidden') === '1' }; });
     blocks(inner(x, 'mergeCells'), 'mergeCell').forEach(m => { const [a, b = a] = attr(m.a, 'ref').split(':'), c1 = colNo(a), c2 = colNo(b), r1 = +a.replace(/\D/g, ''), r2 = +b.replace(/\D/g, ''); span.set(`${r1}_${c1}`, [c2 - c1 + 1, r2 - r1 + 1]); for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (r !== r1 || c !== c1) skip.add(`${r}_${c}`); });
     const data = blocks(inner(x, 'sheetData'), 'row'); let last = 0, body = '';
@@ -59,7 +59,7 @@ export async function renderXlsx(bytes) {
         const c = cells[i], m = span.get(`${n}_${i}`), at = m ? `${m[0] > 1 ? ` colspan="${m[0]}"` : ''}${m[1] > 1 ? ` rowspan="${m[1]}"` : ''}` : '';
         if (!c) return `<td${at}></td>`;
         const s = X[+attr(c.a, 's') || 0] || { css: '', code: '' }, t = attr(c.a, 't'), raw = t === 'inlineStr' ? unxml(inner(c.in, 't')) : unxml(inner(c.in, 'v')), v = t === 'inlineStr' || t === 'str' || raw === '' ? raw : formatValue(Number(raw), s.code), neg = t !== 'inlineStr' && t !== 'str' && Number(raw) < 0 && /\[Red\]/.test(s.code);
-        return `<td${at}${/^\.{6,}$/.test(v) ? ' class="dots"' : ''} style="${s.css}${neg ? 'color:#c00;' : ''}"${/^[\d\s.,()%/-]+$/.test(v) ? ' dir="ltr"' : ''}>${esc(v).replace(/\n/g, '<br>')}</td>`;
+        return `<td${at}${/^\.{6,}$/.test(v) ? ' class="dots"' : ''} style="${s.css}${neg ? 'color:#c00;' : ''}"${/^[\d\s.,()%/-]+$/.test(v) ? ' dir="ltr"' : ''}>${/^https:/.test(links.get(attr(c.a, 'r')) || '') ? `<a href="${esc(links.get(attr(c.a, 'r')))}" target="_blank" rel="noopener">${esc(v)}</a>` : esc(v).replace(/\n/g, '<br>')}</td>`;
       }).join('')}</tr>`;
     });
     const shown = cols.filter(c => c && !c.hidden), width = shown.reduce((a, c) => a + c.w, 0);

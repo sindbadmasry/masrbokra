@@ -45,9 +45,9 @@ export function buildWorkbook({ title, sheets, footer = '', theme = 'navy', crea
     ['xl/styles.xml', S.toXml()],
     ...parts.map((p, i) => [`xl/worksheets/sheet${i + 1}.xml`, p.xml])
   ];
+  parts.forEach((p, i) => { if (logo || p.links.length) files.push([`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, `${head}<Relationships xmlns="${NS}/package/2006/relationships">${logo ? rel('rId1', 'drawing', `../drawings/drawing${i + 1}.xml`) : ''}${p.links.map(k => rel(`rId${k.rid}`, 'hyperlink', xml(k.to)).replace('/>', ' TargetMode="External"/>')).join('')}</Relationships>`]); });
   if (logo) {
     parts.forEach((p, i) => files.push(
-      [`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, `${head}<Relationships xmlns="${NS}/package/2006/relationships">${rel('rId1', 'drawing', `../drawings/drawing${i + 1}.xml`)}</Relationships>`],
       [`xl/drawings/drawing${i + 1}.xml`, drawingXml(p.cols, head, NS)],
       [`xl/drawings/_rels/drawing${i + 1}.xml.rels`, `${head}<Relationships xmlns="${NS}/package/2006/relationships">${rel('rId1', 'image', '../media/logo.png')}</Relationships>`]
     ));
@@ -153,7 +153,7 @@ function sheetXml(m, S, C, logo, footer, active) {
     const wide = cols.map((c, i) => [at[i], at[i] + spanOf(c) - 1]).filter(([a, b]) => b > a);
     const cw = cols.map((c, i) => widths.slice(at[i], at[i] + spanOf(c)).reduce((a, b) => a + b, 0));
     const mergeWide = (from = 0) => wide.forEach(([a, b]) => { if (a >= from) merge(a, b, r); });
-    const spread = (cell, i) => span(at[i], at[i] + spanOf(cols[i]) - 1, cell.s, { v: cell.v, f: cell.f });
+    const spread = (cell, i) => span(at[i], at[i] + spanOf(cols[i]) - 1, cell.s, { v: cell.v, f: cell.f, link: cell.link });
     const hs = xf({ font: { bold: true, color: 'FFFFFF', size: cols.length > 9 ? 10 : 11 }, fill: C.primary, border: 'thin', h: 'center' });
     const headRow = add(cols.flatMap((c, i) => spread({ s: hs, v: c.label }, i)), Math.max(24, 15 * Math.max(...cols.map((c, i) => lines(c.label, cw[i])))));
     mergeWide();
@@ -162,8 +162,8 @@ function sheetXml(m, S, C, logo, footer, active) {
       let v = row[c.key], type = c.type;
       if (type === 'date') { const n = serial(v); if (n === null) type = undefined; else v = n; }
       if (type === 'code') { type = 'text'; v = v === undefined || v === null ? '' : String(v); }
-      const num = NUMERIC.has(type);
-      return { c: i, s: xf(Object.assign({ border: 'thin', type, h: num || type === 'date' || c.center ? 'center' : 'right', font: { bold: c.strong, color: c.strong ? C.primary : undefined } }, style)), v: v === null ? undefined : v, f: c.f && ((X) => c.f(X, row)) };
+      const num = NUMERIC.has(type), link = row._links && v !== '' && v !== undefined ? row._links[c.key] : undefined;
+      return { link, c: i, s: xf(Object.assign({ border: 'thin', type, h: num || type === 'date' || c.center ? 'center' : 'right', font: link ? { underline: true, color: '0563C1' } : { bold: c.strong, color: c.strong ? C.primary : undefined } }, style)), v: v === null ? undefined : v, f: c.f && ((X) => c.f(X, row)) };
     };
     const body = (list) => {
       const a = r + 1;
@@ -238,6 +238,10 @@ function sheetXml(m, S, C, logo, footer, active) {
     if (c.v !== undefined && c.v !== '') return `<c r="${ref}" s="${c.s}" t="inlineStr"><is><t xml:space="preserve">${xml(String(c.v))}</t></is></c>`;
     return `<c r="${ref}" s="${c.s}"/>`;
   };
+  // روابط المستندات: خارجية (Google Drive) أو لورقة أخرى في الملف (#'الورقة'!A1)
+  const links = rows.flatMap(x => x.cells.filter(c => c.link).map(c => ({ ref: `${L(c.c)}${x.r}`, to: c.link })));
+  let ext = 1;
+  const linkXml = links.length ? `<hyperlinks>${links.map(k => k.to[0] === '#' ? `<hyperlink ref="${k.ref}" location="${xml(k.to.slice(1))}" display=""/>` : `<hyperlink ref="${k.ref}" r:id="rId${k.rid = ++ext}"/>`).join('')}</hyperlinks>` : '';
   const data = rows.map(x => `<row r="${x.r}"${x.ht ? ` ht="${Math.min(400, x.ht)}" customHeight="1"` : ''}>${x.cells.sort((a, b) => a.c - b.c).map(c => cellXml(c, x.r)).join('')}</row>`).join('');
   // التجميد: صف عناوين الجدول الأول، ومعه عمود البند في الجداول العريضة
   const fc = m.freezeCols || 0;
@@ -245,8 +249,8 @@ function sheetXml(m, S, C, logo, footer, active) {
   const land = m.portrait === false;
   const foot = `&R&"Arial"&8${String(footer).replace(/&/g, '&&')}&L&"Arial"&8صفحة &P من &N`;
   return {
-    cols: N, titleRow, filter,
+    cols: N, titleRow, filter, links: links.filter(k => k.rid),
     xml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><tabColor rgb="FF${m.tab || C.primary}"/><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView rightToLeft="1" showGridLines="0"${active ? ' tabSelected="1"' : ''} workbookViewId="0">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w.toFixed(1)}" customWidth="1"/>`).join('')}</cols><sheetData>${data}</sheetData>${filter ? `<autoFilter ref="${filter}"/>` : ''}${merges.length ? `<mergeCells count="${merges.length}">${merges.map(x => `<mergeCell ref="${x}"/>`).join('')}</mergeCells>` : ''}${cf.join('')}<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.45" bottom="0.6" header="0.25" footer="0.3"/><pageSetup paperSize="9" orientation="${land ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="${m.onePage ? 1 : 0}"/><headerFooter><oddFooter>${xml(foot)}</oddFooter></headerFooter>${logo ? '<drawing r:id="rId1"/>' : ''}</worksheet>`
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><tabColor rgb="FF${m.tab || C.primary}"/><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView rightToLeft="1" showGridLines="0"${active ? ' tabSelected="1"' : ''} workbookViewId="0">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w.toFixed(1)}" customWidth="1"/>`).join('')}</cols><sheetData>${data}</sheetData>${filter ? `<autoFilter ref="${filter}"/>` : ''}${merges.length ? `<mergeCells count="${merges.length}">${merges.map(x => `<mergeCell ref="${x}"/>`).join('')}</mergeCells>` : ''}${cf.join('')}${linkXml}<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.45" bottom="0.6" header="0.25" footer="0.3"/><pageSetup paperSize="9" orientation="${land ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="${m.onePage ? 1 : 0}"/><headerFooter><oddFooter>${xml(foot)}</oddFooter></headerFooter>${logo ? '<drawing r:id="rId1"/>' : ''}</worksheet>`
   };
 }

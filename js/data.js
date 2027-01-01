@@ -690,6 +690,44 @@ export async function applyReportData(me, ops, onProgress = () => {}) {
   }
 }
 
+/* ---------------- المستندات على Google Drive ---------------- */
+
+/** رمز هوية المستخدم الحالي، يتحقق منه سكربت Google */
+export const idToken = () => auth.currentUser.getIdToken();
+/** جهاز واحد يرفع كل مستند: الحجز ينتهي بعد 5 دقائق لو انقطع الجهاز */
+export function claimAttachment(me, id) {
+  const r = doc(db, 'attachments', id);
+  return runTransaction(db, async (tx) => {
+    const s = await tx.get(r), d = s.exists() && s.data();
+    if (!d || d.cloud !== 'wait' || (d.claim && Date.now() - d.claim.at < 3e5)) return null;
+    tx.update(r, { claim: { uid: me.uid, at: Date.now() } });
+    return Object.assign({ _id: id }, d);
+  });
+}
+export const releaseAttachment = (id) => updateDoc(doc(db, 'attachments', id), { claim: null });
+/** الرابط يُكتب على المستند وعلى سجله معاً، ثم تُمسح الأجزاء من قاعدة البيانات */
+export async function finishAttachment(me, a, { driveId, url }, partIds) {
+  await runTransaction(db, async (tx) => {
+    const o = doc(db, a.ownerCol, a.ownerId), s = await tx.get(o);
+    // مستند مطالبة صُرفت: يظهر أيضاً على حركة صرفها
+    const paid = a.ownerCol === 'claims' && s.exists() && s.data().transactionId ? doc(db, 'transactions', s.data().transactionId) : null, p = paid && await tx.get(paid);
+    if (p && p.exists()) tx.update(paid, { docs: (p.data().docs || []).map(d => d.id === a._id ? Object.assign({}, d, { url, driveId }) : d), updatedAt: serverTimestamp(), updatedBy: me.uid });
+    if (s.exists()) {
+      const docs = [...(s.data().docs || [])], i = docs.findIndex(d => d.id === a._id), entry = { id: a._id, name: a.name || 'مستند', mime: a.mime, pages: a.pages || 1, url, driveId };
+      if (i < 0) docs.push(entry); else docs[i] = entry;
+      tx.update(o, { docs, attachmentCount: docs.length, updatedAt: serverTimestamp(), updatedBy: me.uid });
+    }
+    tx.update(doc(db, 'attachments', a._id), { cloud: 'done', claim: null, driveId, url, data: '', parts: 1, updatedAt: serverTimestamp(), updatedBy: me.uid });
+  });
+  if (partIds.length) { const b = writeBatch(db); partIds.forEach(id => b.delete(doc(db, 'attachments', id))); await b.commit(); }
+}
+/** تجهيز المستندات القديمة (المحفوظة داخل قاعدة البيانات) للنقل */
+export async function queueOldAttachments() {
+  const snap = await getDocs(collection(db, 'attachments')), old = snap.docs.filter(d => { const x = d.data(); return !x.cloud && x.data && x.ownerCol !== 'part'; });
+  for (let i = 0; i < old.length; i += 400) { const b = writeBatch(db); old.slice(i, i + 400).forEach(d => b.update(d.ref, { cloud: 'wait', claim: null })); await b.commit(); }
+  return old.length;
+}
+
 /* ---------------- النسخ المشتركة للتعديل (shared) ---------------- */
 
 /**

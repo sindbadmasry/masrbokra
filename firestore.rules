@@ -212,7 +212,7 @@ service cloud.firestore {
       allow update: if isFinance()
         || (owns('requesterUid') && resource.data.status == 'Pending' && validAmount()
             && request.resource.data.status in ['Pending', 'Cancelled']
-            && onlyChanged(['status', 'category', 'description', 'amount', 'date', 'updatedAt', 'updatedBy']));
+            && onlyChanged(['status', 'category', 'description', 'amount', 'date', 'docs', 'attachmentCount', 'updatedAt', 'updatedBy']));
       allow delete: if isFinance();
     }
 
@@ -262,7 +262,7 @@ service cloud.firestore {
       allow read: if isFinance();
       allow create: if isFinance() && validTx(request.resource.data) && monthsOpen(request.resource.data);
       allow update: if isFinance() && validTx(request.resource.data)
-        && ((monthsOpen(request.resource.data) && monthsOpen(resource.data)) || onlyChanged(['attachmentCount', 'updatedAt', 'updatedBy']));
+        && ((monthsOpen(request.resource.data) && monthsOpen(resource.data)) || onlyChanged(['attachmentCount', 'docs', 'updatedAt', 'updatedBy']));
     }
 
     // الدليل: لا يُحذف بند أو جهة إلا من المدير (والتطبيق يمنع حذف ما استُخدم)
@@ -332,8 +332,13 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
     match /attachments/{id} {
-      allow read, delete: if isFinance();
-      allow create: if isFinance() && request.resource.data.ownerId is string
+      // الموظف يرفق مستندات مطالبته هو فقط (scope: claims)
+      allow read, delete: if isFinance() || owns('createdBy');
+      // بعد النقل إلى Google Drive يُمسح المحتوى ويبقى الرابط
+      allow update: if isFinance() && onlyChanged(['cloud', 'claim', 'driveId', 'url', 'data', 'parts', 'updatedAt', 'updatedBy'])
+        && (request.resource.data.data == resource.data.data || request.resource.data.data == '');
+      allow create: if (isFinance() || (isMember() && isOwnRecord() && request.resource.data.get('scope', '') == 'claims'))
+        && request.resource.data.ownerId is string
         && request.resource.data.mime in ['image/jpeg', 'image/png', 'application/pdf']
         && request.resource.data.data is string && request.resource.data.data.size() < 900000;
     }

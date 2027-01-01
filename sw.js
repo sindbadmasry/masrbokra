@@ -1,5 +1,5 @@
 // غيّر رقم الإصدار عند أي تحديث للملفات ليتم مسح الكاش القديم
-const CACHE_NAME = 'masrbokra-v10.6';
+const CACHE_NAME = 'masrbokra-v11.0';
 const RUNTIME_CACHE = 'masrbokra-runtime-v1';
 
 // ملفات التطبيق الأساسية ليعمل بدون إنترنت
@@ -21,6 +21,7 @@ const APP_SHELL = [
   './js/finance/cash.js',
   './js/finance/settle.js',
   './js/finance/funderclaim.js',
+  './js/finance/cloud.js',
   './js/finance/people.js',
   './js/finance/reports.js',
   './js/finance/settings.js',
@@ -37,6 +38,10 @@ const APP_SHELL = [
   './js/reportadjust.js',
   './js/reportdata.js',
   './js/xlsxpreview.js',
+  './js/docscan.js',
+  './js/scanimage.js',
+  './js/docpdf.js',
+  './js/vendor/pdf-lib.js',
   './js/reportdataui.js',
   './js/checkinlogic.js',
   './js/checkin.js',

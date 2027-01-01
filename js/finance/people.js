@@ -95,7 +95,7 @@ export function initPeople(core) {
         const c = costTotal(), id = DB.newId('transactions');
         if (c && kind === 'insurance' && v.lines.error) throw new Error(v.lines.error);
         if (c && kind === 'tax') throw new Error(`المبلغ أكبر من المستقطع. الباقي من ضرائب الشهر ${withheld}`);
-        return run([{ op: 'add', col: 'transactions', id, data: { date: v.date, period, type: 'expense', category: name, amount: v.amount, party: kind === 'tax' ? 'مصلحة الضرائب' : 'التأمينات الاجتماعية', method: 'نقدي', reference: v.reference, description: `سداد ${name} ${monthLabel(period)}`, accountId: v.accountId, settles: { kind, period }, offsets: cost().offsets, lines: c ? v.lines.lines : [], attachmentCount: v.files.length } }, ...ui.attachOps(v.files, 'transactions', id)], 'تم تسجيل السداد');
+        return run([{ op: 'add', col: 'transactions', id, data: { date: v.date, period, type: 'expense', category: name, amount: v.amount, party: kind === 'tax' ? 'مصلحة الضرائب' : 'التأمينات الاجتماعية', method: 'نقدي', reference: v.reference, description: `سداد ${name} ${monthLabel(period)}`, accountId: v.accountId, settles: { kind, period }, offsets: cost().offsets, lines: c ? v.lines.lines : [], ...ui.docMeta(v.files) } }, ...ui.attachOps(v.files, 'transactions', id)], 'تم تسجيل السداد');
       }
     });
   }

@@ -460,6 +460,16 @@ await t('إرجاع الدخول الأصلي', async () => {
     await assertFails(put(finance, 'attachments/a2', { ...a, mime: 'text/html' }));
     await assertFails(put(finance, 'attachments/a2', { ...a, data: 'x'.repeat(900001) }));
     await assertFails(getDoc(doc(teacher, 'attachments/a1')));
+    // النقل إلى Google Drive: يُمسح المحتوى ويُكتب الرابط فقط
+    await assertSucceeds(updateDoc(doc(finance, 'attachments/a1'), { cloud: 'done', data: '', url: 'https://drive.google.com/x', driveId: 'x' }));
+    await assertFails(updateDoc(doc(finance, 'attachments/a1'), { data: 'other' }));
+    await assertFails(updateDoc(doc(finance, 'attachments/a1'), { ownerId: 'z' }));
+    // الموظف: مستندات مطالبته هو فقط
+    await assertSucceeds(put(teacher, 'attachments/c1', { ...a, ownerCol: 'claims', scope: 'claims', createdBy: 't1' }));
+    await assertSucceeds(getDoc(doc(teacher, 'attachments/c1')));
+    await assertFails(put(teacher, 'attachments/c2', { ...a, createdBy: 't1' }));
+    await assertFails(put(teacher, 'attachments/c3', { ...a, scope: 'claims', createdBy: 'x' }));
+    await assertFails(updateDoc(doc(teacher, 'attachments/c1'), { data: '' }));
   });
   await t('سجل التعديلات إضافة فقط وباسم صاحبه', async () => {
     const l = { col: 'transactions', docId: 'x1', action: 'update', ...by };

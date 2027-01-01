@@ -69,7 +69,7 @@ export function initCash(core) {
         if (t) ops.push({ op: 'update', col: 'transactions', id, data });
         else {
           if (v.method === 'شيك' && v.chequeNo) { data.chequeId = DB.newId('cheques'); ops.push({ op: 'add', col: 'cheques', id: data.chequeId, data: { direction: 'out', chequeNo: v.chequeNo, date: v.date, amount: v.amount, partyId: p.partyId, partyName: p.party, bank: names().account(v.accountId), accountId: v.accountId, status: 'issued', transactionId: id, allocations: [] } }); }
-          if (v.files.length) data.attachmentCount = v.files.length;
+          Object.assign(data, ui.docMeta(v.files));
           ops.push({ op: 'add', col: 'transactions', id, data }, ...ui.attachOps(v.files, 'transactions', id));
         }
         const res = await run(ops, `تم حفظ ${moneyText(v.amount)} — ${data.category}`, 'saveExpense');
@@ -288,7 +288,7 @@ export function initCash(core) {
         } else {
           if (kind === 'cash') { data.transactionId = DB.newId('transactions'); ops.push({ op: 'add', col: 'transactions', id: data.transactionId, data: txData }); }
           if (kind === 'cheque') { data.chequeId = DB.newId('cheques'); ops.push({ op: 'add', col: 'cheques', id: data.chequeId, data: Object.assign(chData, { direction: 'in', status: 'received', receiptId: id, receiptNo: no, allocations: [] }) }); }
-          if (v.files.length) data.attachmentCount = v.files.length;
+          Object.assign(data, ui.docMeta(v.files));
           ops.push({ op: 'add', col: 'receipts', id, data: Object.assign({ book: bk, receiptNo: no }, data) }, ...ui.attachOps(v.files, 'receipts', id));
         }
         UI.rcBook = bk;
@@ -462,7 +462,7 @@ export function initCash(core) {
         return `<div class="office-summary four"><div class="stat-item"><span class="value small">${money(F.sum(inn.filter(c => c.status === 'received'), c => c.amount))}</span><span class="label">تحت التحصيل</span></div><div class="stat-item"><span class="value small">${money(F.sum(inn.filter(c => ['deposited', 'cleared'].includes(c.status)), c => c.amount))}</span><span class="label">مودع ومحصل</span></div><div class="stat-item"><span class="value small">${money(F.sum(inn.filter(L.chequeCounts), L.chequeUnallocated))}</span><span class="label">بلا توزيع على التسويات</span></div></div>
           <div class="fin-list">${list.map(c => { const id = `data-id="${esc(c._id)}"`, live = L.chequeCounts(c) || c.status === 'issued'; return `<div class="fin-item ${live ? '' : 'void'}"><div class="fin-item-main"><b dir="ltr">${esc(c.chequeNo)}</b> ${esc(c.partyName || n.party(c.partyId))} ${ui.statusChip(CHEQUE_STATUS[c.status], ['deposited', 'cleared'].includes(c.status) ? 'ok' : live ? 'wait' : 'bad')}
             <small>${c.direction === 'out' ? 'صادر' : 'وارد'} • ${esc(ctx.fmtDate(c.date))} ${c.bank ? '• ' + esc(c.bank) : ''}${c.receiptNo ? ` • إيصال ${esc(c.receiptNo)}` : ''}</small>${(c.allocations || []).length ? `<small>يغطي: ${c.allocations.map(a => `${esc(monthLabel(a.period))} (${core.plain(a.amount)})`).join('، ')}</small>` : ''}${free(c) ? `<button class="chip warn" data-action="fin-cheque-alloc" ${id}><i class="fas fa-link"></i> بلا توزيع: ${core.plain(L.chequeUnallocated(c))}</button>` : ''}${c.statusReason ? `<small class="neg">${esc(c.statusReason)}</small>` : ''}</div>
-            <div class="fin-item-side"><b class="${c.direction === 'out' ? 'neg' : 'pos'}">${money(c.amount)}</b><div class="fin-item-actions">${c.direction !== 'out' && c.status === 'received' ? btn('fin-cheque-deposit', 'إيداع', 'fa-building-columns', 'btn-success', id) : ''}${['deposited', 'issued'].includes(c.status) ? mini('fin-cheque-clear', 'fa-check-double', 'تم التحصيل', 'var(--success)', id) : ''}${c.direction !== 'out' && live ? mini('fin-cheque-alloc', 'fa-link', 'ربط بالتسويات', 'var(--primary)', id) : ''}${['received', 'issued'].includes(c.status) && !c.transactionId && !c.receiptId ? mini('fin-edit-cheque', 'fa-pen', 'تعديل', 'var(--primary)', id) : ''}${live ? mini('fin-cheque-bounce', 'fa-rotate-left', 'ارتد', 'var(--warning)', id) + mini('fin-cheque-cancel', 'fa-ban', 'إلغاء', 'var(--danger)', id) : ''}</div></div></div>`; }).join('') || ui.empty('لا توجد شيكات', btn('fin-new-cheque', 'شيك جديد', 'fa-plus', 'btn-success'))}</div>`;
+            <div class="fin-item-side"><b class="${c.direction === 'out' ? 'neg' : 'pos'}">${money(c.amount)}</b><div class="fin-item-actions">${mini('fin-attach', c.attachmentCount ? 'fa-paperclip' : 'fa-camera', c.attachmentCount ? `المستندات (${c.attachmentCount})` : 'إضافة مستند', c.attachmentCount ? 'var(--success)' : 'var(--text-muted)', `data-col="cheques" ${id}`)}${c.direction !== 'out' && c.status === 'received' ? btn('fin-cheque-deposit', 'إيداع', 'fa-building-columns', 'btn-success', id) : ''}${['deposited', 'issued'].includes(c.status) ? mini('fin-cheque-clear', 'fa-check-double', 'تم التحصيل', 'var(--success)', id) : ''}${c.direction !== 'out' && live ? mini('fin-cheque-alloc', 'fa-link', 'ربط بالتسويات', 'var(--primary)', id) : ''}${['received', 'issued'].includes(c.status) && !c.transactionId && !c.receiptId ? mini('fin-edit-cheque', 'fa-pen', 'تعديل', 'var(--primary)', id) : ''}${live ? mini('fin-cheque-bounce', 'fa-rotate-left', 'ارتد', 'var(--warning)', id) + mini('fin-cheque-cancel', 'fa-ban', 'إلغاء', 'var(--danger)', id) : ''}</div></div></div>`; }).join('') || ui.empty('لا توجد شيكات', btn('fin-new-cheque', 'شيك جديد', 'fa-plus', 'btn-success'))}</div>`;
       }
     },
     treasury: {
@@ -490,7 +490,17 @@ export function initCash(core) {
     'fin-more': () => { UI.fMore = (UI.fMore || 1) + 1; core.refresh(); },
     'fin-account': (el) => { UI.txAccount = id(el); core.redraw(); },
     'fin-attach': (el) => ui.openAttachments(el.dataset.col, id(el)),
-    'fin-del-attach': async (el) => { if (!confirm('حذف المستند نهائياً؟')) return; const o = (S[el.dataset.col] || []).find(x => x._id === el.dataset.owner); try { afterSave(await run([{ op: 'delete', col: 'attachments', id: id(el) }, { op: 'update', col: el.dataset.col, id: el.dataset.owner, months: o, data: { attachmentCount: Math.max(0, ((o && o.attachmentCount) || 1) - 1) } }], 'تم الحذف')); el.closest('figure').remove(); } catch (e) { fail(e); } },
+    'fin-open-doc': async (el) => { try { await ui.openDoc(el.dataset.id, el.dataset.name); } catch (e) { fail(e); } },
+    'fin-del-attach': async (el) => {
+      if (!confirm('حذف المستند نهائياً؟')) return;
+      const { id: att, col, owner, drive } = el.dataset, o = (S[col] || []).find(x => x._id === owner), docs = ((o && o.docs) || []).filter(d => d.id !== att);
+      try {
+        const parts = (await DB.fetchOffice('attachments', ['ownerId', '==', att], ...(core.isFinance() ? [] : [['createdBy', '==', core.me().uid]]))).map(p => ({ op: 'delete', col: 'attachments', id: p._id }));
+        afterSave(await run([{ op: 'update', col, id: owner, months: o, data: { docs, attachmentCount: Math.max(docs.length, ((o && o.attachmentCount) || 1) - 1) } }, { op: 'delete', col: 'attachments', id: att }, ...parts], 'تم حذف المستند'));
+        if (drive && core.cloud) core.cloud.trash(drive);
+        ctx.closeModal('office-modal');
+      } catch (e) { fail(e); }
+    },
     'fin-grid-confirm': async () => {
       const p = grid.project, month = grid.month, list = [...gridSuggest(p)];
       try { afterSave(await run(list.map(([k, amount]) => { const [itemId, funderId] = k.split('|'); return { op: 'add', col: 'transactions', data: { date: gridDate(month), period: month, type: 'expense', category: names().item(itemId), amount, party: '', method: 'نقدي', description: 'بند ثابت من شبكة الشهر', accountId: ui.defaultAccount(), lines: [{ projectId: p._id, itemId, funderId, amount }] } }; }), `تم حفظ ${list.length} مبلغ`)); UI.gridCopy = false; core.redraw(); } catch (e) { fail(e); }

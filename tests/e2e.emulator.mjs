@@ -305,7 +305,9 @@ await openTile(T, 'my-claims');
 await T.click('[data-action="of-new-claim"]');
 await T.selectOption('#of-f-category', 'مواصلات');
 await T.fill('#of-f-amount', '150'); await T.fill('#of-f-description', 'مواصلات رحلة الأطفال');
+{ const { PDFDocument } = await import('../js/vendor/pdf-lib.js'), d = await PDFDocument.create(); d.addPage(); await T.click('[data-doc="files"]'); await T.setInputFiles('[data-ds-file]', { name: 'فاتورة.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await d.save()) }); await T.waitForSelector('.ds-row'); await T.click('[data-ds="save"]'); await T.waitForSelector('.ds', { state: 'detached' }); }
 await submitForm(T);
+await T.click('[data-action="fin-attach"][data-col="claims"]'); ok('المدرس يرى مستند مطالبته', await T.waitForSelector('[data-action="fin-open-doc"]', { timeout: 8000 }).then(() => true, () => false)); await T.click('#office-modal [data-action="close-modal"]');
 ok('المدرس يرسل مطالبة مالية', (await T.textContent('#office-panel-body')).includes(money(150)));
 
 // المدير: اعتماد السلفة (تبدأ هذا الشهر) والمطالبة وصرفها

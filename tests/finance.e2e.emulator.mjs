@@ -4,6 +4,8 @@ import { createRequire } from 'module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import fs from 'fs'; import path from 'path';
 import { zip } from '../js/ooxml.js';
+import { fakeGoogle } from './fakegoogle.mjs';
+import { photo } from './fakephoto.mjs';
 const ROOT = new URL('..', import.meta.url).pathname, OUT = process.env.OUT_DIR || '/tmp/', FA = process.env.FA_DIR || '', SHOTS = !!process.env.SHOTS;
 const PROJECT = process.env.E2E_PROJECT || 'demo-masrbokra', BASE = 'http://localhost:5556';
 const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.woff2': 'font/woff2' };
@@ -12,7 +14,12 @@ let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(cond ? 'ok  ' : 'FAIL', name, cond ? '' : extra); };
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 // أسماء الملفات العربية تحتاج UTF-8 في بيئة التشغيل
-const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' }, args: ['--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights'] });
+// ورقة مائلة على مكتب: ملف صورة، ونفسها ككاميرا وهمية (Y4M رمادي يكفي لتحديد الحواف)
+const shotImg = photo(), CAM = process.env.CAM_FILE || OUT + 'cam.y4m';
+if (!process.env.CAM_FILE) { const { img } = shotImg, Y = Buffer.alloc(img.width * img.height), C = Buffer.alloc(img.width * img.height / 4, 128); for (let i = 0; i < Y.length; i++) Y[i] = img.data[i * 4 + 1]; fs.writeFileSync(CAM, Buffer.concat([Buffer.from(`YUV4MPEG2 W${img.width} H${img.height} F5:1 Ip A1:1 C420\n`), ...Array(3).fill([Buffer.from('FRAME\n'), Y, C, C]).flat()])); }
+const google = fakeGoogle({ users: { uidOf: (t) => { try { return JSON.parse(Buffer.from(t.split('.')[1], 'base64url')).user_id; } catch (e) { return ''; } }, doc: () => ({ role: { stringValue: 'Admin' }, name: { stringValue: 'المدير' } }) } });
+const SCRIPT = 'https://script.google.com/macros/s/TEST_abc-123/exec';
+const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' }, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${CAM}`, '--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights'] });
 
 async function newApp(viewport) {
   const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', deviceScaleFactor: SHOTS ? 2 : 1, acceptDownloads: true }), p = await ctx.newPage();
@@ -31,6 +38,7 @@ async function newApp(viewport) {
   await p.route('https://cdn.jsdelivr.net/**', r => r.fulfill({ status: 200, contentType: 'application/javascript', body: '' }));
   if (!SHOTS) await p.route(/fonts\.googleapis|fonts\.gstatic/, r => r.fulfill({ status: 200, body: '' }));
   await p.route(/cdnjs/, r => { const u = new URL(r.request().url()).pathname, f = FA && path.join(FA, u.replace(/^.*6\.4\.0/, '')); if (!f || !fs.existsSync(f)) return r.fulfill({ status: 200, body: '' }); r.fulfill({ status: 200, contentType: types[path.extname(f)] || 'font/ttf', headers: { 'access-control-allow-origin': '*' }, body: fs.readFileSync(f) }); });
+  await p.route('https://script.google.com/**', r => r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(google.post(r.request().postData())) }));
   await p.goto(BASE + '/index.html?emulator=1');
   return p;
 }
@@ -208,6 +216,41 @@ await panel(A, 'settlement'); ok('المرتب محمل كاملاً (4000 + 450
 await panel(A, 'assets'); await A.click('[data-action="as-new"]'); await A.fill('#of-f-name', 'لابتوب تجريبي'); await A.selectOption('#of-f-employeeId', { label: 'موظفة تجريبية' }); await submit(A, 'عهدة'); ok('العهدة مسجلة', await has(A, 'لابتوب تجريبي') && await has(A, 'عهدة سامي'));
 });
 
+/* ---------- المستندات: كاميرا، دمج، Drive، روابط، وإيميل ---------- */
+await step('المستندات', async () => {
+const png = await A.evaluate(async ({ d, w, h }) => { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(new ImageData(Uint8ClampedArray.from(atob(d), x => x.charCodeAt(0)), w, h), 0, 0); return c.toDataURL('image/jpeg', 0.9).split(',')[1]; }, { d: Buffer.from(shotImg.img.data).toString('base64'), w: shotImg.img.width, h: shotImg.img.height });
+const jpg = OUT + 'invoice.jpg'; fs.writeFileSync(jpg, process.env.PHOTO ? fs.readFileSync(process.env.PHOTO) : Buffer.from(png, 'base64'));
+await home(B); await B.click('[data-action="fin-new-expense"]'); await B.fill('#of-f-amount', '640'); await pick(B, '#lines-i0', 'مستلزمات');
+await B.click('[data-doc="camera"]'); await B.waitForSelector('.ds-cam video');
+ok('الكاميرا تحدد الورقة لوحدها', await B.waitForFunction(() => (document.querySelector('.ds-cam polygon').getAttribute('points') || '').split(' ').length === 4, null, { timeout: 8000 }).then(() => true, () => false)); await shot(B, 'm-scan-camera');
+for (let i = 1; i < 3; i++) { await B.click('[data-cam="shot"]'); await B.waitForFunction((n) => (document.querySelector('[data-cam="done"]') || {}).textContent === `تم (${n})`, i, { timeout: 15000 }); }
+await B.click('[data-cam="done"]'); await B.setInputFiles('[data-ds-file]', jpg); await B.waitForFunction(() => document.querySelectorAll('.ds-row').length === 3, null, { timeout: 15000 });
+ok('صفحتان من الكاميرا وصورة في قائمة واحدة', true); await shot(B, 'm-scan-list');
+await B.locator('.ds-acts [data-ds="edit"]').nth(2).click(); await B.waitForSelector('.ds-stage canvas'); await shot(B, 'm-scan-filter');
+const white = () => B.evaluate(() => { const c = document.querySelector('.ds-stage > canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let w = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 240 && d[i + 1] > 240 && d[i + 2] > 240) w++; return w / (d.length / 4); });
+const colored = await white(); await B.click('[data-ed="f-original"]'); const raw = await white(); ok('الفلتر يبيّض خلفية الورقة', colored > 0.7 && raw < 0.2, `${colored} ${raw}`);
+await B.click('[data-ed="tab-crop"]'); await shot(B, 'm-scan-crop'); ok('الأركان الأربعة قابلة للسحب', (await B.locator('.ds-corner').count()) === 4); await B.click('[data-ed="tab-filter"]'); await B.click('[data-ed="f-bw"]'); await B.click('[data-ed="ok"]');
+await B.locator('[data-ds-use="1"]').uncheck(); ok('استبعاد ملف من الدمج', /2 من 3/.test(await B.innerText('.ds-main')));
+await B.fill('[data-ds-name]', 'فاتورة قرطاسية'); await B.click('[data-ds="save"]'); await B.waitForSelector('.ds', { state: 'detached', timeout: 20000 });
+ok('ملف PDF واحد من صفحتين', /فاتورة قرطاسية\.pdf/.test(await B.innerText('#files-list')) && /2 صفحة/.test(await B.innerText('#files-list')));
+await submit(B, 'مصروف بمستند'); ok('قبل الربط يُحفظ في البرنامج', google.files.size === 0);
+await tab(A, 'cloud'); await shot(A, 'cloud'); ok('الإعدادات تعرض خطوات الربط والمستند المنتظر', /Anyone/.test(await text(A)) && /1 مستند/.test(await text(A)), await text(A));
+await A.click('[data-action="cloud-url"]'); await A.fill('#of-f-u', 'https://evil.example/exec'); await A.click('#office-form button[type=submit]'); await wait(200); ok('رابط غير تابع لجوجل يُرفض', /غير صحيح/.test(await A.innerText('#office-form-error')));
+await A.fill('#of-f-u', SCRIPT); await submit(A, 'ربط جوجل');
+ok('المستند يُرفع تلقائياً بعد الربط', await A.waitForFunction(() => /كل المستندات مرفوعة/.test((document.getElementById('cloud-state') || {}).textContent || ''), null, { timeout: 20000 }).then(() => true, () => false), await text(A));
+const f = [...google.files.values()][0]; ok('الملف على Drive كامل وباسم واضح ورابط لأي شخص', f && f.getSize() > 5000 && /640/.test(f.name) && f.shared === 'any:view' && f.getBlob().getBytes().slice(0, 4).toString() === '%PDF', f && f.name);
+await panel(A, 'settlement'); const o = await (async () => { await A.click('[data-action="st-excel"][data-funder][data-preview] >> nth=0'); await A.waitForSelector('.xp-tabs'); await A.click('.xp-tabs button >> nth=1'); await shot(A, 'docs-sheet'); const r = await A.evaluate(() => { const a = document.querySelector('.xp-page a'); return a && { t: a.textContent, h: a.href }; }); await A.click('.xp [data-xp="close"]'); return r; })();
+ok('ورقة المستندات في Excel: الضغط على الاسم يفتح Drive', o && /فاتورة قرطاسية/.test(o.t) && /^https:\/\/drive\.google\.com\/file\/d\/file1/.test(o.h), JSON.stringify(o));
+await tab(A, 'emails'); await A.click('[data-action="mail-contact"]'); await pick(A, '#of-f-party', 'نور'); await A.fill('#of-f-email', 'finance@example.org'); await submit(A, 'إيميل ممول'); await A.click('[data-action="mail-contact"] >> nth=0'); await A.fill('#of-f-party', 'الشؤون التجريبية'); await A.fill('#of-f-email', 'gov@example.org'); await submit(A, 'إيميل جهة');
+ok('كشف الإيميلات', await has(A, 'finance@example.org') && await has(A, 'gov@example.org'));
+await panel(A, 'settlement'); await A.click('[data-action="st-mail"][data-funder] >> nth=0'); await A.waitForSelector('.ml-files', { timeout: 20000 });
+ok('الممول مختار تلقائياً، والمرفقات Excel وPDF والمستند', await A.isChecked('[data-to="finance@example.org"]') && /\.xlsx/.test(await A.innerText('.ml-files')) && /\.pdf/.test(await A.innerText('.ml-files')) && /فاتورة قرطاسية/.test(await A.innerText('.ml-files')), await A.innerText('.ml-files')); await A.check('[data-cc="gov@example.org"]'); await shot(A, 'mail');
+await A.click('#office-form button[type=submit]'); await A.waitForSelector('#office-modal', { state: 'hidden', timeout: 20000 }).catch(() => {});
+const m = google.mails[0]; ok('وصل الإيميل بالمرفقات والنسخة', m && m.to === 'finance@example.org' && m.cc === 'gov@example.org' && m.attachments.length === 3 && m.attachments.every(x => x.getBytes().length > 1500), m ? m.attachments.map(x => `${x.getName()} ${x.getBytes().length}`).join() : await A.innerText('#office-form-error').catch(() => ''));
+if (m && SHOTS) m.attachments.forEach((x, i) => fs.writeFileSync(`${OUT}mail-${i}${path.extname(x.getName())}`, x.getBytes()));
+await panel(A, 'correspondence'); ok('الإرسال مسجل في الصادر', /تسوية مشروع تجريبي/.test(await text(A)));
+});
+
 /* ---------- كل التقارير: شاشة وExcel ---------- */
 await step('كل التقارير: شاشة وExcel', async () => {
 await panel(A, 'reports'); await shot(A, 'reports');
@@ -304,6 +347,18 @@ for (const p of [A, B]) for (const k of ['accounts', 'income', 'expense', 'chequ
   await p.click('#office-modal [data-action="close-modal"]');
 }
 await A.click('.kpi[data-k="accounts"]'); await A.locator(modal + ' .fin-item', { hasText: 'بنك تجريبي' }).click(); ok('الضغط على حساب يفتح كشفه', /بنك تجريبي/.test(await A.$eval('[data-of-change="txAccount"]', s => s.selectedOptions[0].textContent)));
+});
+
+/* ---------- مستند كبير ومستند قديم ---------- */
+await step('مستند كبير ومستند قديم', async () => {
+const { PDFDocument } = await import('../js/vendor/pdf-lib.js'), { randomBytes } = await import('crypto'), d = await PDFDocument.create(); d.addPage(); await d.attach(randomBytes(1500000), 'x.bin'); const big = Buffer.from(await d.save());
+const n = google.files.size; await panel(A, 'cheques'); await A.click('[data-action="fin-attach"][data-col="cheques"] >> nth=0'); await A.click('[data-doc="files"]'); await A.setInputFiles('[data-ds-file]', { name: 'صورة الشيك.pdf', mimeType: 'application/pdf', buffer: big }); await A.waitForSelector('.ds-row'); await A.click('[data-ds="save"]'); await A.waitForSelector('.ds', { state: 'detached' }); await submit(A, 'مستند شيك');
+for (let i = 0; i < 40 && google.files.size === n; i++) await wait(500); const f = [...google.files.values()].pop(); ok('مستند كبير يُقسم ويصل مطابقاً', google.files.size === n + 1 && Buffer.compare(Buffer.from(f.getBlob().getBytes()), big) === 0, `${google.files.size} ${f && f.getSize()} ${big.length}`);
+const s = (v) => ({ stringValue: v }), put = (col, id, fields) => fetch(`http://127.0.0.1:8080/v1/projects/${PROJECT}/databases/(default)/documents/${col}?documentId=${id}`, { method: 'POST', headers: { authorization: 'Bearer owner', 'content-type': 'application/json' }, body: JSON.stringify({ fields }) });
+await put('attachments', 'oldpic', { ownerCol: s('transactions'), ownerId: s('old1'), mime: s('image/jpeg'), name: s('IMG_1.jpg'), data: s(Buffer.from('صورة قديمة').toString('base64')) });
+await tab(A, 'cloud'); await A.click('[data-action="cloud-move"]'); for (let i = 0; i < 40 && google.files.size === n + 1; i++) await wait(500);
+const o = [...google.files.values()].pop(); ok('نقل مستند قديم إلى Drive', google.files.size === n + 2 && o.getBlob().getBytes().toString() === 'صورة قديمة' && /\.jpg$/.test(o.name), o && o.name);
+await wait(900); const left = (await (await fetch(`http://127.0.0.1:8080/v1/projects/${PROJECT}/databases/(default)/documents/attachments?pageSize=200`, { headers: { authorization: 'Bearer owner' } })).json()).documents; ok('لا يبقى محتوى مكرر في قاعدة البيانات بعد الرفع', left.every(x => x.fields.ownerCol.stringValue !== 'part' && x.fields.data.stringValue === '' && /drive\.google/.test(x.fields.url.stringValue)), JSON.stringify(left.map(x => [x.fields.ownerCol.stringValue, (x.fields.data.stringValue || '').length])));
 });
 
 /* ---------- عرض الشاشات بلا تمرير أفقي للصفحة ---------- */

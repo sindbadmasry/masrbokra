@@ -9,6 +9,8 @@ import { DEFAULT_ITEMS } from './defaults.js';
 import { sheetsOf } from './models.js';
 import { buildWorkbook } from './workbook.js';
 import { deliverXlsx } from '../xlsxpreview.js';
+import { scanDocuments } from '../docscan.js';
+import { toBase64, fromBase64 } from '../docpdf.js';
 import { footerTextOf } from '../doctemplates.js';
 
 const LAST = 'masrbokra-finance-last';
@@ -192,54 +194,56 @@ export function createUI(core) {
     };
   };
 
-  /* ---------------- صور المستندات ---------------- */
-  /** ضغط الصورة على الجهاز حتى تُحفظ داخل قاعدة البيانات وتعمل بدون إنترنت */
-  async function compress(file) {
-    if (file.type === 'application/pdf') {
-      if (file.size > 640 * 1024) throw new Error('ملف PDF أكبر من 640 كيلوبايت. صوّر المستند بدلاً منه.');
-      const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
-      return { mime: file.type, data, size: data.length };
-    }
-    const url = URL.createObjectURL(file);
-    try {
-      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('تعذر قراءة الصورة')); i.src = url; });
-      for (const [max, q] of [[1400, 0.72], [1200, 0.6], [1000, 0.5], [800, 0.4]]) {
-        const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
-        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-        const data = c.toDataURL('image/jpeg', q).split(',')[1];
-        if (data.length < 420000) return { mime: 'image/jpeg', data, size: data.length };
-      }
-    } finally { URL.revokeObjectURL(url); }
-    throw new Error('الصورة كبيرة جداً');
-  }
-  ui.attachField = ({ id = 'files', label = 'صورة المستند (اختياري)', more } = {}) => {
+  /* ---------------- المستندات ---------------- */
+  const PART = 640 * 1024 * 4 / 3 | 0; // جزء يسع مستنداً واحداً في Firestore، ومن مضاعفات 4
+  /** حقل المستندات داخل أي نموذج: السكانر والصور وPDF */
+  ui.attachField = ({ id = 'files', label = 'المستندات (اختياري)', more, name = '' } = {}) => {
     const files = [];
     return {
       id, label, type: 'custom', more, wide: true,
-      html: () => `<div class="fin-attach"><label class="btn btn-outline btn-sm"><i class="fas fa-camera"></i> تصوير أو اختيار ملف<input type="file" id="${id}-in" accept="image/*,application/pdf" multiple class="visually-hidden"></label><div id="${id}-list" class="fin-thumbs"></div></div>`,
+      html: () => `<div class="fin-attach"><button type="button" class="btn btn-outline btn-sm" data-doc="camera"><i class="fas fa-camera"></i> تصوير مستند</button><button type="button" class="btn btn-outline btn-sm" data-doc="files"><i class="fas fa-paperclip"></i> صورة أو PDF</button><div id="${id}-list" class="fin-thumbs"></div></div>`,
       mount: () => {
-        const list = document.getElementById(`${id}-list`);
-        const draw = () => { list.innerHTML = files.map((f, i) => `<span>${f.mime === 'image/jpeg' ? `<img src="data:image/jpeg;base64,${f.data}" alt="">` : '<i class="fas fa-file-pdf"></i>'}<button type="button" data-i="${i}" aria-label="حذف"><i class="fas fa-times"></i></button></span>`).join(''); };
-        document.getElementById(`${id}-in`).addEventListener('change', async (e) => { for (const f of [...e.target.files]) { try { files.push(Object.assign(await compress(f), { name: f.name })); } catch (x) { core.ctx.toast(x.message, 'error'); } } e.target.value = ''; draw(); });
-        list.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { files.splice(+b.dataset.i, 1); draw(); } });
+        const list = document.getElementById(`${id}-list`), draw = () => { list.innerHTML = files.map((f, i) => `<span class="doc"><i class="fas fa-file-pdf"></i><b>${esc(f.name)}</b><small>${f.pages} صفحة</small><button type="button" data-i="${i}" aria-label="حذف ${esc(f.name)}"><i class="fas fa-times"></i></button></span>`).join(''); };
+        list.parentElement.addEventListener('click', async (e) => {
+          const b = e.target.closest('button'); if (!b) return;
+          if (b.dataset.i) { files.splice(+b.dataset.i, 1); return draw(); }
+          const got = await scanDocuments({ toast: core.ctx.toast, name: typeof name === 'function' ? name() : name, start: b.dataset.doc });
+          if (got) { got.forEach(f => files.push(Object.assign(f, { id: DB.newId('attachments') }))); draw(); }
+        });
       },
       read: () => files
     };
   };
-  ui.attachOps = (files, ownerCol, ownerId) => (files || []).map(f => ({ op: 'add', col: 'attachments', data: Object.assign({ ownerCol, ownerId }, f) }));
-  /** عرض مرفقات سجل، ومعها إضافة وحذف */
+  /** ما يُكتب على السجل نفسه: أسماء مستنداته، والرابط يُضاف بعد الرفع */
+  ui.docMeta = (files, owner) => { const docs = [...((owner && owner.docs) || []), ...(files || []).map(f => ({ id: f.id, name: f.name, mime: f.mime, pages: f.pages || 1 }))]; return files && files.length ? { docs, attachmentCount: Math.max(docs.length, ((owner && owner.attachmentCount) || 0) + files.length) } : {}; };
+  ui.attachOps = (files, ownerCol, ownerId) => (files || []).flatMap(f => {
+    const data = toBase64(f.bytes), n = Math.ceil(data.length / PART), base = ownerCol === 'claims' ? { scope: 'claims' } : {};
+    return Array.from({ length: n }, (_, i) => i ? { op: 'add', col: 'attachments', data: { ...base, ownerCol: 'part', ownerId: f.id, part: i, mime: f.mime, data: data.slice(i * PART, (i + 1) * PART) } }
+      : { op: 'add', col: 'attachments', id: f.id, data: { ...base, ownerCol, ownerId, name: f.name, mime: f.mime, size: f.bytes.length, pages: f.pages || 1, parts: n, cloud: 'wait', data: data.slice(0, PART) } });
+  });
+  /** محتوى مستند لم يُرفع بعد. يرمي خطأً لو لم تصل كل أجزائه */
+  ui.docBytes = async (a) => {
+    const own = core.isFinance() ? [] : [['createdBy', '==', core.me().uid]], rest = (a.parts || 1) > 1 ? await DB.fetchOffice('attachments', ['ownerId', '==', a._id], ...own) : [];
+    const all = [a, ...rest.filter(x => x.ownerCol === 'part').sort((x, y) => x.part - y.part)]; if (all.length < (a.parts || 1)) throw new Error('المستند لم يكتمل وصوله من الجهاز الآخر بعد');
+    return { bytes: fromBase64(all.map(x => x.data).join('')), partIds: rest.map(x => x._id) };
+  };
+  ui.openDoc = async (id, name) => {
+    const a = (await DB.fetchOffice('attachments', ['ownerId', '==', UI.docOwner], ...(core.isFinance() ? [] : [['createdBy', '==', core.me().uid]]))).find(x => x._id === id);
+    if (!a) throw new Error('المستند غير موجود'); if (a.url) return window.open(a.url, '_blank', 'noopener');
+    const { bytes } = await ui.docBytes(a), url = URL.createObjectURL(new Blob([bytes], { type: a.mime })), l = document.createElement('a'); l.href = url; l.target = '_blank'; if (!/Android|iPhone|iPad/.test(navigator.userAgent)) l.rel = 'noopener'; else l.download = name || 'document.pdf'; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+  /** مستندات سجل: فتح وحذف وإضافة */
   ui.openAttachments = async (ownerCol, ownerId, title) => {
-    const { ctx } = core, owner = (S[ownerCol] || []).find(x => x._id === ownerId);
+    const { ctx } = core, owner = (S[ownerCol] || []).find(x => x._id === ownerId); UI.docOwner = ownerId;
     ctx.showLoader(true);
     let rows = [];
-    try { rows = await DB.fetchOffice('attachments', ['ownerId', '==', ownerId]); } catch (e) { ctx.toast('تعذر تحميل المرفقات. تأكد من الاتصال.', 'error'); }
+    try { rows = (await DB.fetchOffice('attachments', ['ownerId', '==', ownerId], ...(core.isFinance() ? [] : [['createdBy', '==', core.me().uid]]))).filter(a => a.ownerCol !== 'part'); } catch (e) { ctx.toast('تعذر تحميل المستندات. تأكد من الاتصال.', 'error'); }
     ctx.showLoader(false);
-    const field = ui.attachField({ label: 'إضافة مستند' });
+    const field = ui.attachField({ label: 'إضافة مستند', name: title || '' }), can = core.isFinance() || (owner && owner.status === 'Pending');
     core.openForm({
-      title: title || 'مستندات العملية', submitLabel: 'حفظ',
-      fields: [{ id: 'cur', type: 'info', html: rows.length ? `<div class="fin-docs">${rows.map(a => `<figure>${a.mime === 'application/pdf' ? `<a href="data:application/pdf;base64,${a.data}" download="${esc(a.name || 'document.pdf')}"><i class="fas fa-file-pdf"></i> ${esc(a.name || 'PDF')}</a>` : `<img src="data:${esc(a.mime)};base64,${a.data}" alt="${esc(a.name || '')}">`}<button type="button" class="btn btn-outline btn-sm" data-action="fin-del-attach" data-id="${esc(a._id)}" data-col="${esc(ownerCol)}" data-owner="${esc(ownerId)}"><i class="fas fa-trash"></i> حذف</button></figure>`).join('')}</div>` : 'لا توجد مستندات محفوظة.' }, field],
-      onSubmit: (v) => { if (!v.files.length) return false; return core.run([...ui.attachOps(v.files, ownerCol, ownerId), { op: 'update', col: ownerCol, id: ownerId, months: owner, data: { attachmentCount: rows.length + v.files.length } }], 'تم حفظ المستند'); }
+      title: title || 'مستندات العملية', submitLabel: can ? 'حفظ' : 'إغلاق',
+      fields: [{ id: 'cur', type: 'info', html: rows.length ? `<div class="fin-list">${rows.map(a => `<div class="fin-item"><div class="fin-item-main"><b>${esc(a.name || 'مستند')}</b><small>${a.pages || 1} صفحة • ${a.url ? '<i class="fas fa-cloud"></i> على Google Drive' : S.settings.cloudUrl ? 'ينتظر الرفع على Google Drive' : 'محفوظ في البرنامج'}</small></div><div class="fin-item-side"><div class="fin-item-actions"><button type="button" class="btn btn-outline btn-sm" data-action="fin-open-doc" data-id="${esc(a._id)}" data-name="${esc(a.name || '')}"><i class="fas fa-eye"></i> فتح</button>${can ? `<button type="button" class="icon-btn mini" data-action="fin-del-attach" data-id="${esc(a._id)}" data-drive="${esc(a.driveId || '')}" data-col="${esc(ownerCol)}" data-owner="${esc(ownerId)}" aria-label="حذف" style="color:var(--danger)"><i class="fas fa-trash"></i></button>` : ''}</div></div></div>`).join('')}</div>` : 'لا توجد مستندات محفوظة.' }, ...(can ? [field] : [])],
+      onSubmit: (v) => { if (!can || !v.files.length) return false; return core.run([{ op: 'update', col: ownerCol, id: ownerId, months: owner, data: ui.docMeta(v.files, owner || {}) }, ...ui.attachOps(v.files, ownerCol, ownerId)], 'تم حفظ المستند'); }
     });
   };
 
@@ -260,7 +264,7 @@ export function createUI(core) {
       ${(m.params || []).filter(p => p.type === 'pct').map(p => `<p class="muted-note">${esc(p.label)}: <b>${+(p.v * 100).toFixed(2)}%</b></p>`).join('')}
       ${(m.tables || []).map(t => {
         const cols = t.columns, all = t.sections ? t.sections.flatMap(s => s.rows) : t.rows || [], ft = cols.findIndex(c => c.total), to = ft > 0 ? ft - 1 : 0;
-        const tr = (r) => `<tr${r._go || r._id ? ` class="go" tabindex="0" data-action="fin-drill" data-go="${esc(JSON.stringify(r._go || { id: r._id }))}"` : ''}>${cols.map(c => `<td${right(c)} data-l="${esc(c.label)}">${cellHTML(c, r[c.key])}</td>`).join('')}</tr>`;
+        const tr = (r) => `<tr${r._go || r._id ? ` class="go" tabindex="0" data-action="fin-drill" data-go="${esc(JSON.stringify(r._go || { id: r._id }))}"` : ''}>${cols.map(c => `<td${right(c)} data-l="${esc(c.label)}">${r._links && /^https:/.test(r._links[c.key] || '') ? `<a href="${esc(r._links[c.key])}" target="_blank" rel="noopener">${cellHTML(c, r[c.key])}</a>` : cellHTML(c, r[c.key])}</td>`).join('')}</tr>`;
         const foot = (label, val, cls) => `<tr class="${cls}"><td class="t" colspan="${to + 1}">${esc(label)}</td>${cols.slice(to + 1).map(c => `<td>${val(c)}</td>`).join('')}</tr>`;
         return `${t.title ? `<h4 class="office-group">${esc(t.title)}</h4>` : ''}<div class="table-container"><table class="office-table fin-table ${cols.length > 8 ? 'wide' : ''}"><thead><tr>${cols.map(c => `<th${right(c)}>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>
           ${!all.length ? `<tr><td colspan="${cols.length}" class="muted-note" style="padding:20px">لا توجد بيانات في هذه الفترة</td></tr>` : t.sections ? t.sections.map(s => `<tr class="sec"><td class="t" colspan="${cols.length}">${esc(s.title)}</td></tr>${s.rows.map(tr).join('')}${foot(`إجمالي ${s.title}`, c => c.total ? cellHTML(c, sum(s.rows, r => +r[c.key] || 0)) : '', 'sub')}`).join('') : all.slice(0, max).map(tr).join('')}</tbody>
@@ -275,14 +279,12 @@ export function createUI(core) {
   let logo = null;
   const getLogo = async () => { if (logo) return logo; try { const r = await fetch('images/doc-logo.png'); if (r.ok) logo = new Uint8Array(await r.arrayBuffer()); } catch (e) { /* بدون شعار */ } return logo; };
   ui.download = (bytes, name, mime = XLSX) => { const url = URL.createObjectURL(new Blob([bytes], { type: mime })), a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000); };
+  ui.excelFile = async (m) => {
+    const signatures = S.settings.excelSignatures !== false, sheets = sheetsOf(m).map(s => signatures ? s : Object.assign({}, s, { signatures: [] }));
+    return { name: `${m.fileName.replace(/[\\/:*?"<>|]/g, '-')}.xlsx`, mime: XLSX, bytes: buildWorkbook({ title: m.title, sheets, footer: footerTextOf(S.settings), theme: S.settings.excelTheme || 'navy' }, { logo: S.settings.excelLogo === false ? null : await getLogo() }) };
+  };
   ui.excel = async (m) => {
-    try {
-      const signatures = S.settings.excelSignatures !== false;
-      const sheets = sheetsOf(m).map(s => signatures ? s : Object.assign({}, s, { signatures: [] }));
-      const bytes = buildWorkbook({ title: m.title, sheets, footer: footerTextOf(S.settings), theme: S.settings.excelTheme || 'navy' }, { logo: S.settings.excelLogo === false ? null : await getLogo() });
-      const name = `${m.fileName.replace(/[\\/:*?"<>|]/g, '-')}.xlsx`;
-      deliverXlsx(bytes, name, () => ui.download(bytes, name));
-    } catch (e) { core.ctx.toast('تعذر إنشاء الملف: ' + e.message, 'error'); }
+    try { const f = await ui.excelFile(m); deliverXlsx(f.bytes, f.name, () => ui.download(f.bytes, f.name)); } catch (e) { core.ctx.toast('تعذر إنشاء الملف: ' + e.message, 'error'); }
   };
 
   /* ---------------- فلتر الفترة ---------------- */

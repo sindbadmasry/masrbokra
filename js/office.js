@@ -14,6 +14,7 @@ import { createUI } from './finance/ui.js';
 import { initCash } from './finance/cash.js';
 import { initSettle } from './finance/settle.js';
 import { initFunderClaim } from './finance/funderclaim.js';
+import { initCloud } from './finance/cloud.js';
 import { initPeople } from './finance/people.js';
 import { initReports } from './finance/reports.js';
 import { initSettings } from './finance/settings.js';
@@ -71,7 +72,7 @@ export function initOffice(context) {
   ctx = context;
   Object.assign(core, { ctx, me: () => me });
   const ui = core.ui = createUI(core);
-  const mods = [initCash(core), initSettle(core), initPeople(core), initReports(core), initSettings(core), initImport(core), initFunderClaim(core)];
+  const mods = [initCash(core), initSettle(core), initPeople(core), initReports(core), initSettings(core), initImport(core), initFunderClaim(core), initCloud(core)];
   core.settle = mods[1];
   core.cash = mods[0];
   const models = { payroll: () => M.payrollModel(ui.data(), currentPayrollData()), claims: () => M.claimsModel(ui.data(), { status: UI.claimStatus }) };
@@ -124,7 +125,8 @@ export function startOffice(user) {
   if (isFinance()) {
     ['requests', 'claims', 'employees', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'leaves', 'documents',
       'accounts', 'items', 'parties', 'projects', 'receipts', 'cheques', 'settlements', 'budgets', 'tripSheets', 'assets', 'periods'].forEach(c => sub(c));
-    unsubs.push(DB.watchFinanceSettings(s => { S.settings = s || {}; schedule(); }, () => {}));
+    unsubs.push(DB.watchFinanceSettings(s => { const u = S.settings.cloudUrl; S.settings = s || {}; schedule(); if (S.settings.cloudUrl !== u) core.cloud.work(); }, () => {}));
+    unsubs.push(DB.watchOffice('attachments', core.cloud.setQueue, () => {}, 'cloud', 'wait'));
   } else {
     sub('requests', 'requesterUid');
     sub('claims', 'requesterUid');
@@ -215,6 +217,7 @@ const sectionOf = (panel) => SECTIONS.find(s => s.panels.some(p => p[0] === pane
 
 /** أدوات مشتركة تُمرَّر لوحدات js/finance/ */
 const core = {
+  isFinance: () => isFinance(),
   S, UI, STAY: Symbol('stay'), typing: '',
   esc: (v) => ctx.esc(v), today: () => ctx.getLocalToday(), thisMonth: () => today().slice(0, 7), money, moneyText, plain,
   openForm: (o) => openForm(o), run: (...a) => run(...a), afterSave: (r) => afterSave(r), printDoc: (...a) => printDoc(...a),
@@ -449,7 +452,7 @@ const PANELS = {
           <td style="text-align:right;"><b>${esc(c.category)}</b><br><small>${esc(c.description || '')}</small>${c.decisionNote ? `<br><small class="text-muted">ملاحظة: ${esc(c.decisionNote)}</small>` : ''}</td>
           <td>${money(c.amount)}</td>
           <td>${badge(c.status)}</td>
-          <td>${c.status === 'Pending' ? mini('of-cancel-mine', 'fa-ban', 'إلغاء', 'var(--danger)', `data-col="claims" data-id="${c._id}"`) : ''}</td>
+          <td>${mini('fin-attach', c.attachmentCount ? 'fa-paperclip' : 'fa-camera', 'المستندات', c.attachmentCount ? 'var(--success)' : 'var(--text-muted)', `data-col="claims" data-id="${c._id}"`)}${c.status === 'Pending' ? mini('of-cancel-mine', 'fa-ban', 'إلغاء', 'var(--danger)', `data-col="claims" data-id="${c._id}"`) : ''}</td>
         </tr>`), 'لا توجد مطالبات');
     }
   },
@@ -515,7 +518,7 @@ const PANELS = {
           <td>${esc(ctx.fmtDate(c.date))}</td><td><b>${esc(c.requesterName)}</b></td>
           <td style="text-align:right;"><b>${esc(c.category)}</b><br><small>${esc(c.description || '')}</small></td>
           <td>${money(c.amount)}</td><td>${badge(c.status)}</td>
-          <td class="actions-cell">${c.status === 'Pending' ? mini('of-approve-claim', 'fa-check-circle', 'اعتماد', 'var(--success)', `data-id="${c._id}"`) + mini('of-reject', 'fa-times-circle', 'رفض', 'var(--danger)', `data-col="claims" data-id="${c._id}"`) : ''}
+          <td class="actions-cell">${mini('fin-attach', c.attachmentCount ? 'fa-paperclip' : 'fa-camera', c.attachmentCount ? `المستندات (${c.attachmentCount})` : 'إضافة مستند', c.attachmentCount ? 'var(--success)' : 'var(--text-muted)', `data-col="claims" data-id="${c._id}"`)}${c.status === 'Pending' ? mini('of-approve-claim', 'fa-check-circle', 'اعتماد', 'var(--success)', `data-id="${c._id}"`) + mini('of-reject', 'fa-times-circle', 'رفض', 'var(--danger)', `data-col="claims" data-id="${c._id}"`) : ''}
             ${c.status === 'Approved' ? mini('of-pay-claim', 'fa-money-bill-wave', 'صرف', 'var(--success)', `data-id="${c._id}"`) : ''}
             ${c.status === 'Paid' || c.status === 'Approved' ? mini('of-print-voucher', 'fa-print', 'إذن صرف', 'var(--text-muted)', `data-id="${c._id}"`) : ''}</td></tr>`), 'لا توجد مطالبات');
     }
@@ -769,7 +772,7 @@ async function run(ops, message, label) {
   ops = ops.map(o => o.data ? Object.assign({}, o, { data: clean(o.data) }) : o);
   if (isFinance()) {
     // رسالة واضحة قبل أن ترفضها قواعد الأمان
-    const months = ops.filter(o => o.col === 'transactions' && !(o.op === 'update' && Object.keys(o.data).join() === 'attachmentCount')).flatMap(o => { const old = S.transactions.find(t => t._id === o.id) || {}; return [o.data && o.data.date, o.data && o.data.period, old.date, old.period]; }).filter(Boolean).map(d => String(d).slice(0, 7));
+    const months = ops.filter(o => o.col === 'transactions' && !(o.op === 'update' && Object.keys(o.data).every(k => k === 'attachmentCount' || k === 'docs'))).flatMap(o => { const old = S.transactions.find(t => t._id === o.id) || {}; return [o.data && o.data.date, o.data && o.data.period, old.date, old.period]; }).filter(Boolean).map(d => String(d).slice(0, 7));
     const closed = months.find(m => core.ui.isClosed(m));
     if (closed) throw new Error(`${F.monthLabel(closed)} مقفل. يفتحه المدير من التسويات ← إقفال الشهور.`);
     ops = [...ops, ...auditOps(ops, message)];
@@ -974,7 +977,7 @@ const ACTIONS = {
         const txId = DB.newId('transactions');
         return run([
           { op: 'update', col: 'claims', id: c._id, data: { status: 'Paid', paidDate: v.date, transactionId: txId, paidByName: me.name } },
-          { op: 'add', col: 'transactions', id: txId, data: { date: v.date, period: v.date.slice(0, 7), type: 'expense', category: core.cash.mainCategory(v.lines.lines, 'مطالبات'), amount: F.round2(c.amount), party: c.requesterName, method: v.method, reference: v.reference, accountId: v.accountId, voucherNo: core.cash.nextVoucher(), lines: v.lines.lines, attachmentCount: 0, description: `${c.category}: ${c.description || ''}`, source: { kind: 'claim', id: c._id } } }
+          { op: 'add', col: 'transactions', id: txId, data: { date: v.date, period: v.date.slice(0, 7), type: 'expense', category: core.cash.mainCategory(v.lines.lines, 'مطالبات'), amount: F.round2(c.amount), party: c.requesterName, method: v.method, reference: v.reference, accountId: v.accountId, voucherNo: core.cash.nextVoucher(), lines: v.lines.lines, attachmentCount: (c.docs || []).length, ...(c.docs ? { docs: c.docs } : {}), description: `${c.category}: ${c.description || ''}`, source: { kind: 'claim', id: c._id } } }
         ], 'تم الصرف وتسجيله في الخزينة', 'payClaim');
       }
     });
@@ -1164,10 +1167,11 @@ function claimForm(uid, name) {
       { id: 'date', label: 'تاريخ المصروف', type: 'date', value: today(), required: true },
       { id: 'category', label: 'البند', type: 'select', options: core.ui.list('claims', F.CLAIM_CATEGORIES), required: true },
       { id: 'amount', label: 'المبلغ (ج.م)', type: 'number', required: true },
-      { id: 'description', label: 'الوصف (ما الذي تم صرفه ولماذا)', type: 'textarea', required: true }
+      { id: 'description', label: 'الوصف (ما الذي تم صرفه ولماذا)', type: 'textarea', required: true },
+      core.ui.attachField({ label: 'الفاتورة أو المستند', name: () => `فاتورة ${$('of-f-category').value}` })
     ],
-    submitLabel: 'إرسال المطالبة',
-    onSubmit: (v) => run([{ op: 'add', col: 'claims', data: { date: v.date, category: v.category, amount: v.amount, description: v.description, requesterUid: uid, requesterName: name, status: 'Pending' } }], 'تم إرسال المطالبة', 'newClaim')
+    submitLabel: 'إرسال المطالبة', wide: true,
+    onSubmit: (v) => { const id = DB.newId('claims'); return run([{ op: 'add', col: 'claims', id, data: { ...core.ui.docMeta(v.files), date: v.date, category: v.category, amount: v.amount, description: v.description, requesterUid: uid, requesterName: name, status: 'Pending' } }, ...core.ui.attachOps(v.files, 'claims', id)], 'تم إرسال المطالبة', 'newClaim'); }
   });
 }
 

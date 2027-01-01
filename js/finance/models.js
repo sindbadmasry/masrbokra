@@ -206,8 +206,8 @@ export function receiptRegister(D, f = {}) {
   return {
     fileName: `${f.book ? RECEIPT_BOOKS[f.book] : 'سجل الإيصالات'} - ${rangeText(f)}`, title: f.book ? `سجل ${RECEIPT_BOOKS[f.book]}` : 'سجل التبرعات والاشتراكات', subtitle: rangeText(f), name: 'الإيصالات', portrait: false,
     kpis: [{ label: inkind ? 'القيمة التقديرية' : 'الإجمالي النقدي', v: sum(live.filter(r => inkind || r.book !== 'inkind'), val) }, { label: 'إيصالات سارية', v: live.length, type: 'int' }, { label: 'إيصالات ملغاة', v: list.length - live.length, type: 'int' }],
-    tables: [{ id: 'main', filter: true, columns: [N, { key: 'book', label: 'الدفتر', width: 16 }, { key: 'no', label: 'رقم الإيصال', type: 'code', width: 12 }, { key: 'party', label: 'المتبرع', width: 30 }, ...(!f.book || inkind ? [{ key: 'what', label: 'الصنف / الكمية', width: 24 }] : []), { key: 'amount', label: inkind ? 'القيمة التقديرية' : 'المبلغ / القيمة', type: 'money', total: true }, ...(inkind ? [] : [{ key: 'method', label: 'الطريقة', width: 13 }, { key: 'cheque', label: 'رقم الشيك', type: 'code', width: 13 }]), { key: 'date', label: 'التاريخ', type: 'date' }, { key: 'status', label: 'الحالة', width: 16 }],
-      rows: num(list.map(r => ({ _id: r._id, book: RECEIPT_BOOKS[r.book], no: r.receiptNo, party: r.partyName, what: [r.itemDescription, r.quantity].filter(Boolean).join(' — '), amount: val(r), method: r.method || '', cheque: r.chequeNo || '', date: r.date, status: r.void ? `ملغي${r.voidReason ? ': ' + r.voidReason : ''}` : r.review ? 'للمراجعة' : 'ساري' }))) }]
+    tables: [{ id: 'main', filter: true, columns: [N, { key: 'book', label: 'الدفتر', width: 16 }, { key: 'no', label: 'رقم الإيصال', type: 'code', width: 12 }, { key: 'party', label: 'المتبرع', width: 30 }, ...(!f.book || inkind ? [{ key: 'what', label: 'الصنف / الكمية', width: 24 }] : []), { key: 'amount', label: inkind ? 'القيمة التقديرية' : 'المبلغ / القيمة', type: 'money', total: true }, ...(inkind ? [] : [{ key: 'method', label: 'الطريقة', width: 13 }, { key: 'cheque', label: 'رقم الشيك', type: 'code', width: 13 }]), { key: 'date', label: 'التاريخ', type: 'date' }, { key: 'status', label: 'الحالة', width: 16 }, FILE],
+      rows: num(list.map(r => ({ _id: r._id, book: RECEIPT_BOOKS[r.book], no: r.receiptNo, party: r.partyName, what: [r.itemDescription, r.quantity].filter(Boolean).join(' — '), amount: val(r), method: r.method || '', cheque: r.chequeNo || '', date: r.date, status: r.void ? `ملغي${r.voidReason ? ': ' + r.voidReason : ''}` : r.review ? 'للمراجعة' : 'ساري', ...docCell(r) }))) }]
   };
 }
 
@@ -247,11 +247,29 @@ export function balances(D, f = {}) {
 }
 
 /** تفصيل المصروفات بالسطور، حسب تاريخ الصرف */
+/** خلية مستند: اسم أول مستند ورابطه على Google Drive */
+const docCell = (x) => { const d = (x.docs || [])[0], more = (x.docs || []).length - 1; return d ? { file: `${d.name}${more > 0 ? ` (+${more})` : ''}`, _links: d.url ? { file: d.url } : undefined } : { file: x.attachmentCount ? 'محفوظ في البرنامج' : '' }; };
+const FILE = { key: 'file', label: 'صورة المستند', width: 24 };
+
+/** كل مستندات مصروفات تسوية أو فترة: سطر لكل مستند برابطه. f كما في L.expenseLines */
+export function docsOf(D, f) {
+  const n = namesOf(D), seen = new Map();
+  L.expenseLines(D.transactions, f).filter(l => (l.tx.docs || []).length).forEach(l => { const k = seen.get(l.tx._id) || { tx: l.tx, items: new Set(), amount: 0 }; k.items.add(l.itemId); k.amount = round2(k.amount + l.amount); seen.set(l.tx._id, k); });
+  return [...seen.values()].sort((a, b) => byDate(a.tx, b.tx)).flatMap(k => k.tx.docs.map((d, i) => ({ id: d.id, driveId: d.driveId || '', url: d.url || '', mime: d.mime, pages: d.pages || 1, itemIds: [...k.items], date: k.tx.date, item: [...k.items].map(n.item).join('، '), text: txText(k.tx, n), amount: i ? '' : k.amount, file: d.url ? d.name : `${d.name} (لم يُرفع بعد)`, name: d.name, _links: d.url ? { file: d.url } : undefined })));
+}
+/** النموذج ومعه ورقة «المستندات»، والبند يفتح مستنده */
+export function withDocs(D, m, f) {
+  const docs = docsOf(D, f); if (!docs.length) return m;
+  const page = { title: `مستندات ${m.title}`, subtitle: m.subtitle, name: 'المستندات', portrait: false, tables: [{ id: 'main', filter: true, columns: [N, { key: 'date', label: 'التاريخ', type: 'date' }, { key: 'item', label: 'البند', width: 22 }, { key: 'text', label: 'البيان', width: 38 }, { key: 'amount', label: 'المبلغ', type: 'money', total: true }, { key: 'pages', label: 'صفحات', type: 'int' }, { key: 'file', label: 'المستند (اضغط لفتحه)', width: 34 }], rows: num(docs) }] };
+  const [first, ...rest] = sheetsOf(m), main = Object.assign({}, first, { tables: first.tables.map((t, i) => i || !t.rows ? t : Object.assign({}, t, { rows: t.rows.map(r => { const mine = r._go && docs.filter(d => d.itemIds.includes(r._go.itemId)); return mine && mine.length ? Object.assign({}, r, { _links: { item: mine.length === 1 && mine[0].url ? mine[0].url : "#'المستندات'!A1" } }) : r; }) })) });
+  return { fileName: m.fileName, title: m.title, sheets: [main, ...rest, page] };
+}
+
 export function expenseDetail(D, f = {}) {
   const n = namesOf(D);
-  const rows = L.expenseLines(D.transactions, f).sort((a, b) => byDate(a.tx, b.tx)).map(l => ({ _id: l.tx._id, date: l.date, period: l.period === l.date.slice(0, 7) ? '' : monthLabel(l.period), item: n.item(l.itemId), project: n.project(l.projectId), funder: n.funder(l.funderId), text: [l.tx.party, l.tx.description, l.note].filter(Boolean).join(' — '), doc: docText(l.tx), amount: l.amount }));
+  const rows = L.expenseLines(D.transactions, f).sort((a, b) => byDate(a.tx, b.tx)).map(l => ({ _id: l.tx._id, date: l.date, period: l.period === l.date.slice(0, 7) ? '' : monthLabel(l.period), item: n.item(l.itemId), project: n.project(l.projectId), funder: n.funder(l.funderId), text: [l.tx.party, l.tx.description, l.note].filter(Boolean).join(' — '), doc: docText(l.tx), ...docCell(l.tx), amount: l.amount }));
   return { fileName: `المصروفات - ${rangeText(f)}`, title: 'تفصيل المصروفات', subtitle: [rangeText(f), f.projectId && n.project(f.projectId), f.itemId && n.item(f.itemId), f.funderId && n.funder(f.funderId)].filter(Boolean).join(' — '), name: 'المصروفات', portrait: false, kpis: [{ label: 'الإجمالي', v: sum(rows, r => r.amount), f: X => X.total('amount') }, { label: 'عدد السطور', v: rows.length, type: 'int' }],
-    tables: [{ id: 'main', filter: true, columns: [{ key: 'date', label: 'التاريخ', type: 'date' }, { key: 'item', label: 'البند', width: 22 }, { key: 'project', label: 'المشروع', width: 20 }, { key: 'funder', label: 'الممول', width: 17 }, { key: 'text', label: 'البيان', width: 36 }, { key: 'doc', label: 'المستند', width: 16 }, { key: 'period', label: 'يخص شهر', width: 13 }, { key: 'amount', label: 'المبلغ', type: 'money', total: true }], rows }] };
+    tables: [{ id: 'main', filter: true, columns: [{ key: 'date', label: 'التاريخ', type: 'date' }, { key: 'item', label: 'البند', width: 22 }, { key: 'project', label: 'المشروع', width: 20 }, { key: 'funder', label: 'الممول', width: 17 }, { key: 'text', label: 'البيان', width: 36 }, { key: 'doc', label: 'المستند', width: 16 }, FILE, { key: 'period', label: 'يخص شهر', width: 13 }, { key: 'amount', label: 'المبلغ', type: 'money', total: true }], rows }] };
 }
 
 export function incomeDetail(D, f = {}) {
@@ -351,7 +369,7 @@ export function claimsModel(D, f = {}) {
   const tx = new Map(D.transactions.map(t => [t._id, t])), S = F.STATUS_LABELS;
   const list = (D.claims || []).filter(c => inRange(c.date, f) && (!f.status || c.status === f.status)).sort(byDate);
   const split = (c) => ({ paid: c.status === 'Paid' ? round2(c.amount) : 0, due: c.status === 'Approved' ? round2(c.amount) : 0, wait: c.status === 'Pending' ? round2(c.amount) : 0 });
-  const rows = num(list.map(c => { const t = tx.get(c.transactionId) || {}; return { date: c.date, name: c.requesterName, cat: c.category, text: c.description || '', amount: round2(c.amount), status: S[c.status] || c.status, ...split(c), paidDate: c.paidDate || '', doc: t.voucherNo ? `إذن ${t.voucherNo}` : '', note: [c.decidedByName, c.decisionNote].filter(Boolean).join(': ') }; }));
+  const rows = num(list.map(c => { const t = tx.get(c.transactionId) || {}; return { date: c.date, name: c.requesterName, cat: c.category, text: c.description || '', amount: round2(c.amount), status: S[c.status] || c.status, ...split(c), paidDate: c.paidDate || '', doc: t.voucherNo ? `إذن ${t.voucherNo}` : '', note: [c.decidedByName, c.decisionNote].filter(Boolean).join(': '), ...docCell(c) }; }));
   const by = new Map();
   list.forEach(c => { const k = c.requesterName || '', r = by.get(k) || { name: k, n2: 0, paid: 0, due: 0, wait: 0 }, s = split(c); r.n2++; ['paid', 'due', 'wait'].forEach(x => { r[x] = round2(r[x] + s[x]); }); by.set(k, r); });
   const money = [{ key: 'paid', label: 'تم صرفه', type: 'money', total: true }, { key: 'due', label: 'معتمد ينتظر الصرف', type: 'money', total: true }, { key: 'wait', label: 'قيد المراجعة', type: 'money', total: true }];
@@ -360,7 +378,7 @@ export function claimsModel(D, f = {}) {
     fileName: [title, period].filter(Boolean).join(' - '), title, subtitle: period, name: 'المطالبات', portrait: false,
     kpis: [{ label: 'عدد المطالبات', v: rows.length, type: 'int' }, ...money.map(c => ({ label: c.label, v: sum(rows, r => r[c.key]), f: X => X.t('main').total(c.key) }))],
     tables: [
-      { id: 'main', filter: true, columns: [N, { key: 'date', label: 'التاريخ', type: 'date' }, { key: 'name', label: 'صاحب المطالبة', width: 22 }, { key: 'cat', label: 'البند', width: 16 }, { key: 'text', label: 'البيان', width: 30 }, { key: 'amount', label: 'المبلغ', type: 'money' }, { key: 'status', label: 'الحالة', width: 13 }, ...money, { key: 'paidDate', label: 'تاريخ الصرف', type: 'date' }, { key: 'doc', label: 'إذن الصرف', width: 11 }, { key: 'note', label: 'القرار', width: 22 }], rows },
+      { id: 'main', filter: true, columns: [N, { key: 'date', label: 'التاريخ', type: 'date' }, { key: 'name', label: 'صاحب المطالبة', width: 22 }, { key: 'cat', label: 'البند', width: 16 }, { key: 'text', label: 'البيان', width: 30 }, { key: 'amount', label: 'المبلغ', type: 'money' }, { key: 'status', label: 'الحالة', width: 13 }, ...money, { key: 'paidDate', label: 'تاريخ الصرف', type: 'date' }, { key: 'doc', label: 'إذن الصرف', width: 11 }, FILE, { key: 'note', label: 'القرار', width: 22 }], rows },
       { id: 'by', title: 'ملخص كل موظف', columns: [{ key: 'name', label: 'صاحب المطالبة', width: 26 }, { key: 'n2', label: 'العدد', type: 'int', total: true }, ...money], rows: [...by.values()].sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar')) }
     ],
     notes: ['المطالبات المرفوضة والملغاة تظهر في السجل ولا تدخل في الإجماليات.'], signatures: signs(D.settings)
