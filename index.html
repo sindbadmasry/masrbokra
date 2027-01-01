@@ -313,6 +313,17 @@
           </div>
         </div>
 
+        <div class="card report-builder no-print admin-only" id="report-data-card">
+          <div class="card-title rb-title"><span><i class="fas fa-file-excel"></i> بيانات التقرير في Excel</span></div>
+          <p class="muted-note">ملف واحد فيه الطلاب والحضور والأداء اليومي والمنهج وإجازات الفريق. عدّل فيه ثم استورده، وسترى كل التغييرات قبل حفظها في البرنامج.</p>
+          <div class="rb-actions">
+            <select class="input-field" id="rd-year" aria-label="السنة"></select>
+            <button class="btn btn-outline" data-action="rd-export"><i class="fas fa-download"></i> تصدير البيانات</button>
+            <button class="btn btn-primary" data-action="rd-import"><i class="fas fa-upload"></i> استيراد من Excel</button>
+            <input type="file" id="rd-file" class="visually-hidden" accept=".xlsx" tabindex="-1" aria-label="ملف بيانات التقرير">
+          </div>
+        </div>
+
         <!-- ورقة التقرير: تنتقل بين تبويبي «التقرير الشامل» و«تقرير البرنامج» حسب التقرير المعروض -->
         <div id="report-paper-area">
         <div id="report-controls" class="report-toolbar no-print hidden">

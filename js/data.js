@@ -662,6 +662,34 @@ export async function importBackup(backup) {
   return entries.length;
 }
 
+const REPORT_COLLECTIONS = new Set(['students', 'attendance', 'performance', 'activities', 'leaves']);
+/**
+ * حفظ تعديلات ملف بيانات التقرير (js/reportdata.js). كل سجل ومعه سطر في سجل التعديلات في نفس الدفعة.
+ * الدفعات متتابعة: لو انقطع الاتصال يُعاد استيراد نفس الملف فيُكمل الباقي فقط.
+ */
+export async function applyReportData(me, ops, onProgress = () => {}) {
+  if (navigator.onLine === false) throw new Error('الاستيراد يحتاج اتصالاً بالإنترنت');
+  const pick = (src, keys) => Object.fromEntries(keys.filter(k => src && src[k] !== undefined).map(k => [k, src[k]]));
+  for (let i = 0; i < ops.length; i += 200) {
+    const b = writeBatch(db);
+    for (const o of ops.slice(i, i + 200)) {
+      if (!REPORT_COLLECTIONS.has(o.col)) throw new Error('مجموعة غير مسموحة: ' + o.col);
+      const r = o.id ? doc(db, o.col, String(o.id)) : doc(collection(db, o.col)), stamp = { updatedBy: me.uid, updatedAt: serverTimestamp() };
+      if (o.op === 'delete') b.delete(r);
+      else if (o.op === 'update') b.update(r, Object.assign({}, o.data, stamp));
+      else b.set(r, Object.assign({}, o.data, o.col === 'students' ? { id: String(o.id) } : {}, { source: 'excel', createdBy: me.uid, createdByName: me.name || '', createdAt: serverTimestamp() }));
+      const keys = Object.keys(o.data || {});
+      b.set(doc(collection(db, 'auditLog')), {
+        col: o.col, docId: r.id, action: o.op, label: `${o.label || ''} (من Excel)`,
+        before: o.op === 'update' ? pick(o.before, keys) : o.op === 'delete' ? pick(o.before, Object.keys(o.before).filter(k => !k.startsWith('_') && !/At$/.test(k))) : null,
+        after: o.op === 'delete' ? null : o.data, createdBy: me.uid, createdByName: me.name || '', createdAt: serverTimestamp()
+      });
+    }
+    await b.commit();
+    onProgress(Math.min(ops.length, i + 200));
+  }
+}
+
 /* ---------------- النسخ المشتركة للتعديل (shared) ---------------- */
 
 /**

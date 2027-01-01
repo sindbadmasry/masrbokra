@@ -211,6 +211,33 @@ const [repXl] = await Promise.all([A.waitForEvent('download'), A.click('[data-ac
 ok('تصدير التقرير Word و Excel', (await fileHead(repWord)) === 'PK' && (await fileHead(repXl)) === 'PK');
 await A.screenshot({ path: OUT + 'e2e-report.png' });
 
+/* ---------- بيانات التقرير في Excel ---------- */
+{
+  const { readXlsx } = await import('../js/finance/importer.js'), { zip } = await import('../js/ooxml.js');
+  ok('المدرس لا يرى تصدير البيانات', !(await T.isVisible('#report-data-card')));
+  const [dx] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="rd-export"]')]), sheets = await readXlsx(fs.readFileSync(await dx.path()));
+  const get = (n) => sheets.find(s => s.name === n), att = get('الحضور'), n0 = att.rows.length - 1;
+  ok('ملف البيانات فيه كل الأوراق', ['التعليمات', 'الطلاب', 'الحضور', 'الأداء اليومي', 'المنهج والاختيارات', 'إجازات الفريق'].every(get) && n0 > 0 && get('الطلاب').rows.length === 4);
+  // تعديل الملف كما يفعل المستخدم: طالب جديد، وكشف حضور جديد، وسطر خطأ
+  get('الطلاب').rows.push(['4', 'طالب من إكسيل', 'صباحي']);
+  const src = att.rows[1], add = (codes) => { const r = [...src]; r[0] = ''; r[4] = codes; r[6] = ''; att.rows.push(r); }; add('4 1'); add('777');
+  const col = (i) => String.fromCharCode(65 + i), esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const xs = (s) => `<worksheet><sheetData>${s.rows.map((r, i) => `<row r="${i + 1}">${Array.from(r, (v, j) => v === undefined || v === '' ? '' : typeof v === 'number' ? `<c r="${col(j)}${i + 1}"><v>${v}</v></c>` : `<c r="${col(j)}${i + 1}" t="inlineStr"><is><t>${esc(v)}</t></is></c>`).join('')}</row>`).join('')}</sheetData></worksheet>`;
+  const file = OUT + 'data.xlsx'; fs.writeFileSync(file, zip([['xl/workbook.xml', `<workbook><sheets>${sheets.map((s, i) => `<sheet name="${s.name}" r:id="r${i}"/>`).join('')}</sheets></workbook>`], ['xl/_rels/workbook.xml.rels', `<Relationships>${sheets.map((_, i) => `<Relationship Id="r${i}" Target="worksheets/s${i}.xml"/>`).join('')}</Relationships>`], ...sheets.map((s, i) => [`xl/worksheets/s${i}.xml`, xs(s)])]));
+  await A.setInputFiles('#rd-file', file); await A.waitForSelector('[data-action="rd-save"]');
+  const pv = await A.textContent('#office-modal-body');
+  ok('المعاينة: تغييران، والكود الخطأ مذكور ولن يُحفظ', /حفظ 2 تغيير/.test(pv) && /777/.test(pv) && /أثر التغييرات/.test(pv), pv.slice(0, 900));
+  await wait(400); await A.locator('#office-modal').screenshot({ path: OUT + 'e2e-rd-preview.png' });
+  const [bk] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="rd-save"]')]);
+  ok('نسخة احتياطية قبل الحفظ', JSON.parse(fs.readFileSync(await bk.path(), 'utf8')).collections.attendance.length === n0);
+  await A.waitForSelector('#office-modal', { state: 'hidden', timeout: 15000 });
+  ok('تم الحفظ', /تم حفظ 2/.test(await toastText(A)), await toastText(A));
+  await A.setInputFiles('#rd-file', file); await A.waitForFunction(() => /لا توجد تغييرات صالحة/.test(document.getElementById('office-modal-body').textContent), null, { timeout: 15000 }).then(() => ok('استيراد نفس الملف مرة أخرى لا يكرر', true), () => ok('استيراد نفس الملف مرة أخرى لا يكرر', false));
+  await A.click('#office-modal [data-action="close-modal"]');
+  await A.click('[data-action="generate-report"][data-kind="general"]'); await A.waitForFunction(() => /طالب من إكسيل/.test(document.getElementById('sec-students').textContent), null, { timeout: 10000 }).catch(() => {});
+  ok('البيانات الجديدة تدخل التقرير', /طالب من إكسيل/.test(await A.textContent('#sec-students')));
+}
+
 /* ---------- النسخة المعدّلة من التقرير ---------- */
 const original = await A.textContent('#sec-summary');
 ok('زر «تعديل النسب» مخفي', !(await A.isVisible('#rpt-adjust-btn')));
@@ -576,7 +603,7 @@ await T.ctx.setOffline(true);
 await T.reload();
 await T.waitForSelector('#app-content', { state: 'visible', timeout: 15000 }).catch(() => {});
 await T.click('[data-view="reports"]').catch(() => {}); await wait(1200);
-ok('إعادة فتح التطبيق بدون إنترنت: الجلسة والبيانات محفوظة', await T.isVisible('#app-content') && (await T.textContent('#visible-student-count')).includes('3'), await T.textContent('#visible-student-count').catch(() => ''));
+ok('إعادة فتح التطبيق بدون إنترنت: الجلسة والبيانات محفوظة', await T.isVisible('#app-content') && (await T.textContent('#visible-student-count')).includes('4'), await T.textContent('#visible-student-count').catch(() => ''));
 await T.screenshot({ path: OUT + 'e2e-teacher-offline.png' });
 
 ok('لا أخطاء JavaScript (المدير)', A.errors.length === 0, JSON.stringify(A.errors.slice(0, 5)));

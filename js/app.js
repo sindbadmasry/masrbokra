@@ -9,6 +9,7 @@ import { initOffice, startOffice, stopOffice, renderOffice, setOfficeBadge, open
 import { sharedProgress } from './sharedlogic.js';
 import { initCheckin, startCheckin, stopCheckin, pendingCheckins, currentWorkplace, currentShifts, currentCalendar, refreshWork, refreshUnverified, checkinAlerts } from './checkin.js';
 import { offlineEnabled } from './checkinlogic.js';
+import { initReportData } from './reportdataui.js';
 import { initReport, renderReportBuilder, renderProgramFilters, setReportPeriod, reportBusy, openSharedReport, openSavedReport, setSharedList } from './report.js';
 import { setSharedDocs } from './documents.js';
 import { initPerf, refreshPerformance, renderChoicesAdmin } from './perf.js';
@@ -2049,6 +2050,12 @@ function init() {
     isAdmin: () => isAdmin(),
     programList: () => PROGRAMS_LIST,
     programNames: () => allProgramNames(),
+    registerActions: (map) => Object.assign(ACTIONS, map)
+  });
+  initReportData({
+    esc, toast, getLocalToday, openModal, closeModal, showLoader,
+    me: () => currentUser, isAdmin: () => isAdmin(),
+    getRaw: () => raw, programNames: () => allProgramNames(),
     registerActions: (map) => Object.assign(ACTIONS, map)
   });
   initReport({

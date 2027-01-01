@@ -186,3 +186,7 @@ button.fin-item { font: inherit; color: inherit; text-align: start; width: 100%;
   .fin-fab { bottom: 26px; } .fin-undo { bottom: 26px; }
 }
 @media print { .fin-fab, .fin-undo, .fin-nav, .fin-subnav { display: none !important; } .print-doc .fin-table.wide { min-width: 0; } .print-doc .fin-table td, .print-doc .fin-table th { position: static; font-size: 9.5pt; padding: 4px; } .print-doc .office-summary { display: none; } }
+
+/* ---------- بيانات التقرير في Excel ---------- */
+#rd-year { width: auto; min-width: 100px; }
+.rd-changes { margin: 0; padding-inline-start: 18px; font-size: 13.5px; line-height: 1.8; max-height: 260px; overflow-y: auto; }
