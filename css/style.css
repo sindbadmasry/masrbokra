@@ -1685,3 +1685,7 @@ select.dc-fi { cursor: pointer; }
 .sh-person.none { background: var(--bg-soft, #f1f4f8); color: var(--text-muted); }
 .sh-done-note { color: var(--success); font-weight: 700; font-size: .85rem; }
 .sh-person.none i { opacity: .35; }
+
+/* تنبيه النسخة المعدّلة في أول التقرير: يُطبع دائماً */
+.rd-modified { border: 2px solid #b45309; background: #fff7e6; color: #5f3a00; border-radius: 10px; padding: 11px 15px; margin: 14px 0 4px; line-height: 1.8; font-size: 14px; font-weight: 600; break-inside: avoid; }
+.rd-modified b { display: block; font-size: 17px; font-weight: 900; color: #92400e; }

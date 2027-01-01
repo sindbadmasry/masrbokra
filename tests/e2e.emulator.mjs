@@ -134,7 +134,7 @@ ok('المدرس يرى الحضور الذي سجله المدير (بما في
 /* ---------- الإجازات لحظياً ---------- */
 await openLeaves(T);
 await T.click('#teacher-leave-btn');
-await T.fill('#req-leave-date', '2026-12-20');
+await T.fill('#req-leave-date', `${new Date().getFullYear()}-12-20`); // نفس السنة: الرصيد سنوي
 await T.click('[data-action="submit-leave-request"]');
 await wait(1500);
 await A.waitForFunction(() => document.getElementById('header-pending-count').textContent.trim() === '1', null, { timeout: 10000 }).catch(() => {});
@@ -210,6 +210,30 @@ const [repWord] = await Promise.all([A.waitForEvent('download'), A.click('[data-
 const [repXl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="report-excel"]')]);
 ok('تصدير التقرير Word و Excel', (await fileHead(repWord)) === 'PK' && (await fileHead(repXl)) === 'PK');
 await A.screenshot({ path: OUT + 'e2e-report.png' });
+
+/* ---------- النسخة المعدّلة من التقرير ---------- */
+const original = await A.textContent('#sec-summary');
+await A.click('[data-action="report-adjust"]');
+await A.fill('#of-f-attend', '35');
+ok('نسبة مستحيلة بأعداد التقرير تُرفض بسبب واضح', /غير ممكنة/.test(await A.textContent('#adj-preview')), await A.textContent('#adj-preview'));
+await A.fill('#of-f-attend', '100'); await A.fill('#of-f-reach', '67');
+await wait(400); await A.locator('#office-modal').screenshot({ path: OUT + 'e2e-adjust-form.png' });
+ok('معاينة الأرقام قبل وبعد', (await A.locator('#adj-preview tbody tr').count()) > 0, await A.textContent('#adj-preview'));
+await A.click('#office-form button[type=submit]');
+await A.waitForSelector('#office-modal', { state: 'hidden', timeout: 10000 }).catch(() => {});
+const notice = await A.textContent('.rd-modified').catch(() => '');
+ok('تنبيه النسخة المعدّلة أول التقرير بالنسبة الفعلية والجديدة', /نسخة معدّلة/.test(notice) && /لا تطابق سجلات/.test(notice) && /نسبة الوصول: الفعلي 100%/.test(notice), notice);
+ok('الأرقام تغيرت في النسخة', (await A.textContent('#sec-summary')) !== original);
+await wait(400); await A.locator('#smart-report-container').screenshot({ path: OUT + 'e2e-adjusted.png' });
+await A.emulateMedia({ media: 'print' }); await A.evaluate(() => document.body.classList.add('printing-report'));
+ok('التنبيه يظهر في الطباعة', await A.isVisible('.rd-modified'));
+await A.evaluate(() => document.body.classList.remove('printing-report')); await A.emulateMedia({ media: null });
+for (const t of ['word', 'excel']) { const [d] = await Promise.all([A.waitForEvent('download'), A.click(`[data-action="report-${t}"]`)]); ok(`التنبيه داخل ملف ${t}`, fs.readFileSync(await d.path()).toString('utf8').includes('لا تطابق سجلات الحضور')); }
+await A.click('[data-action="toggle-edit"]');
+ok('التنبيه خارج الأجزاء القابلة للتحرير', await A.$eval('.rd-modified', el => !el.isContentEditable));
+await A.click('[data-action="toggle-edit"]');
+await A.click('[data-action="generate-report"][id="rpt-regen-btn"]'); await A.waitForSelector('#sec-summary');
+ok('التقرير الأصلي والسجلات كما هي', (await A.textContent('#sec-summary')) === original && !(await A.locator('.rd-modified').count()));
 
 /* ---------- الشؤون الإدارية والمالية ---------- */
 const money = (n) => new Intl.NumberFormat('ar-EG-u-nu-latn', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);

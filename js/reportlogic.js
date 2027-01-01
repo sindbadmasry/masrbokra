@@ -658,7 +658,7 @@ export function programRecommendations(A) {
   if (c && c.beneficiaries.pct != null && c.beneficiaries.pct <= -10) out.push(`تحليل أسباب تراجع عدد مستفيدي البرنامج بنسبة ${Math.abs(c.beneficiaries.pct)}% مقارنة بالفترة السابقة.`);
   const cu = A.curriculum;
   if (A.remaining.length && cu.coverage != null && cu.coverage < 100) {
-    out.push(`جدولة أنشطة المنهج المتبقية (${count(A.remaining.length, 'activity')}) ${cu.coverage < 50 ? `لرفع نسبة التنفيذ البالغة ${cu.coverage}%` : 'لاستكمال المنهج'}، ومنها: ${A.remaining.slice(0, 3).map(a => a.keyword).join('، ')}.`);
+    out.push(`جدولة أنشطة المنهج المتبقية (${count(A.remaining.length, 'activity')}) ${cu.coverage < 50 ? `لرفع نسبة التنفيذ البالغة ${cu.coverage}%` : 'لاستكمال المنهج'}${A.remaining[0].keyword ? `، ومنها: ${A.remaining.slice(0, 3).map(a => a.keyword).filter(Boolean).join('، ')}` : ''}.`);
   }
   if (ex.days && A.org.workingDays >= 8 && A.share.days < 25 && !EVENT_PROGRAMS.test(name)) {
     out.push(`زيادة أيام تنفيذ البرنامج؛ إذ نُفّذ في ${count(ex.days, 'day', 'gen')} فقط من ${count(A.org.workingDays, 'workday', 'gen')}.`);

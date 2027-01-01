@@ -7,6 +7,7 @@ import {
   executedActivities, programStats, teamStats, buildReportAnalytics, executiveSummary, reportInsights, reportRecommendations,
   programRecords, programChoices, buildProgramAnalytics, programSummary, programInsights, programRecommendations
 } from '../js/reportlogic.js';
+import { adjustableRates, adjustReport, spread } from '../js/reportadjust.js';
 
 test('التواريخ العربية والفترات', () => {
   assert.equal(arDate('2026-11-01'), '1 نوفمبر 2026');
@@ -406,4 +407,32 @@ test('تقرير البرنامج: التعليم ومحو الأمية والم
   assert.deepEqual(ch.active.map(x => [x.name, x.days]), [['تعليم', 3]]);
   assert.deepEqual(ch.idle.map(x => x.name), ['فن']);
   assert.equal(R.programLabel('تعليم'), 'تعليم (محو الأمية والمنتسوري)');
+});
+
+test('النسخة المعدّلة: كل الأرقام متسقة مع النسبة الجديدة، والأصل لا يتغير', () => {
+  const start = '2026-11-01', end = '2026-11-30', data = dash(start, end, nov, performance), prev = previousPeriod(start, end);
+  const A = buildReportAnalytics({ data, prevData: data, prev, start, end, activities, performance, isCadre });
+  const before = JSON.stringify(A), sum = (l, f) => l.reduce((s, x) => s + f(x), 0);
+  for (const rates of [{ reach: 100, attend: 90 }, { attend: 30 }, { reach: 50 }, { coverage: 100 }]) {
+    const B = adjustReport(A, rates), k = B.kpis;
+    assert.equal(sum(B.perDay, d => d.count), k.attendances);
+    assert.ok(B.perDay.every(d => d.count <= k.beneficiaries));
+    assert.equal(sum(Object.values(B.segments), s => s.length), k.beneficiaries);
+    assert.equal(sum(B.shifts, s => s.count), k.beneficiaries);
+    assert.ok(B.programs.every(p => p.beneficiaries <= k.beneficiaries && (!p.defined || p.done <= p.defined)));
+    assert.equal(k.reach, pct(k.registered - B.absentRegistered.length, k.registered));
+    assert.equal(B.comparison.retained + B.comparison.newcomers, k.beneficiaries);
+    assert.equal(B.comparison.beneficiaries.cur, k.beneficiaries);
+    assert.equal(B.workingDates, A.workingDates);
+    assert.equal(B.top, A.top);
+    assert.ok(executiveSummary(B).includes(String(k.avgDaily)));
+    assert.ok(![executiveSummary(B), ...reportInsights(B), ...reportRecommendations(B)].join().includes('undefined'));
+    assert.equal(B.changes.length, Object.keys(rates).filter(r => adjustableRates(A).find(x => x.key === r).value !== rates[r]).length);
+    assert.ok(B.changes.every(c => c.from !== undefined && c.to !== undefined));
+  }
+  assert.equal(JSON.stringify(A), before);
+  assert.equal(adjustReport(A, { coverage: 100 }).curriculum.coverage, 100);
+  assert.throws(() => adjustReport(A, { attend: 120 }), /100/);
+  assert.throws(() => adjustReport(A, {}), /لم تتغير/);
+  assert.deepEqual(spread([5, 3, 2], 9, [4, 4, 4]), [4, 3, 2]);
 });
