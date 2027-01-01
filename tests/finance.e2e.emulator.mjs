@@ -53,6 +53,8 @@ const B = await newApp({ width: 390, height: 844 });
 await B.fill('#user-input', 'admin'); await B.fill('#pass-input', 'secret1'); await B.click('#login-form button[type=submit]');
 await B.waitForSelector('#app-content', { state: 'visible', timeout: 15000 });
 const ym = await A.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }), year = ym.slice(0, 4);
+// الشهر الذي يُقفل في الاختبار: غير الشهر الحالي
+const lock = `${year}-${ym.endsWith('-01') ? '03' : '01'}`;
 
 const tab = async (p, t) => { await panel(p, 'settings'); await p.click(`[data-action="fin-settings"][data-tab="${t}"]`); await wait(100); };
 const files = [];
@@ -220,8 +222,8 @@ await A.selectOption('[data-of-year]', '2020').catch(() => {});
 
 /* ---------- الإقفال ---------- */
 await step('الإقفال', async () => {
-await panel(A, 'periods'); await A.click(`[data-action="fin-close-period"][data-p="${year}-01"]`).catch(async () => { await A.selectOption('[data-of-year]', year); await A.click(`[data-action="fin-close-period"][data-p="${year}-01"]`); }); await wait(900);
-await A.click('[data-action="of-home"]'); await A.click('[data-action="fin-new-expense"]'); await A.fill('#of-f-amount', '10'); await A.fill('#of-f-date', `${year}-01-15`); await pick(A, '#lines-i0', 'وجب'); await A.click('#office-form button[type=submit]:not([data-again])'); await wait(500);
+await panel(A, 'periods'); await A.click(`[data-action="fin-close-period"][data-p="${lock}"]`).catch(async () => { await A.selectOption('[data-of-year]', year); await A.click(`[data-action="fin-close-period"][data-p="${lock}"]`); }); await wait(900);
+await A.click('[data-action="of-home"]'); await A.click('[data-action="fin-new-expense"]'); await A.fill('#of-f-amount', '10'); await A.fill('#of-f-date', `${lock}-15`); await pick(A, '#lines-i0', 'وجب'); await A.click('#office-form button[type=submit]:not([data-again])'); await wait(500);
 ok('الشهر المقفل يرفض الحركة برسالة واضحة', /مقفل/.test(await A.innerText('#office-form-error').catch(() => '')), await A.innerText('#office-form-error').catch(() => 'no form'));
 await A.click('#office-modal [data-action="close-modal"]').catch(() => {});
 });
@@ -252,6 +254,24 @@ const [bk] = await Promise.all([A.waitForEvent('download'), A.click('#office-for
 const j = JSON.parse(fs.readFileSync(f, 'utf8')); fs.rmSync(f); ok('نسخة احتياطية فيها كل المجموعات قبل الترقية', JSON.stringify(j).includes('مالك') && JSON.stringify(j).includes('مشروع تجريبي'));
 ok('اكتمال الترقية', await has(A, 'أحدث شكل'), await text(A));
 await panel(A, 'expenses'); ok('الحركة القديمة تنتظر التوزيع', /[1-9]/.test(await A.innerText('.fin-subnav')));
+});
+
+/* ---------- بطاقات الرئيسية ---------- */
+await step('بطاقات الرئيسية', async () => {
+const num = (t) => +(String(t).replace(/[,\u200e\u200f\u061c]/g, '').match(/-?\d+(\.\d+)?/) || [NaN])[0], modal = '#office-modal-body';
+for (const p of [A, B]) for (const k of ['accounts', 'income', 'expense', 'cheques']) {
+  await home(p); const card = num(await p.innerText(`.kpi[data-k="${k}"] .money`));
+  await p.click(`.kpi[data-k="${k}"]`); await p.waitForSelector(modal + ' .fin-kpi-total');
+  const vals = (await p.locator(modal + ' .fin-item .money').allInnerTexts()).map(num), sum = vals.reduce((a, b) => a + b, 0), total = num(await p.innerText(modal + ' .fin-kpi-total .money'));
+  const name = `${p === A ? 'لاب' : 'هاتف'}: بطاقة ${k}`;
+  ok(`${name} تفتح قائمة مجموعها صحيح`, Math.abs(sum - total) < 0.01 && Math.abs((k === 'accounts' || k === 'cheques' ? total : vals[0]) - card) < 0.01, `${card} ${total} ${vals}`);
+  if (k === 'income') ok(`${name}: من يناير إلى الشهر الحالي`, vals.length === +ym.slice(5));
+  if (k === 'expense') { await p.click(`${modal} [data-tab="${year - 1}"]`); ok(`${name}: السنة السابقة 12 شهراً`, (await p.locator(modal + ' .fin-item').count()) === 12); }
+  await shot(p, `${p === B ? 'm-' : ''}kpi-${k}`);
+  if (k === 'cheques') { await p.click(modal + ' [data-tab="got"]'); ok(`${name}: تبويب المحصلة برقم الشيك`, /900100/.test(await p.innerText(modal))); await shot(p, `${p === B ? 'm-' : ''}kpi-cheques-got`); }
+  await p.click('#office-modal [data-action="close-modal"]');
+}
+await A.click('.kpi[data-k="accounts"]'); await A.locator(modal + ' .fin-item', { hasText: 'بنك تجريبي' }).click(); ok('الضغط على حساب يفتح كشفه', /بنك تجريبي/.test(await A.$eval('[data-of-change="txAccount"]', s => s.selectedOptions[0].textContent)));
 });
 
 /* ---------- عرض الشاشات بلا تمرير أفقي للصفحة ---------- */

@@ -46,6 +46,12 @@
 .fin-sections button > i { color: var(--text-muted); font-size: 13px; width: 18px; text-align: center; flex: 0 0 auto; }
 .fin-sections .tile-count { margin-inline-start: auto; background: var(--danger); color: #fff; font-size: 11px; min-width: 19px; line-height: 19px; text-align: center; border-radius: 10px; padding: 0 5px; }
 
+button.kpi { font: inherit; text-align: start; cursor: pointer; width: 100%; }
+button.kpi:hover { border-color: var(--primary); } button.kpi:focus-visible, button.fin-item:focus-visible { outline: 3px solid var(--primary-ring); outline-offset: 1px; }
+button.fin-item { font: inherit; color: inherit; text-align: start; width: 100%; cursor: pointer; } button.fin-item:hover { border-color: var(--primary); }
+.fin-kpi-title { margin: 0 0 12px; padding-inline-end: 40px; } #office-modal-body > .fin-list { margin-bottom: 12px; } #office-modal-body .fin-item { align-items: center; }
+.fin-kpi-total { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--primary-soft); border-radius: 12px; padding: 11px 13px; margin-bottom: 10px; font-size: 14px; } .fin-kpi-total b { font-size: 17px; }
+
 /* ---------- النماذج ---------- */
 #office-form .big-num { font-size: 27px; font-weight: 700; text-align: center; padding: 11px; font-variant-numeric: tabular-nums; }
 .fin-more { border: 1px solid var(--border); border-radius: 13px; padding: 0 13px; margin-bottom: 14px; }

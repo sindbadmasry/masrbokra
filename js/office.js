@@ -9,7 +9,7 @@ import { buildDashboard } from './logic.js';
 import * as F from './finance.js';
 import * as L from './finance/ledger.js';
 import * as M from './finance/models.js';
-import { OLD_CATEGORY_ITEM, PAY_TYPES } from './finance/defaults.js';
+import { OLD_CATEGORY_ITEM, PAY_TYPES, ACCOUNT_TYPES, CHEQUE_STATUS } from './finance/defaults.js';
 import { createUI } from './finance/ui.js';
 import { initCash } from './finance/cash.js';
 import { initSettle } from './finance/settle.js';
@@ -318,13 +318,40 @@ function financeHome() {
   const D = core.ui.data(), tasks = financeTasks(), month = thisMonth(), mt = F.monthlySummary(S.transactions, month.slice(0, 4)).find(m => m.month === month) || { income: 0, expense: 0 };
   const wait = F.sum(S.cheques.filter(c => c.direction !== 'out' && c.status === 'received'), c => c.amount);
   return `<div class="office-summary home fin four">
-      <div class="kpi green"><i class="fas fa-cash-register"></i><div><b>${money(L.balanceOf('', D))}</b><span>رصيد كل الحسابات</span></div></div>
-      <div class="kpi blue"><i class="fas fa-arrow-down"></i><div><b>${money(mt.income)}</b><span>وارد ${F.monthLabel(month)}</span></div></div>
-      <div class="kpi orange"><i class="fas fa-arrow-up"></i><div><b>${money(mt.expense)}</b><span>منصرف ${F.monthLabel(month)}</span></div></div>
-      <div class="kpi violet"><i class="fas fa-money-check"></i><div><b>${money(wait)}</b><span>شيكات تحت التحصيل</span></div></div>
+      <button class="kpi green" data-action="fin-kpi" data-k="accounts" aria-haspopup="dialog"><i class="fas fa-cash-register"></i><div><b>${money(L.balanceOf('', D))}</b><span>رصيد كل الحسابات</span></div></button>
+      <button class="kpi blue" data-action="fin-kpi" data-k="income" aria-haspopup="dialog"><i class="fas fa-arrow-down"></i><div><b>${money(mt.income)}</b><span>وارد ${F.monthLabel(month)}</span></div></button>
+      <button class="kpi orange" data-action="fin-kpi" data-k="expense" aria-haspopup="dialog"><i class="fas fa-arrow-up"></i><div><b>${money(mt.expense)}</b><span>منصرف ${F.monthLabel(month)}</span></div></button>
+      <button class="kpi violet" data-action="fin-kpi" data-k="cheques" aria-haspopup="dialog"><i class="fas fa-money-check"></i><div><b>${money(wait)}</b><span>شيكات تحت التحصيل</span></div></button>
     </div>
     <div class="fin-quick"><button class="main" data-action="fin-new-expense"><i class="fas fa-plus"></i> تسجيل مصروف</button><button data-action="fin-new-receipt"><i class="fas fa-receipt"></i> إيصال تبرع</button><button data-action="fin-new-cheque"><i class="fas fa-money-check"></i> شيك</button><button data-action="fin-transfer"><i class="fas fa-right-left"></i> تحويل</button></div>
     ${tasks.length ? `<h4 class="office-group"><i class="fas fa-bell"></i> يحتاج منك</h4><div class="fin-tasks">${tasks.join('')}</div>` : ''}`;
+}
+
+/** تفاصيل بطاقات الأرقام في الرئيسية: قائمة داخل نافذة، ومجموعها يساوي رقم البطاقة */
+function kpiModal(kind, tab = 'wait') {
+  const ui = core.ui, D = ui.data(), now = thisMonth();
+  const line = (main, sub, side, attrs = '') => `<${attrs ? 'button' : 'div'} class="fin-item" ${attrs}><span class="fin-item-main"><b>${main}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="fin-item-side">${side}</span></${attrs ? 'button' : 'div'}>`;
+  const total = (label, v) => `<div class="fin-kpi-total"><span>${label}</span><b>${money(v)}</b></div>`;
+  let title, body, panel, go;
+  if (kind === 'accounts') {
+    const list = ui.accounts(true).map(a => ({ a, v: L.balanceOf(a._id, D) })).filter(x => x.a.active !== false || x.v);
+    title = 'أرصدة الحسابات'; panel = 'treasury'; go = 'فتح الخزينة والحسابات';
+    body = total('رصيد كل الحسابات', L.balanceOf('', D)) + `<div class="fin-list">${list.map(({ a, v }) => line(esc(a.name), `${ACCOUNT_TYPES[a.type] || ''}${a.active === false ? ' • موقوف' : ''}`, money(v), `data-action="fin-kpi-open" data-panel="treasury" data-id="${esc(a._id)}"`)).join('')}</div>`;
+  } else if (kind === 'cheques') {
+    const all = S.cheques.filter(c => c.direction !== 'out').sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const got = all.filter(c => ['deposited', 'cleared'].includes(c.status)), wait = all.filter(c => c.status === 'received'), out = all.length - got.length - wait.length, list = tab === 'got' ? got : wait;
+    const t = (id, label, l) => `<button role="tab" aria-selected="${tab === id}" class="chip ${tab === id ? 'on' : ''}" data-action="fin-kpi" data-k="cheques" data-tab="${id}">${label} (${l.length})</button>`;
+    title = 'الشيكات الواردة'; panel = 'cheques'; go = 'فتح دفتر الشيكات';
+    body = `<div class="fin-chips" role="tablist">${t('wait', 'غير محصلة', wait)}${t('got', 'محصلة', got)}</div>${total(tab === 'got' ? 'إجمالي المحصل' : 'إجمالي تحت التحصيل', F.sum(list, c => c.amount))}
+      <div class="fin-list">${list.map(c => line(`شيك ${esc(c.chequeNo)}`, [esc(c.partyName || ''), esc(c.bank || ''), esc(ctx.fmtDate(c.date)), tab === 'got' ? CHEQUE_STATUS[c.status] : ''].filter(Boolean).join(' • '), money(c.amount))).join('') || ui.empty(tab === 'got' ? 'لا توجد شيكات محصلة' : 'لا توجد شيكات تحت التحصيل')}</div>${out ? `<p class="muted-note">${out} شيك مرتد أو ملغي غير محسوب هنا.</p>` : ''}`;
+  } else {
+    const thisYear = now.slice(0, 4), lastYear = String(thisYear - 1), year = tab === lastYear ? lastYear : thisYear;
+    const inc = kind === 'income', months = F.monthlySummary(S.transactions, year).filter(m => m.month <= now).reverse();
+    title = `${inc ? 'الوارد' : 'المنصرف'} شهرياً — ${year}`; panel = inc ? 'treasury' : 'expenses'; go = inc ? 'فتح الخزينة والحسابات' : 'فتح المصروفات';
+    body = `<div class="fin-chips" role="tablist">${[thisYear, lastYear].map(y => `<button role="tab" aria-selected="${y === year}" class="chip ${y === year ? 'on' : ''}" data-action="fin-kpi" data-k="${kind}" data-tab="${y}">${y}</button>`).join('')}</div>` + total(`إجمالي ${inc ? 'الوارد' : 'المنصرف'} ${year === thisYear ? 'حتى اليوم' : `سنة ${year}`}`, F.sum(months, m => m[kind])) + `<div class="fin-list">${months.map(m => line(F.monthLabel(m.month), m.month === now ? 'الشهر الجاري' : '', money(m[kind]))).join('')}</div>`;
+  }
+  $('office-modal-body').innerHTML = `<h3 class="fin-kpi-title">${title}</h3>${body}<button class="btn btn-outline" data-action="fin-kpi-open" data-panel="${panel}">${go}</button>`;
+  ctx.openModal('office-modal');
 }
 
 function tileHTML(t) {
@@ -1117,6 +1144,8 @@ const ACTIONS = {
     catch (e) { ctx.toast(e.message, 'error'); }
   },
   /** بطاقات «يحتاج منك»: تفتح الشاشة بالفلتر المناسب */
+  'fin-kpi': (el) => kpiModal(el.dataset.k, el.dataset.tab),
+  'fin-kpi-open': (el) => { ctx.closeModal('office-modal'); UI.txAccount = el.dataset.id || ''; UI.chState = ''; UI.fState = ''; core.open(el.dataset.panel); },
   'fin-task': (el) => { const d = el.dataset; if (d.key) UI[d.key] = d.val; if (d.key2) UI[d.key2] = d.val2; if (d.tab) UI.setTab = d.tab; core.open(d.panel, !!d.tab); }
 };
 
