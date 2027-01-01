@@ -3,7 +3,7 @@
    scanDocuments() يعيد [{ name, mime, bytes, pages }] أو null إذا ألغى المستخدم
    ========================================================= */
 import { detectPaper, flatten, applyFilter, FILTERS } from './scanimage.js';
-import { mergePdf, pdfPages } from './docpdf.js';
+import { mergePdf, pdfPages, splitPdf } from './docpdf.js';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 const canvasOf = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
@@ -23,7 +23,7 @@ const toCanvas = (img) => { const c = canvasOf(img.width, img.height); c.getCont
 /** الصفحة النهائية. maxSide صغير للمعاينة وكبير للحفظ */
 const render = async (p, maxSide) => toCanvas(applyFilter(flatten(await pixels(p.blob, Math.min(3000, maxSide * 1.6)), p.quad, { maxSide, turns: p.turns }), p.mode));
 
-export function scanDocuments({ toast = () => {}, name = '', start = '' } = {}) {
+export function scanDocuments({ toast = () => {}, name = '', start = '', initial = null } = {}) {
   return new Promise((done) => {
     let pages = [], stream = null, timer = null, busy = false, merge = true, file = name || 'مستند', seq = 0;
     const back = document.activeElement, el = document.createElement('div');
@@ -32,13 +32,24 @@ export function scanDocuments({ toast = () => {}, name = '', start = '' } = {}) 
     const $ = (s) => el.querySelector(s);
     const stop = () => { clearTimeout(timer); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; };
     const finish = (v) => { stop(); pages.forEach(p => p.thumb && URL.revokeObjectURL(p.thumb)); document.removeEventListener('keydown', key, true); el.remove(); document.body.classList.remove('xp-open'); if (back && back.isConnected) back.focus({ preventScroll: true }); done(v); };
-    const leave = () => { if (!pages.length || confirm('إلغاء المستند؟ الصفحات التي صورتها لن تُحفظ.')) finish(null); };
+    const leave = () => { if (!pages.length || confirm(initial ? 'الخروج بدون حفظ التعديل؟ المستند المحفوظ يبقى كما هو.' : 'إلغاء المستند؟ الصفحات التي صورتها لن تُحفظ.')) finish(null); };
     const key = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); if ($('.ds-cam, .ds-edit')) list(); else leave(); } };
     document.addEventListener('keydown', key, true);
     const wait = (on, text = 'جارٍ المعالجة...') => { busy = on; let w = $('.ds-wait'); if (on && !w) { w = document.createElement('div'); w.className = 'ds-wait'; w.innerHTML = `<i class="fas fa-circle-notch fa-spin"></i> <span>${text}</span>`; el.appendChild(w); } else if (!on && w) w.remove(); return new Promise(r => setTimeout(r, 20)); };
     const thumb = async (p) => { if (p.mime === 'application/pdf') return; const c = await render(p, 420); if (p.thumb) URL.revokeObjectURL(p.thumb); p.thumb = URL.createObjectURL(await blobOf(c, 0.8)); };
     const addImage = async (blob, label, scanned) => { const img = await pixels(blob, 900), quad = detectPaper(img), p = { id: ++seq, mime: 'image/jpeg', blob, name: label, quad: quad || FULL(), mode: quad || scanned ? 'color' : 'photo', turns: 0, use: true, n: 1 }; await thumb(p); pages.push(p); return p; };
 
+    /** صفحات PDF منفصلة: المصوَّرة منها تُقص وتُفلتر، وكلها تُرتَّب وتُستبعد */
+    async function unpack(bytes, label) {
+      const parts = await splitPdf(bytes), rows = [];
+      for (const [i, x] of parts.entries()) {
+        const p = { id: ++seq, mime: x.mime, name: parts.length > 1 ? `${label} — صفحة ${i + 1}` : label, use: true, n: 1 };
+        // صفحة سبق تحسينها: تبدأ كما هي حتى لا تُفلتر مرتين
+        if (x.mime === 'image/jpeg') { Object.assign(p, { blob: new Blob([x.bytes], { type: x.mime }), quad: FULL(), mode: 'original', turns: 0 }); await thumb(p); } else p.bytes = x.bytes;
+        rows.push(p);
+      }
+      return rows;
+    }
     async function addFiles(files) {
       await wait(true, 'جارٍ قراءة الملفات...');
       for (const f of files) {
@@ -48,17 +59,20 @@ export function scanDocuments({ toast = () => {}, name = '', start = '' } = {}) 
           else throw new Error('نوع غير مدعوم. المسموح صور وPDF');
         } catch (e) { toast(`${f.name}: ${e.message}`, 'error'); }
       }
+      const last = pages[pages.length - 1];
       await wait(false); list();
+      // صورة واحدة من الهاتف: تفتح على أدوات السكانر مباشرة
+      if (files.length === 1 && last && last.thumb) edit(last).catch(e => toast(e.message, 'error'));
     }
 
     /* ---------------- القائمة ---------------- */
     function list() {
       stop();
       const on = pages.filter(p => p.use), total = on.reduce((n, p) => n + p.n, 0);
-      el.innerHTML = `<div class="ds-head"><button type="button" class="icon-btn" data-ds="cancel" aria-label="إغلاق"><i class="fas fa-times"></i></button><h3>إضافة مستند</h3></div>
+      el.innerHTML = `<div class="ds-head"><button type="button" class="icon-btn" data-ds="cancel" aria-label="إغلاق"><i class="fas fa-times"></i></button><h3>${initial ? 'تعديل المستند بالسكانر' : 'إضافة مستند'}</h3></div>
         <div class="ds-main">
           <div class="ds-add"><button type="button" class="btn btn-primary" data-ds="camera"><i class="fas fa-camera"></i> ${pages.length ? 'تصوير صفحة أخرى' : 'تصوير بالكاميرا'}</button><label class="btn btn-outline"><i class="fas fa-folder-open"></i> صور أو PDF<input type="file" class="visually-hidden" data-ds-file accept="image/*,application/pdf" multiple></label></div>
-          ${pages.length ? `<p class="muted-note">${on.length} من ${pages.length} ملف ضمن المستند، ${total} صفحة. ألغِ العلامة لاستبعاد أي ملف.</p><div class="ds-list">${pages.map((p, i) => `<div class="ds-row ${p.use ? '' : 'off'}"><input type="checkbox" data-ds-use="${i}" ${p.use ? 'checked' : ''} aria-label="ضمن المستند: ${esc(p.name)}"><button type="button" class="ds-thumb" data-ds="edit" data-i="${i}" ${p.thumb ? '' : 'disabled'} aria-label="تعديل ${esc(p.name)}">${p.thumb ? `<img src="${p.thumb}" alt="">` : '<i class="fas fa-file-pdf"></i>'}</button><div class="ds-info"><b>${esc(p.name)}</b><small>${p.mime === 'application/pdf' ? `PDF • ${p.n} صفحة` : (FILTERS.find(f => f[0] === p.mode) || [])[1]}</small></div><div class="ds-acts">${p.thumb ? `<button type="button" class="icon-btn mini" data-ds="edit" data-i="${i}" title="قص وفلاتر" aria-label="قص وفلاتر"><i class="fas fa-crop-simple"></i></button>` : ''}<button type="button" class="icon-btn mini" data-ds="up" data-i="${i}" ${i ? '' : 'disabled'} title="لأعلى" aria-label="لأعلى"><i class="fas fa-arrow-up"></i></button><button type="button" class="icon-btn mini" data-ds="down" data-i="${i}" ${i < pages.length - 1 ? '' : 'disabled'} title="لأسفل" aria-label="لأسفل"><i class="fas fa-arrow-down"></i></button><button type="button" class="icon-btn mini" data-ds="del" data-i="${i}" title="حذف" aria-label="حذف" style="color:var(--danger)"><i class="fas fa-trash"></i></button></div></div>`).join('')}</div>` : '<div class="fin-empty"><i class="fas fa-file-lines"></i><p>صوّر الورقة بالكاميرا، أو اختر صوراً وملفات PDF. يمكنك إضافة أكثر من صفحة ودمجها.</p></div>'}
+          ${pages.length ? `<p class="muted-note">${on.length} من ${pages.length} ملف ضمن المستند، ${total} صفحة. ألغِ العلامة لاستبعاد أي ملف.</p><div class="ds-list">${pages.map((p, i) => `<div class="ds-row ${p.use ? '' : 'off'}"><input type="checkbox" data-ds-use="${i}" ${p.use ? 'checked' : ''} aria-label="ضمن المستند: ${esc(p.name)}"><button type="button" class="ds-thumb" data-ds="edit" data-i="${i}" ${p.thumb ? '' : 'disabled'} aria-label="تعديل ${esc(p.name)}">${p.thumb ? `<img src="${p.thumb}" alt="">` : '<i class="fas fa-file-pdf"></i>'}</button><div class="ds-info"><b>${esc(p.name)}</b><small>${p.mime === 'application/pdf' ? `PDF • ${p.n} صفحة` : (FILTERS.find(f => f[0] === p.mode) || [])[1]}</small></div><div class="ds-acts">${p.thumb ? `<button type="button" class="icon-btn mini" data-ds="edit" data-i="${i}" title="قص وفلاتر" aria-label="قص وفلاتر"><i class="fas fa-crop-simple"></i></button>` : p.bytes && !p.single ? `<button type="button" class="icon-btn mini" data-ds="split" data-i="${i}" title="تعديل الصفحات بالسكانر" aria-label="تعديل الصفحات بالسكانر"><i class="fas fa-crop-simple"></i></button>` : ''}<button type="button" class="icon-btn mini" data-ds="up" data-i="${i}" ${i ? '' : 'disabled'} title="لأعلى" aria-label="لأعلى"><i class="fas fa-arrow-up"></i></button><button type="button" class="icon-btn mini" data-ds="down" data-i="${i}" ${i < pages.length - 1 ? '' : 'disabled'} title="لأسفل" aria-label="لأسفل"><i class="fas fa-arrow-down"></i></button><button type="button" class="icon-btn mini" data-ds="del" data-i="${i}" title="حذف" aria-label="حذف" style="color:var(--danger)"><i class="fas fa-trash"></i></button></div></div>`).join('')}</div>` : '<div class="fin-empty"><i class="fas fa-file-lines"></i><p>صوّر الورقة بالكاميرا، أو اختر صوراً وملفات PDF. يمكنك إضافة أكثر من صفحة ودمجها.</p></div>'}
         </div>
         ${pages.length ? `<div class="ds-foot"><label>اسم المستند<input class="input-field" data-ds-name value="${esc(file)}" maxlength="90"></label>${on.length > 1 ? `<label class="inline-check"><input type="checkbox" data-ds-merge ${merge ? 'checked' : ''}> دمج الكل في ملف PDF واحد</label>` : ''}<button type="button" class="btn btn-success" data-ds="save" ${on.length ? '' : 'disabled'}><i class="fas fa-check"></i> تم (${total} صفحة)</button></div>` : ''}`;
       if (!pages.length) $('[data-ds="camera"]').focus();
@@ -135,11 +149,18 @@ export function scanDocuments({ toast = () => {}, name = '', start = '' } = {}) 
 
     el.addEventListener('click', (e) => {
       const b = e.target.closest('[data-ds]'); if (!b || busy || b.disabled) return; const i = +b.dataset.i, k = b.dataset.ds;
+      if (k === 'split') { const p = pages[i]; wait(true, 'جارٍ فتح الصفحات...').then(() => unpack(p.bytes, p.name)).then(async (rows) => { rows.forEach(r => { if (r.bytes) r.single = true; }); await wait(false); pages.splice(i, 1, ...rows); if (rows.every(r => r.bytes)) toast('هذا الملف نصي وليس صورة، فلا يحتاج سكانر. يمكنك ترتيب صفحاته أو استبعادها', 'warning'); list(); if (rows.length === 1 && rows[0].thumb) edit(rows[0]); }).catch(async (e) => { await wait(false); toast(e.message, 'error'); }); return; }
       if (k === 'cancel') leave(); else if (k === 'camera') camera(); else if (k === 'edit') edit(pages[i]).catch(x => { wait(false); toast(x.message, 'error'); list(); }); else if (k === 'save') save();
       else if (k === 'del') { pages.splice(i, 1); list(); } else if (k === 'up' || k === 'down') { const j = i + (k === 'up' ? -1 : 1); [pages[i], pages[j]] = [pages[j], pages[i]]; list(); }
     });
     el.addEventListener('change', (e) => { const t = e.target; if ('dsFile' in t.dataset) addFiles([...t.files]); else if (t.dataset.dsUse !== undefined) { pages[+t.dataset.dsUse].use = t.checked; list(); } else if ('dsMerge' in t.dataset) merge = t.checked; });
     el.addEventListener('input', (e) => { if ('dsName' in e.target.dataset) file = e.target.value; });
-    list(); if (start === 'camera') camera();
+    list();
+    if (initial) (async () => {
+      await wait(true, 'جارٍ فتح المستند...');
+      try { for (const f of initial) { if (f.mime === 'application/pdf') { const rows = await unpack(f.bytes, f.name); rows.forEach(r => { if (r.bytes) r.single = true; }); pages.push(...rows); } else await addImage(new Blob([f.bytes], { type: f.mime }), f.name); } } catch (e) { await wait(false); toast(e.message, 'error'); return finish(null); }
+      await wait(false); list(); if (pages.length === 1 && pages[0].thumb) edit(pages[0]).catch(e => toast(e.message, 'error'));
+    })();
+    else if (start === 'camera') camera();
   });
 }

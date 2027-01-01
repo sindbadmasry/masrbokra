@@ -232,6 +232,21 @@ export function createUI(core) {
     if (!a) throw new Error('المستند غير موجود'); if (a.url) return window.open(a.url, '_blank', 'noopener');
     const { bytes } = await ui.docBytes(a), url = URL.createObjectURL(new Blob([bytes], { type: a.mime })), l = document.createElement('a'); l.href = url; l.target = '_blank'; if (!/Android|iPhone|iPad/.test(navigator.userAgent)) l.rel = 'noopener'; else l.download = name || 'document.pdf'; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
   };
+  /** تعديل مستند محفوظ: يُفتح في السكانر، والنسخة الجديدة تحل محل القديمة بعد حفظها */
+  ui.rescan = async (ownerCol, ownerId, id) => {
+    const own = core.isFinance() ? [] : [['createdBy', '==', core.me().uid]], { ctx } = core; let a, bytes, partIds = [];
+    ctx.showLoader(true);
+    try {
+      a = (await DB.fetchOffice('attachments', ['ownerId', '==', ownerId], ...own)).find(x => x._id === id); if (!a) throw new Error('المستند غير موجود');
+      if (a.driveId) { if (!core.isFinance()) throw new Error('المستند على Google Drive. اطلب من المالية تعديله'); bytes = fromBase64((await core.cloud.call('read', { id: a.driveId })).data); } else ({ bytes, partIds } = await ui.docBytes(a));
+    } finally { ctx.showLoader(false); }
+    const name = String(a.name || 'مستند').replace(/\.(pdf|jpe?g|png)$/i, ''), got = await scanDocuments({ toast: ctx.toast, name, initial: [{ name, mime: a.mime, bytes }] });
+    if (!got) return null;
+    const files = got.map(f => Object.assign(f, { id: DB.newId('attachments') })), owner = (S[ownerCol] || []).find(x => x._id === ownerId) || {}, rest = (owner.docs || []).filter(d => d.id !== id), docs = [...rest, ...ui.docMeta(files).docs];
+    const r = await core.run([{ op: 'update', col: ownerCol, id: ownerId, months: owner, data: { docs, attachmentCount: Math.max(docs.length, (owner.attachmentCount || 1) - 1 + files.length) } }, ...ui.attachOps(files, ownerCol, ownerId), { op: 'delete', col: 'attachments', id }, ...partIds.map(x => ({ op: 'delete', col: 'attachments', id: x }))], 'تم حفظ التعديل');
+    if (a.driveId) core.cloud.trash(a.driveId);
+    return r;
+  };
   /** مستندات سجل: فتح وحذف وإضافة */
   ui.openAttachments = async (ownerCol, ownerId, title) => {
     const { ctx } = core, owner = (S[ownerCol] || []).find(x => x._id === ownerId); UI.docOwner = ownerId;
@@ -242,7 +257,7 @@ export function createUI(core) {
     const field = ui.attachField({ label: 'إضافة مستند', name: title || '' }), can = core.isFinance() || (owner && owner.status === 'Pending');
     core.openForm({
       title: title || 'مستندات العملية', submitLabel: can ? 'حفظ' : 'إغلاق',
-      fields: [{ id: 'cur', type: 'info', html: rows.length ? `<div class="fin-list">${rows.map(a => `<div class="fin-item"><div class="fin-item-main"><b>${esc(a.name || 'مستند')}</b><small>${a.pages || 1} صفحة • ${a.url ? '<i class="fas fa-cloud"></i> على Google Drive' : S.settings.cloudUrl ? 'ينتظر الرفع على Google Drive' : 'محفوظ في البرنامج'}</small></div><div class="fin-item-side"><div class="fin-item-actions"><button type="button" class="btn btn-outline btn-sm" data-action="fin-open-doc" data-id="${esc(a._id)}" data-name="${esc(a.name || '')}"><i class="fas fa-eye"></i> فتح</button>${can ? `<button type="button" class="icon-btn mini" data-action="fin-del-attach" data-id="${esc(a._id)}" data-drive="${esc(a.driveId || '')}" data-col="${esc(ownerCol)}" data-owner="${esc(ownerId)}" aria-label="حذف" style="color:var(--danger)"><i class="fas fa-trash"></i></button>` : ''}</div></div></div>`).join('')}</div>` : 'لا توجد مستندات محفوظة.' }, ...(can ? [field] : [])],
+      fields: [{ id: 'cur', type: 'info', html: rows.length ? `<div class="fin-list">${rows.map(a => `<div class="fin-item"><div class="fin-item-main"><b>${esc(a.name || 'مستند')}</b><small>${a.pages || 1} صفحة • ${a.url ? '<i class="fas fa-cloud"></i> على Google Drive' : S.settings.cloudUrl ? 'ينتظر الرفع على Google Drive' : 'محفوظ في البرنامج'}</small></div><div class="fin-item-side"><div class="fin-item-actions"><button type="button" class="btn btn-outline btn-sm" data-action="fin-open-doc" data-id="${esc(a._id)}" data-name="${esc(a.name || '')}"><i class="fas fa-eye"></i> فتح</button>${can ? `<button type="button" class="btn btn-outline btn-sm" data-action="fin-scan-doc" data-id="${esc(a._id)}" data-col="${esc(ownerCol)}" data-owner="${esc(ownerId)}"><i class="fas fa-crop-simple"></i> تعديل بالسكانر</button><button type="button" class="icon-btn mini" data-action="fin-del-attach" data-id="${esc(a._id)}" data-drive="${esc(a.driveId || '')}" data-col="${esc(ownerCol)}" data-owner="${esc(ownerId)}" aria-label="حذف" style="color:var(--danger)"><i class="fas fa-trash"></i></button>` : ''}</div></div></div>`).join('')}</div>` : 'لا توجد مستندات محفوظة.' }, ...(can ? [field] : [])],
       onSubmit: (v) => { if (!can || !v.files.length) return false; return core.run([{ op: 'update', col: ownerCol, id: ownerId, months: owner, data: ui.docMeta(v.files, owner || {}) }, ...ui.attachOps(v.files, ownerCol, ownerId)], 'تم حفظ المستند'); }
     });
   };

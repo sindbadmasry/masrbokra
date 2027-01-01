@@ -17,13 +17,28 @@ export async function mergePdf(parts, title = '') {
   const { PDFDocument } = await load(), out = await PDFDocument.create();
   for (const p of parts) {
     if (p.mime === 'application/pdf') { const src = await PDFDocument.load(p.bytes); (await out.copyPages(src, src.getPageIndices())).forEach(x => out.addPage(x)); continue; }
-    const img = p.mime === 'image/png' ? await out.embedPng(p.bytes) : await out.embedJpg(p.bytes), wide = img.width > img.height, r = Math.max(img.width, img.height) / Math.min(img.width, img.height);
+    const img = p.mime === 'image/png' ? await out.embedPng(Uint8Array.from(p.bytes)) : await out.embedJpg(Uint8Array.from(p.bytes)), wide = img.width > img.height, r = Math.max(img.width, img.height) / Math.min(img.width, img.height);
     // نسبة قريبة من A4 تملأ الصفحة، وغيرها صفحة بمقاسها
     const W = wide ? A4[1] : A4[0], H = Math.abs(r - Math.SQRT2) < 0.13 ? (wide ? A4[0] : A4[1]) : W * img.height / img.width;
     out.addPage([W, H]).drawImage(img, { x: 0, y: 0, width: W, height: H });
   }
   out.setTitle(title, { showInWindowTitleBar: true }); out.setProducer('Masr Bokra'); out.setCreator('Masr Bokra');
   return out.save();
+}
+/**
+ * فك PDF إلى صفحات: الصفحة المصوّرة (سكانر أو CamScanner) تعود صورة قابلة للتعديل، وغيرها يبقى صفحة PDF كما هي
+ * → [{ mime, bytes }]
+ */
+export async function splitPdf(bytes) {
+  const { PDFDocument, PDFName, PDFRawStream, PDFDict, PDFArray } = await load(), src = await PDFDocument.load(bytes), N = (x) => PDFName.of(x), out = [];
+  for (const [i, page] of src.getPages().entries()) {
+    const res = page.node.Resources(), xo = res && res.lookup(N('XObject')), images = [];
+    if (xo instanceof PDFDict && !(res.lookup(N('Font')) instanceof PDFDict && res.lookup(N('Font')).keys().length)) xo.keys().forEach(k => images.push(xo.lookup(k)));
+    const x = images.length === 1 && images[0] instanceof PDFRawStream ? images[0] : null, f = x && x.dict.lookup(N('Filter')), name = f instanceof PDFArray ? (f.size() === 1 ? f.lookup(0) : null) : f, cs = x && x.dict.lookup(N('ColorSpace'));
+    if (x && name === N('DCTDecode') && cs !== N('DeviceCMYK') && !page.getRotation().angle) { out.push({ mime: 'image/jpeg', bytes: x.contents }); continue; }
+    const one = await PDFDocument.create(); (await one.copyPages(src, [i])).forEach(p => one.addPage(p)); out.push({ mime: 'application/pdf', bytes: await one.save() });
+  }
+  return out;
 }
 /** أوراق معاينة Excel ({ html, width }) → PDF مصوَّر بصفحات A4. يعيد null إن منع المتصفح التحويل */
 export async function sheetsToPdf(sheets, css, title) {

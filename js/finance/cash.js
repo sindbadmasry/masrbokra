@@ -491,6 +491,7 @@ export function initCash(core) {
     'fin-account': (el) => { UI.txAccount = id(el); core.redraw(); },
     'fin-attach': (el) => ui.openAttachments(el.dataset.col, id(el)),
     'fin-open-doc': async (el) => { try { await ui.openDoc(el.dataset.id, el.dataset.name); } catch (e) { fail(e); } },
+    'fin-scan-doc': async (el) => { const { id: d, col, owner } = el.dataset; try { const r = await ui.rescan(col, owner, d); if (r) { afterSave(r); ctx.closeModal('office-modal'); } } catch (e) { fail(e); } },
     'fin-del-attach': async (el) => {
       if (!confirm('حذف المستند نهائياً؟')) return;
       const { id: att, col, owner, drive } = el.dataset, o = (S[col] || []).find(x => x._id === owner), docs = ((o && o.docs) || []).filter(d => d.id !== att);

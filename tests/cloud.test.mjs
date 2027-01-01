@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeGoogle } from './fakegoogle.mjs';
 import { fixture } from './finance-fixture.mjs';
-import { mergePdf, pdfPages } from '../js/docpdf.js';
+import { mergePdf, pdfPages, splitPdf } from '../js/docpdf.js';
 import * as M from '../js/finance/models.js';
 import { buildWorkbook } from '../js/finance/workbook.js';
 import { renderXlsx } from '../js/xlsxpreview.js';
@@ -33,6 +33,9 @@ test('الإيميل: يتحقق من العناوين والمرفقات', () =
 test('دمج صور وPDF في ملف واحد بالترتيب', async () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'), one = await mergePdf([{ mime: 'image/png', bytes: png }, { mime: 'image/png', bytes: png }], 'أ');
   assert.equal(await pdfPages(one), 2); assert.equal(await pdfPages(await mergePdf([{ mime: 'application/pdf', bytes: one }, { mime: 'image/png', bytes: png }])), 3);
+  // صفحة JPEG تعود صورة كما هي، وغيرها يبقى PDF
+  const jpg = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAA//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AN//Z', 'base64'), parts = await splitPdf(await mergePdf([{ mime: 'image/jpeg', bytes: jpg }, { mime: 'application/pdf', bytes: one }]));
+  assert.deepEqual(parts.map(p => p.mime), ['image/jpeg', 'application/pdf', 'application/pdf']); assert.equal(Buffer.compare(Buffer.from(parts[0].bytes), jpg), 0); assert.equal(await pdfPages(parts[1].bytes), 1);
   await assert.rejects(pdfPages(new Uint8Array([1, 2, 3])), /PDF/);
 });
 test('Excel: اسم المستند رابط يفتح Google Drive، والبند يفتح مستنده أو ورقة المستندات', async () => {
