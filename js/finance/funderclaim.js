@@ -5,6 +5,9 @@
 import * as F from '../finance.js';
 import * as L from './ledger.js';
 import * as M from './models.js';
+const { adminLabel } = M;
+/** نسبة الإداري لو كانت واحدة في كل سطور المطالبة */
+const onePct = (c) => { const p = [...new Set(c.rows.map(r => r.pct))]; return p.length === 1 ? p[0] : 0; };
 import { buildDocx } from '../ooxml.js';
 import { ORG, footerTextOf } from '../doctemplates.js';
 
@@ -44,11 +47,11 @@ export function claimLetter(c, account) {
   ].join('\n');
 }
 
-const monthCols = (many) => [...(many ? [{ key: 'project', label: 'المشروع', width: 24 }] : []), { key: 'month', label: 'الشهر', width: 18 }, { key: 'subtotal', label: 'المصروفات', type: 'money', total: true }, { key: 'admin', label: 'مصاريف إدارية', type: 'money', total: true }, { key: 'due', label: 'المستحق', type: 'money', total: true, f: X => `${X.c('subtotal')}+${X.c('admin')}` }, { key: 'collected', label: 'المسدد', type: 'money', total: true }, { key: 'remaining', label: 'المطلوب سداده', type: 'money', total: true, strong: true, width: 17, f: X => `${X.c('due')}-${X.c('collected')}` }];
+const monthCols = (many, pct) => [...(many ? [{ key: 'project', label: 'المشروع', width: 24 }] : []), { key: 'month', label: 'الشهر', width: 18 }, { key: 'subtotal', label: 'المصروفات', type: 'money', total: true }, { key: 'admin', label: adminLabel(pct, 'مصاريف إدارية'), type: 'money', total: true }, { key: 'due', label: 'المستحق', type: 'money', total: true, f: X => `${X.c('subtotal')}+${X.c('admin')}` }, { key: 'collected', label: 'المسدد', type: 'money', total: true }, { key: 'remaining', label: 'المطلوب سداده', type: 'money', total: true, strong: true, width: 17, f: X => `${X.c('due')}-${X.c('collected')}` }];
 
 /** كشف المطالبة: شاشة وطباعة وExcel */
 export function claimModel(c, settings = {}) {
-  const same = c.rows.every(r => Math.abs(round2(r.subtotal + r.admin) - r.due) < 0.005), cols = monthCols(c.projects.length > 1).map(x => x.key === 'due' && !same ? Object.assign(x, { f: undefined }) : x);
+  const same = c.rows.every(r => Math.abs(round2(r.subtotal + r.admin) - r.due) < 0.005), cols = monthCols(c.projects.length > 1, onePct(c)).map(x => x.key === 'due' && !same ? Object.assign(x, { f: undefined }) : x);
   return {
     fileName: `مطالبة ${c.funder} - ${monthLabel(c.from)}${c.to !== c.from ? ` إلى ${monthLabel(c.to)}` : ''}`, title: `مطالبة مالية — ${c.funder}`, subtitle: c.projects.join('، '), name: 'المطالبة',
     kpis: [{ label: 'إجمالي المستحق', v: c.totals.due, f: X => X.t('main').total('due') }, { label: 'المسدد', v: c.totals.collected, f: X => X.t('main').total('collected') }, { label: 'المطلوب سداده', v: c.totals.remaining, f: X => X.t('main').total('remaining') }],
@@ -70,7 +73,7 @@ export function claimDocx(c, letter, settings = {}) {
     blocks: [
       ...letter.split('\n').filter(x => x.trim()).map((text, i) => ({ kind: 'para', text, bold: i === 0, align: i > 1 ? 'justify' : undefined })),
       { kind: 'subheading', text: 'بيان المستحق حسب الشهر' },
-      { kind: 'table', columns: [...(many ? [{ label: 'المشروع', width: 1.6 }] : []), { label: 'الشهر', width: 1.3 }, ...['المصروفات', 'إداري', 'المستحق', 'المسدد', 'المطلوب'].map(label => ({ label, width: 1, center: true }))], rows: [...c.rows.map(r => row('data', [...(many ? [r.project] : []), monthLabel(r.period), fmt(r.subtotal), fmt(r.admin), fmt(r.due), fmt(r.collected), fmt(r.remaining)])), row('total', [...(n === 2 ? ['الإجمالي', ''] : ['الإجمالي']), fmt(t.subtotal), fmt(t.admin), fmt(t.due), fmt(t.collected), fmt(t.remaining)])] },
+      { kind: 'table', columns: [...(many ? [{ label: 'المشروع', width: 1.6 }] : []), { label: 'الشهر', width: 1.3 }, ...['المصروفات', adminLabel(onePct(c), 'إداري'), 'المستحق', 'المسدد', 'المطلوب'].map(label => ({ label, width: 1, center: true }))], rows: [...c.rows.map(r => row('data', [...(many ? [r.project] : []), monthLabel(r.period), fmt(r.subtotal), fmt(r.admin), fmt(r.due), fmt(r.collected), fmt(r.remaining)])), row('total', [...(n === 2 ? ['الإجمالي', ''] : ['الإجمالي']), fmt(t.subtotal), fmt(t.admin), fmt(t.due), fmt(t.collected), fmt(t.remaining)])] },
       { kind: 'subheading', text: 'المصروفات حسب البند' },
       { kind: 'table', columns: [{ label: 'البند', width: 3 }, { label: 'المبلغ', width: 1.2, center: true }], rows: [...c.items.map(r => row('data', [r.item, fmt(r.amount)])), row('total', ['الإجمالي', fmt(t.subtotal)])] }
     ],

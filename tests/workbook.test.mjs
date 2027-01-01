@@ -27,10 +27,12 @@ test('كل نموذج يُبنى ملفاً سليماً بلا قيم ناقص�
   }
 });
 
-test('تسوية الممول: النسبة في خلية تشير إليها المعادلة، والأرقام المرجعية نصوص', () => {
+test('تسوية الممول: النسبة بجوار البند وداخل المعادلة، والأرقام المرجعية نصوص', () => {
   const { funder, cheques } = allModels();
   const out = text(buildWorkbook({ sheets: [funder] }));
-  assert.match(out, /<f>ROUND\(D\d+\*\$[A-Z]\$\d+,2\)<\/f>/);
+  assert.match(out, /<f>ROUND\(D\d+\*10\/100,2\)<\/f>/);
+  assert.ok(out.includes('>المصاريف الإدارية (10%)<'));
+  for (const [k, m] of Object.entries(allModels())) assert.ok(!/حالة التسوية|نسبة المصاريف الإدارية|تحقق: مجموع/.test(text(buildWorkbook({ sheets: M.sheetsOf(m) }))), k);
   assert.ok(text(buildWorkbook({ sheets: [cheques] })).includes('>001234<'));
 });
 
