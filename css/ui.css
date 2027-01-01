@@ -776,3 +776,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 [data-theme="dark"] #teacher-presence-note.is-offline { color: #fcd34d; background: rgba(251, 191, 36, .1); border-color: rgba(251, 191, 36, .3); }
 .wk-offline-help { margin: 10px 0 0; padding-inline-start: 18px; display: grid; gap: 4px; }
 .wk-offline-help li { line-height: 1.75; }
+
+/* ---------- السكانر في الرئيسية ---------- */
+.hx-scan { border: 0; padding: 0; cursor: pointer; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, #ff4fa3, #7b2ff7); z-index: 3; -webkit-tap-highlight-color: transparent; }
+.hx-scan svg { width: 58%; height: 58%; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; } .hx-scan .beam { stroke: #ffe066; stroke-width: 3.4; animation: hxBeam 2.6s ease-in-out infinite alternate; }
+@keyframes hxBeam { from { transform: translateY(-13px); } to { transform: translateY(13px); } }
+@media (prefers-reduced-motion: reduce) { .hx-scan .beam { animation: none; } }
+.hx-scan:focus-visible { outline: 3px solid #ffe066; outline-offset: 2px; } .hx-scan:active { filter: brightness(.92); }
+.scan-menu { position: absolute; z-index: 20; top: 38px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; background: var(--card-bg); border: 1px solid var(--border); border-radius: 20px; padding: 10px; box-shadow: 0 16px 44px rgba(30, 10, 70, .28); width: max-content; max-width: calc(100vw - 24px); } .scan-menu[hidden] { display: none; }
+.scan-menu button { border: 0; background: transparent; color: var(--text-dark); font: inherit; font-size: 13px; font-weight: 700; display: grid; justify-items: center; gap: 7px; min-width: 92px; padding: 8px 6px; border-radius: 14px; cursor: pointer; } .scan-menu button:hover, .scan-menu button:focus-visible { background: var(--primary-soft); outline: 0; }
+.scan-menu i { width: 54px; height: 54px; border-radius: 17px; display: grid; place-items: center; font-size: 22px; color: #fff; } .scan-menu button:nth-child(1) i { background: #2563eb; } .scan-menu button:nth-child(2) i { background: #ea7a0c; } .scan-menu button:nth-child(3) i { background: #0f9d6b; }

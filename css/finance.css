@@ -234,3 +234,7 @@ body.xp-open { overflow: hidden; }
 /* ---------- الإيميل ---------- */
 .ml-people, .ml-files { border: 1px solid var(--border); border-radius: 12px; max-height: 230px; overflow-y: auto; padding: 4px 12px; margin-bottom: 8px; } .ml-row { display: flex; align-items: center; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; } .ml-row:last-child { border: 0; } .ml-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .ml-row small { display: block; color: var(--text-muted); text-align: right; } .ml-row label { display: flex !important; gap: 6px; align-items: center; font-size: 13px !important; margin: 0 !important; }
 .ml-files .inline-check { margin: 7px 0 !important; font-weight: 600; font-size: 13.5px; } .ml-files small { color: var(--text-muted); font-weight: 500; } .ml-files .ml-merge { border-top: 1px solid var(--border); padding-top: 9px; } .ml-files .doc { padding-inline-start: 18px; }
+
+.ds-size { display: flex; align-items: center; gap: 8px; } .ds-size label { flex: 1; font-size: 13.5px; font-weight: 700; } .ds-size .input-field { width: 96px; margin: 0; } .ds-size select.input-field { width: 118px; }
+.ds-side { display: flex; gap: 7px; } .ds-bar .ds-side button { padding: 12px 13px; font-size: 14px; }
+.ds-text { display: flex; flex-direction: column; } #ds-out { flex: 1; min-height: 45vh; line-height: 2; font-size: 16.5px; resize: none; } .ds-foot .btn-row { margin: 0; } .ds-foot label[hidden] { display: none; }

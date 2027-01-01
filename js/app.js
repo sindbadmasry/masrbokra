@@ -1815,6 +1815,8 @@ function exportTable(fileName, title, headers, rows, subtitle = '') {
 }
 const periodText = () => `من ${$('report-start-date').value} إلى ${$('report-end-date').value}`;
 
+/** أزرار السكانر في الرئيسية: الملفات تبقى على هاتف صاحبها */
+function scanMenu(open = $('scan-menu').hidden) { $('scan-menu').hidden = !open; $('hx-scan').setAttribute('aria-expanded', open); if (open) $('scan-menu').querySelector('button').focus({ preventScroll: true }); }
 function exportStudents() {
   exportTable(`الطلاب_${stamp()}`, 'حضور الطلاب', ['الكود', 'الاسم', 'الفترة', 'أيام الحضور', 'الحصص', 'المستوى', 'البرامج'],
     visibleStudents.map(s => [String(s.id), s.name, s.shift, s.days || 0, s.lectures || 0, s.newLevel || s.currentLevel || '', [...new Set(s.programs || [])].join(' - ')]), periodText());
@@ -1959,6 +1961,8 @@ const ACTIONS = {
   'generate-password': () => { $('sp-password').value = tempPassword(); },
   'set-password': setPassword,
   'delete-record': (el) => deleteRecord(+el.dataset.idx),
+  'scan-menu': () => scanMenu(),
+  'scan-open': (el) => { scanMenu(false); const k = el.dataset.k; import('./docscan.js').then(m => m.scanDocuments({ toast, device: true, ocr: k === 'ocr', start: k === 'ocr' ? '' : k })).catch(() => toast('تعذر فتح السكانر. تحقق من الاتصال', 'error')); },
   'export-backup': exportBackupFile,
   'import-backup': () => $('backup-input').click()
 };
@@ -1976,12 +1980,14 @@ function bindEvents() {
       e.preventDefault();
       ACTIONS[el.dataset.action](el, e);
     }
+    if (!$('scan-menu').hidden && !e.target.closest('#scan-menu, #hx-scan')) scanMenu(false);
     if (!e.target.closest('#search-student-name, #search-student-dropdown')) $('search-student-dropdown').classList.remove('show');
     if (e.target.classList && e.target.classList.contains('modal')) closeModal(e.target.id);
   });
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (!$('scan-menu').hidden) { scanMenu(false); $('hx-scan').focus(); }
       document.querySelectorAll('.modal').forEach(m => { if (m.style.display === 'flex') closeModal(m.id); });
       $('search-student-dropdown').classList.remove('show');
     }

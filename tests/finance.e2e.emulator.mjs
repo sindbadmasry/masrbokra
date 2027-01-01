@@ -223,12 +223,13 @@ const jpg = OUT + 'invoice.jpg'; fs.writeFileSync(jpg, process.env.PHOTO ? fs.re
 await home(B); await B.click('[data-action="fin-new-expense"]'); await B.fill('#of-f-amount', '640'); await pick(B, '#lines-i0', 'مستلزمات');
 await B.click('[data-doc="camera"]'); await B.waitForSelector('.ds-cam video');
 ok('الكاميرا تحدد الورقة لوحدها', await B.waitForFunction(() => (document.querySelector('.ds-cam polygon').getAttribute('points') || '').split(' ').length === 4, null, { timeout: 8000 }).then(() => true, () => false)); await shot(B, 'm-scan-camera');
-for (let i = 1; i < 3; i++) { await B.click('[data-cam="shot"]'); await B.waitForFunction((n) => (document.querySelector('[data-cam="done"]') || {}).textContent === `تم (${n})`, i, { timeout: 15000 }); }
+ok('التقاط تلقائي عند ثبات الورقة', await B.waitForFunction(() => (document.querySelector('[data-cam="done"]') || {}).textContent === 'تم (1)', null, { timeout: 20000 }).then(() => true, () => false)); await B.click('[data-cam="auto"]');
+for (let i = 2; i < 3; i++) { await B.click('[data-cam="shot"]'); await B.waitForFunction((n) => (document.querySelector('[data-cam="done"]') || {}).textContent === `تم (${n})`, i, { timeout: 15000 }); }
 await B.click('[data-cam="done"]'); await B.setInputFiles('[data-ds-file]', jpg); ok('صورة من الهاتف تفتح على أدوات السكانر مباشرة', await B.waitForSelector('.ds-edit .ds-stage canvas', { timeout: 15000 }).then(() => true, () => false)); await B.click('[data-ed="ok"]'); await B.waitForFunction(() => document.querySelectorAll('.ds-row').length === 3, null, { timeout: 15000 });
 ok('صفحتان من الكاميرا وصورة في قائمة واحدة', true); await shot(B, 'm-scan-list');
-await B.locator('.ds-acts [data-ds="edit"]').nth(2).click(); await B.waitForSelector('.ds-stage canvas'); await shot(B, 'm-scan-filter');
+await B.locator('.ds-acts [data-ds="edit"]').nth(2).click(); await B.waitForSelector('.ds-stage > canvas'); await shot(B, 'm-scan-filter');
 const white = () => B.evaluate(() => { const c = document.querySelector('.ds-stage > canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let w = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 240 && d[i + 1] > 240 && d[i + 2] > 240) w++; return w / (d.length / 4); });
-const colored = await white(); await B.click('[data-ed="f-original"]'); const raw = await white(); ok('الفلتر يبيّض خلفية الورقة', colored > 0.7 && raw < 0.2, `${colored} ${raw}`);
+const colored = await white(); await B.click('[data-ed="f-original"]'); await wait(1500); const raw = await white(); ok('الفلتر يبيّض خلفية الورقة', colored > 0.7 && raw < 0.2, `${colored} ${raw}`);
 await B.click('[data-ed="tab-crop"]'); await shot(B, 'm-scan-crop'); ok('الأركان الأربعة قابلة للسحب', (await B.locator('.ds-corner').count()) === 4); await B.click('[data-ed="tab-filter"]'); await B.click('[data-ed="f-bw"]'); await B.click('[data-ed="ok"]');
 await B.locator('[data-ds-use="1"]').uncheck(); ok('استبعاد ملف من الدمج', /2 من 3/.test(await B.innerText('.ds-main')));
 await B.fill('[data-ds-name]', 'فاتورة قرطاسية'); await B.click('[data-ds="save"]'); await B.waitForSelector('.ds', { state: 'detached', timeout: 20000 });
@@ -253,6 +254,20 @@ await A.click('#office-form button[type=submit]'); await A.waitForSelector('#off
 const m = google.mails[0]; ok('وصل الإيميل بالمرفقات والنسخة', m && m.to === 'finance@example.org' && m.cc === 'gov@example.org' && m.attachments.length === 3 && m.attachments.every(x => x.getBytes().length > 1500), m ? m.attachments.map(x => `${x.getName()} ${x.getBytes().length}`).join() : await A.innerText('#office-form-error').catch(() => ''));
 if (m && SHOTS) m.attachments.forEach((x, i) => fs.writeFileSync(`${OUT}mail-${i}${path.extname(x.getName())}`, x.getBytes()));
 await panel(A, 'correspondence'); ok('الإرسال مسجل في الصادر', /تسوية مشروع تجريبي/.test(await text(A)));
+});
+
+/* ---------- سكانر الرئيسية: يحفظ على الهاتف، ضغط، وقراءة نص ---------- */
+await step('سكانر الرئيسية', async () => {
+const jpg = OUT + 'invoice.jpg', drive = google.files.size; await B.click('[data-view="home"]'); await B.click('#hx-scan'); ok('أيقونة السكانر تفتح ثلاثة أزرار', (await B.locator('#scan-menu button:visible').count()) === 3); await wait(300); await shot(B, 'm-home-scan');
+const [fc] = await Promise.all([B.waitForEvent('filechooser'), B.click('[data-action="scan-open"][data-k="files"]')]); await fc.setFiles(jpg); await B.waitForSelector('.ds-edit .ds-stage > canvas', { timeout: 20000 }); await B.click('[data-ed="ok"]'); await B.waitForSelector('[data-ds-limit]');
+const save = async () => { await B.click('[data-ds="save"]'); await B.waitForSelector('[data-ds="download"]', { timeout: 60000 }); const [d] = await Promise.all([B.waitForEvent('download'), B.click('[data-ds="download"]')]); return fs.readFileSync(await d.path()); };
+const full = await save(); await shot(B, 'm-scan-result'); await B.click('[data-ds="back"]');
+await B.fill('[data-ds-limit]', '٦٠'); const small = await save(); ok('الحجم المكتوب يُحترم', full.length > 61440 && small.length <= 61440 && small.length > 25000 && small.slice(0, 4).toString() === '%PDF', `${full.length} ${small.length}`); if (SHOTS) { fs.writeFileSync(OUT + 'small.pdf', small); fs.writeFileSync(OUT + 'full.pdf', full); } await B.click('[data-ds="back"]');
+await B.fill('[data-ds-limit]', '2'); await B.click('[data-ds="save"]'); ok('حجم مستحيل: يذكر أصغر حجم ممكن', await B.waitForFunction(() => /أصغر حجم ممكن/.test(document.getElementById('toast').textContent), null, { timeout: 30000 }).then(() => true, () => false));
+ok('لا شيء يُرفع على Drive', google.files.size === drive); await B.fill('[data-ds-limit]', '');
+await B.click('[data-ds="ocr"]'); await B.waitForSelector('#ds-out', { timeout: 90000 }); const txt = await B.inputValue('#ds-out'); await shot(B, 'm-ocr'); if (process.env.PHOTO) ok('قراءة النص العربي', /إذن صرف نقدية/.test(txt) && /مواصلات رحلة تجريبية/.test(txt) , txt.slice(0, 500));
+await B.context().grantPermissions(['clipboard-read', 'clipboard-write']); await B.click('[data-ds="copy"]'); await wait(200); ok('زر نسخ النص', txt.length > 0 ? (await B.evaluate(() => navigator.clipboard.readText())) === txt : true); await B.click('[data-ds="close"]');
+await B.click('#hx-scan'); await B.click('[data-action="scan-open"][data-k="ocr"]'); ok('شاشة OCR تفتح', /قراءة النصوص/.test(await B.innerText('.ds-head'))); await B.setInputFiles('[data-ds-file]', { name: 'تقرير.pdf', mimeType: 'application/pdf', buffer: small }); await B.waitForSelector('.ds-row'); await B.click('[data-ds="split"]'); ok('صفحات PDF تُفتح للتعديل', await B.waitForSelector('.ds-edit .ds-stage > canvas', { timeout: 20000 }).then(() => true, () => false)); await B.click('[data-ed="back"]'); await B.click('[data-ds="cancel"]');
 });
 
 /* ---------- كل التقارير: شاشة وExcel ---------- */

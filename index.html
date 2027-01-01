@@ -117,7 +117,8 @@
 
     <div class="hx-sheet">
       <svg class="hx-bump" viewBox="0 0 240 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 60C58 60 66 3 120 3S182 60 240 60Z"/></svg>
-      <span class="hx-notch" aria-hidden="true"><img src="img/logo-mark.jpg" alt="" onerror="this.remove()"></span>
+      <button type="button" class="hx-notch hx-scan" id="hx-scan" data-action="scan-menu" aria-haspopup="true" aria-expanded="false" aria-controls="scan-menu" aria-label="السكانر"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 15V9a3 3 0 0 1 3-3h6M33 6h6a3 3 0 0 1 3 3v6M42 33v6a3 3 0 0 1-3 3h-6M15 42H9a3 3 0 0 1-3-3v-6"/><path d="M15 13h18v22H15zM20 19h8M20 29h8"/><path class="beam" d="M4 24h40"/></svg></button>
+      <div class="scan-menu" id="scan-menu" hidden><button type="button" data-action="scan-open" data-k="camera"><i class="fas fa-camera" aria-hidden="true"></i><span>كاميرا</span></button><button type="button" data-action="scan-open" data-k="files"><i class="fas fa-folder-open" aria-hidden="true"></i><span>ملفات</span></button><button type="button" data-action="scan-open" data-k="ocr"><i class="fas fa-font" aria-hidden="true"></i><span>قراءة نص OCR</span></button></div>
       <div class="hx-deco" aria-hidden="true"></div>
       <div class="hx-sheet-in">
         <!-- البصمة: الطريقة الوحيدة لتسجيل حضور المدرس -->

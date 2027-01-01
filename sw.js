@@ -1,6 +1,8 @@
 // غيّر رقم الإصدار عند أي تحديث للملفات ليتم مسح الكاش القديم
-const CACHE_NAME = 'masrbokra-v11.1';
+const CACHE_NAME = 'masrbokra-v12.0';
 const RUNTIME_CACHE = 'masrbokra-runtime-v1';
+// غيّر الرقم عند تحديث js/vendor/ocr أو js/vendor/pdfjs
+const ENGINE_CACHE = 'masrbokra-engines-v1';
 
 // ملفات التطبيق الأساسية ليعمل بدون إنترنت
 const APP_SHELL = [
@@ -40,6 +42,9 @@ const APP_SHELL = [
   './js/xlsxpreview.js',
   './js/docscan.js',
   './js/scanimage.js',
+  './js/scanworker.js',
+  './js/ocr.js',
+  './js/digits.js',
   './js/docpdf.js',
   './js/vendor/pdf-lib.js',
   './js/reportdataui.js',
@@ -71,7 +76,7 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  const keep = [CACHE_NAME, RUNTIME_CACHE];
+  const keep = [CACHE_NAME, RUNTIME_CACHE, ENGINE_CACHE];
   event.waitUntil(
     caches.keys().then((names) => Promise.all(names.filter((n) => !keep.includes(n)).map((n) => caches.delete(n))))
   );
@@ -111,6 +116,12 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
     );
+    return;
+  }
+
+  // محرك قراءة النصوص وعارض PDF: كبيران ولا يتغيران، فيُخزَّنان عند أول استخدام
+  if (/\/js\/vendor\/(ocr|pdfjs)\//.test(url.pathname)) {
+    event.respondWith(caches.open(ENGINE_CACHE).then(async (cache) => { const hit = await cache.match(req, { ignoreSearch: true }); if (hit) return hit; const res = await fetch(req); if (res.status === 200) cache.put(req, res.clone()); return res; }));
     return;
   }
 

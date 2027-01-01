@@ -40,6 +40,21 @@ export async function splitPdf(bytes) {
   }
   return out;
 }
+let pdfjs = null;
+/** رسم صفحات PDF (أي نوع: مكتوب أو مصوَّر) صوراً، لتعديلها أو ضغطها أو قراءة نصها */
+export async function renderPdf(bytes, { maxSide = 2400, onPage = () => {} } = {}) {
+  pdfjs = pdfjs || import('./vendor/pdfjs/pdf.js'); const lib = await pdfjs; lib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/worker.js', import.meta.url).href;
+  let doc; try { doc = await lib.getDocument({ data: Uint8Array.from(bytes), isEvalSupported: false }).promise; } catch (e) { throw new Error(/password/i.test(e.name + e.message) ? 'ملف PDF محمي بكلمة سر' : 'ملف PDF تالف أو غير مدعوم'); }
+  const out = [];
+  try {
+    for (let i = 1; i <= doc.numPages; i++) {
+      onPage(i, doc.numPages); const page = await doc.getPage(i), v1 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: Math.min(6, maxSide / Math.max(v1.width, v1.height)) }), c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); await page.render({ canvasContext: g, viewport: v }).promise; page.cleanup();
+      out.push(await new Promise(r => c.toBlob(r, 'image/jpeg', 0.93))); c.width = c.height = 0;
+    }
+  } finally { doc.destroy(); }
+  return out;
+}
 /** أوراق معاينة Excel ({ html, width }) → PDF مصوَّر بصفحات A4. يعيد null إن منع المتصفح التحويل */
 export async function sheetsToPdf(sheets, css, title) {
   try {
