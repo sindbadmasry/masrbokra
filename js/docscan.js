@@ -9,6 +9,8 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const canvasOf = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
 const blobOf = (c, q) => new Promise(r => c.toBlob(r, 'image/jpeg', q));
 let autoShot = true;
+/** الهاتف واللوحي: كاميرا الجهاز نفسها، بدقتها ومعالجتها الكاملة. بث الفيديو داخل الصفحة أضعف منها كثيراً */
+const phone = () => matchMedia('(pointer: coarse)').matches;
 const FULL = () => [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 async function pixels(blob, maxSide) {
@@ -79,12 +81,13 @@ export function scanDocuments({ toast = () => {}, name = '', start = '', initial
       }
       return rows;
     }
-    async function addFiles(files) {
+    async function addFiles(files, shot = false) {
+      if (!files.length) return;
       await wait(true, 'جارٍ قراءة الملفات...');
       for (const f of files) {
         try {
           if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) { if (f.size > 15e6) throw new Error('أكبر من 15 ميجا'); const bytes = new Uint8Array(await f.arrayBuffer()); pages.push({ id: ++seq, mime: 'application/pdf', bytes, name: f.name.replace(/\.pdf$/i, ''), use: true, n: await pdfPages(bytes) }); }
-          else if (/^image\//.test(f.type)) await addImage(f, f.name.replace(/\.\w+$/, ''));
+          else if (/^image\//.test(f.type)) await addImage(f, shot ? `صفحة ${seq + 1}` : f.name.replace(/\.\w+$/, ''), shot);
           else throw new Error('نوع غير مدعوم. المسموح صور وPDF');
         } catch (e) { toast(`${f.name}: ${e.message}`, 'error'); }
       }
@@ -100,11 +103,11 @@ export function scanDocuments({ toast = () => {}, name = '', start = '', initial
       const on = pages.filter(p => p.use), total = on.reduce((n, p) => n + p.n, 0);
       el.innerHTML = `<div class="ds-head"><button type="button" class="icon-btn" data-ds="cancel" aria-label="إغلاق"><i class="fas fa-times"></i></button><h3>${initial ? 'تعديل المستند بالسكانر' : ocr ? 'قراءة النصوص' : device ? 'السكانر' : 'إضافة مستند'}</h3></div>
         <div class="ds-main">
-          <div class="ds-add"><button type="button" class="btn btn-primary" data-ds="camera"><i class="fas fa-camera"></i> ${pages.length ? 'تصوير صفحة أخرى' : 'تصوير بالكاميرا'}</button><label class="btn btn-outline"><i class="fas fa-folder-open"></i> صور أو PDF<input type="file" class="visually-hidden" data-ds-file accept="image/*,application/pdf" multiple></label></div>
+          <div class="ds-add">${phone() ? `<label class="btn btn-primary ds-native"><i class="fas fa-camera"></i> ${pages.length ? 'تصوير صفحة أخرى' : 'تصوير بالكاميرا'}<input type="file" class="visually-hidden" data-ds-file data-ds-cam accept="image/*" capture="environment"></label>` : `<button type="button" class="btn btn-primary" data-ds="camera"><i class="fas fa-camera"></i> ${pages.length ? 'تصوير صفحة أخرى' : 'تصوير بالكاميرا'}</button>`}<label class="btn btn-outline"><i class="fas fa-folder-open"></i> صور أو PDF<input type="file" class="visually-hidden" data-ds-file accept="image/*,application/pdf" multiple></label>${phone() ? '<button type="button" class="link-btn ds-live" data-ds="camera">تصوير سريع لصفحات كثيرة (جودة أقل)</button>' : ''}</div>
           ${pages.length ? `<p class="muted-note">${on.length} من ${pages.length} ملف ضمن المستند، ${total} صفحة. ألغِ العلامة لاستبعاد أي ملف.</p><div class="ds-list">${pages.map((p, i) => `<div class="ds-row ${p.use ? '' : 'off'}"><input type="checkbox" data-ds-use="${i}" ${p.use ? 'checked' : ''} aria-label="ضمن المستند: ${esc(p.name)}"><button type="button" class="ds-thumb" data-ds="edit" data-i="${i}" ${p.thumb ? '' : 'disabled'} aria-label="تعديل ${esc(p.name)}">${p.thumb ? `<img src="${p.thumb}" alt="">` : '<i class="fas fa-file-pdf"></i>'}</button><div class="ds-info"><b>${esc(p.name)}</b><small>${p.mime === 'application/pdf' ? `PDF • ${p.n} صفحة` : (FILTERS.find(f => f[0] === p.mode) || [])[1]}</small></div><div class="ds-acts">${p.thumb ? `<button type="button" class="icon-btn mini" data-ds="edit" data-i="${i}" title="قص وفلاتر" aria-label="قص وفلاتر"><i class="fas fa-crop-simple"></i></button>` : p.bytes ? `<button type="button" class="icon-btn mini" data-ds="split" data-i="${i}" title="تعديل الصفحات بالسكانر" aria-label="تعديل الصفحات بالسكانر"><i class="fas fa-crop-simple"></i></button>` : ''}<button type="button" class="icon-btn mini" data-ds="up" data-i="${i}" ${i ? '' : 'disabled'} title="لأعلى" aria-label="لأعلى"><i class="fas fa-arrow-up"></i></button><button type="button" class="icon-btn mini" data-ds="down" data-i="${i}" ${i < pages.length - 1 ? '' : 'disabled'} title="لأسفل" aria-label="لأسفل"><i class="fas fa-arrow-down"></i></button><button type="button" class="icon-btn mini" data-ds="del" data-i="${i}" title="حذف" aria-label="حذف" style="color:var(--danger)"><i class="fas fa-trash"></i></button></div></div>`).join('')}</div>` : '<div class="fin-empty"><i class="fas fa-file-lines"></i><p>صوّر الورقة بالكاميرا، أو اختر صوراً وملفات PDF. يمكنك إضافة أكثر من صفحة ودمجها.</p></div>'}
         </div>
         ${pages.length ? `<div class="ds-foot"><label ${ocr ? 'hidden' : ''}>اسم المستند<input class="input-field" data-ds-name value="${esc(file)}" maxlength="90"></label>${on.length > 1 && !ocr ? `<label class="inline-check"><input type="checkbox" data-ds-merge ${merge ? 'checked' : ''}> دمج الكل في ملف PDF واحد</label>` : ''}${ocr ? `<label class="inline-check"><input type="checkbox" data-ds-eng ${english ? 'checked' : ''}> في الورقة كلام إنجليزي</label>` : `<div class="ds-size"><label for="ds-limit">أقصى حجم للملف</label><input id="ds-limit" class="input-field" data-ds-limit inputmode="decimal" placeholder="بدون" value="${esc(limit)}"><select class="input-field" data-ds-unit aria-label="وحدة الحجم"><option value="kb" ${unit === 'kb' ? 'selected' : ''}>كيلوبايت</option><option value="mb" ${unit === 'mb' ? 'selected' : ''}>ميجابايت</option></select></div>`}<div class="btn-row">${ocr ? '' : `<button type="button" class="btn btn-success" data-ds="save" ${on.length ? '' : 'disabled'}><i class="fas fa-check"></i> ${device ? 'حفظ PDF' : 'تم'} (${total} صفحة)</button>`}${ocr || device ? `<button type="button" class="btn ${ocr ? 'btn-success' : 'btn-outline'}" data-ds="ocr" ${on.length ? '' : 'disabled'}><i class="fas fa-font"></i> قراءة النص</button>` : ''}</div></div>` : ''}`;
-      if (!pages.length) $('[data-ds="camera"]').focus();
+      if (!pages.length) ($('.ds-native input') || $('[data-ds="camera"]')).focus();
     }
 
     /* ---------------- الكاميرا ---------------- */
@@ -132,7 +135,12 @@ export function scanDocuments({ toast = () => {}, name = '', start = '', initial
         timer = setTimeout(look, 140);
       };
       // صورة الكاميرا الكاملة أوضح كثيراً من لقطة الفيديو
-      const grab = async () => { if (photo) { try { const b = await Promise.race([photo.takePhoto(), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 4000))]); if (b && b.size > 20000) return b; } catch (e) { /* لقطة الفيديو */ } } return blobOf(frame(4000), 0.95); };
+      let best = null; if (photo && photo.getPhotoCapabilities) photo.getPhotoCapabilities().then(c => { best = c.imageWidth && c.imageWidth.max ? { imageWidth: c.imageWidth.max, imageHeight: c.imageHeight.max } : null; }).catch(() => {});
+      const crisp = (c) => { const s = frame(640), d = s.getContext('2d').getImageData(0, 0, s.width, s.height).data; let e = 0; for (let i = 4; i < d.length - 4; i += 12) e += Math.abs(2 * d[i + 1] - d[i - 3] - d[i + 5]); return [c, e]; };
+      const grab = async () => {
+        if (photo) for (const o of best ? [best, undefined] : [undefined]) { try { const b = await Promise.race([photo.takePhoto(o), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 9000))]); if (b && b.size > 20000) return b; } catch (e) { /* المحاولة التالية */ } }
+        let top = null; for (let i = 0; i < 5; i++) { const x = crisp(frame(4000)); if (!top || x[1] > top[1]) top = x; await new Promise(r => setTimeout(r, 70)); } return blobOf(top[0], 0.96);
+      };
       const shoot = async () => {
         if (busy || !v.videoWidth) return; busy = true;
         cam.classList.add('flash'); setTimeout(() => cam.classList.remove('flash'), 160); if (navigator.vibrate) navigator.vibrate(25);
@@ -187,11 +195,11 @@ export function scanDocuments({ toast = () => {}, name = '', start = '', initial
         const title = (file || 'مستند').trim().replace(/[\\/:*?"<>|]/g, '-') || 'مستند', max = limit ? parseSize(limit, unit) : 0, out = []; if (limit && !max) throw new Error('اكتب الحجم رقماً، مثل 300');
         const groups = merge || on.length === 1 ? [on] : on.map(p => [p]), build = (parts, name) => parts.length === 1 && parts[0].mime === 'application/pdf' ? parts[0].bytes : mergePdf(parts, name);
         for (const [gi, g] of groups.entries()) {
-          const name = groups.length > 1 ? `${title} ${gi + 1}` : title, n = g.reduce((a, p) => a + p.n, 0), natural = async () => { const parts = []; for (const p of g) { if (p.bytes) { parts.push({ mime: p.mime, bytes: p.bytes }); continue; } const c = await renderPage(p, 2400); let b = await blobOf(c, 0.82); if (b.size > 1.3e6) b = await blobOf(c, 0.66); parts.push({ mime: 'image/jpeg', bytes: new Uint8Array(await b.arrayBuffer()) }); } return build(parts, name); };
+          const name = groups.length > 1 ? `${title} ${gi + 1}` : title, n = g.reduce((a, p) => a + p.n, 0), natural = async () => { const parts = []; for (const p of g) { if (p.bytes) { parts.push({ mime: p.mime, bytes: p.bytes }); continue; } const c = await renderPage(p, 3000); let b = await blobOf(c, 0.86); if (b.size > 2.2e6) b = await blobOf(c, 0.74); parts.push({ mime: 'image/jpeg', bytes: new Uint8Array(await b.arrayBuffer()) }); } return build(parts, name); };
           let bytes = await natural();
           if (max && bytes.length > max) {
             await wait(false); await wait(true, 'جارٍ ضغط الملف...'); const canvases = [];
-            for (const p of g) { if (p.bytes) for (const b of await renderPdf(p.bytes, { maxSide: 2200 })) canvases.push(toCanvas(await pixels(b, 2200))); else canvases.push(await renderPage(p, 2200)); }
+            for (const p of g) { if (p.bytes) for (const b of await renderPdf(p.bytes, { maxSide: 2200 })) canvases.push(toCanvas(await pixels(b, 2200))); else canvases.push(await renderPage(p, 2800)); }
             bytes = await mergePdf((await fitPages(canvases, max - 1400 - canvases.length * 700)).map(b => ({ mime: 'image/jpeg', bytes: b })), name);
           }
           out.push({ name: `${name}.pdf`, mime: 'application/pdf', bytes, pages: n });
@@ -239,7 +247,7 @@ export function scanDocuments({ toast = () => {}, name = '', start = '', initial
       if (k === 'cancel') leave(); else if (k === 'camera') camera(); else if (k === 'edit') edit(pages[i]).catch(x => { wait(false); toast(x.message, 'error'); list(); }); else if (k === 'save') save();
       else if (k === 'del') { pages.splice(i, 1); list(); } else if (k === 'up' || k === 'down') { const j = i + (k === 'up' ? -1 : 1); [pages[i], pages[j]] = [pages[j], pages[i]]; list(); }
     });
-    el.addEventListener('change', (e) => { const t = e.target; if ('dsFile' in t.dataset) addFiles([...t.files]); else if (t.dataset.dsUse !== undefined) { pages[+t.dataset.dsUse].use = t.checked; list(); } else if ('dsMerge' in t.dataset) merge = t.checked; else if ('dsUnit' in t.dataset) unit = t.value; else if ('dsEng' in t.dataset) english = t.checked; });
+    el.addEventListener('change', (e) => { const t = e.target; if ('dsFile' in t.dataset) addFiles([...t.files], 'dsCam' in t.dataset); else if (t.dataset.dsUse !== undefined) { pages[+t.dataset.dsUse].use = t.checked; list(); } else if ('dsMerge' in t.dataset) merge = t.checked; else if ('dsUnit' in t.dataset) unit = t.value; else if ('dsEng' in t.dataset) english = t.checked; });
     el.addEventListener('input', (e) => { if ('dsName' in e.target.dataset) file = e.target.value; else if ('dsLimit' in e.target.dataset) limit = e.target.value; });
     list();
     if (initial) (async () => {
@@ -247,7 +255,7 @@ export function scanDocuments({ toast = () => {}, name = '', start = '', initial
       try { for (const f of initial) { if (f.mime === 'application/pdf') { pages.push(...await unpack(f.bytes, f.name)); } else await addImage(new Blob([f.bytes], { type: f.mime }), f.name); } } catch (e) { await wait(false); toast(e.message, 'error'); return finish(null); }
       await wait(false); list(); if (pages.length === 1 && pages[0].thumb) edit(pages[0]).catch(e => toast(e.message, 'error'));
     })();
-    else if (start === 'camera') camera();
-    else if (start === 'files') { const f = $('[data-ds-file]'); if (f) f.click(); }
+    else if (start === 'camera') { const f = $('[data-ds-cam]'); if (f) f.click(); else camera(); }
+    else if (start === 'files') { const f = $('[data-ds-file]:not([data-ds-cam])'); if (f) f.click(); }
   });
 }

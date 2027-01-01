@@ -1816,7 +1816,7 @@ function exportTable(fileName, title, headers, rows, subtitle = '') {
 const periodText = () => `من ${$('report-start-date').value} إلى ${$('report-end-date').value}`;
 
 /** أزرار السكانر في الرئيسية: الملفات تبقى على هاتف صاحبها */
-function scanMenu(open = $('scan-menu').hidden) { $('scan-menu').hidden = !open; $('hx-scan').setAttribute('aria-expanded', open); if (open) $('scan-menu').querySelector('button').focus({ preventScroll: true }); }
+function scanMenu(open = $('scan-menu').hidden) { if (open) import('./docscan.js').catch(() => {}); $('scan-menu').hidden = !open; $('hx-scan').setAttribute('aria-expanded', open); if (open) $('scan-menu').querySelector('button').focus({ preventScroll: true }); }
 function exportStudents() {
   exportTable(`الطلاب_${stamp()}`, 'حضور الطلاب', ['الكود', 'الاسم', 'الفترة', 'أيام الحضور', 'الحصص', 'المستوى', 'البرامج'],
     visibleStudents.map(s => [String(s.id), s.name, s.shift, s.days || 0, s.lectures || 0, s.newLevel || s.currentLevel || '', [...new Set(s.programs || [])].join(' - ')]), periodText());

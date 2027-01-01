@@ -238,3 +238,5 @@ body.xp-open { overflow: hidden; }
 .ds-size { display: flex; align-items: center; gap: 8px; } .ds-size label { flex: 1; font-size: 13.5px; font-weight: 700; } .ds-size .input-field { width: 96px; margin: 0; } .ds-size select.input-field { width: 118px; }
 .ds-side { display: flex; gap: 7px; } .ds-bar .ds-side button { padding: 12px 13px; font-size: 14px; }
 .ds-text { display: flex; flex-direction: column; } #ds-out { flex: 1; min-height: 45vh; line-height: 2; font-size: 16.5px; resize: none; } .ds-foot .btn-row { margin: 0; } .ds-foot label[hidden] { display: none; }
+
+.ds-add .ds-live { grid-column: 1 / -1; justify-self: center; min-height: 36px; font-size: 13px; } .ds-native:focus-within { outline: 3px solid var(--primary-ring); outline-offset: 2px; }
