@@ -174,7 +174,7 @@ export function budgetPlan(D, budget) {
   return {
     fileName: `الميزانية التقديرية - ${pname} - ${budget.year}`, title: `الميزانية التقديرية ${budget.year}`, subtitle: proj(pname), name: 'الميزانية',
     kpis: [{ label: 'إجمالي البنود', v: t.subtotal, f: X => X.total('amount') }, { label: adminLabel(t.adminPct), v: t.admin, f: X => X.foot('admin', 'amount') }, { label: 'إجمالي الميزانية', v: t.due, f: X => X.foot('due', 'amount') }],
-    meta: [['المشروع', pname], ['الممول', budget.funderId && budget.funderId !== 'all' ? n.funder(budget.funderId) : ''], ['الحالة', budget.status === 'approved' ? 'معتمدة' : 'مسودة']],
+    meta: [['المشروع', pname], ['الممول', budget.funderId && budget.funderId !== 'all' ? n.funder(budget.funderId) : '']],
     tables: [{ id: 'main', columns: [{ key: 'desc', label: 'البيان', width: 40 }, { key: 'item', label: 'البند', width: 22 }, { key: 'qty', label: 'العدد', type: 'int', width: 10 }, { key: 'price', label: 'السعر', type: 'money', width: 14 }, { key: 'amount', label: 'المبلغ', type: 'money', total: true, width: 17, f: X => `ROUND(${X.c('qty')}*${X.c('price')},2)` }],
       sections: (budget.sections || []).filter(s => (s.rows || []).length).map(s => ({ title: s.title, rows: s.rows.map(r => ({ desc: r.description || n.item(r.itemId), item: n.item(r.itemId), qty: +r.qty || 0, price: +r.price || 0, amount: L.budgetRowAmount(r) })) })), totalLabel: 'إجمالي البنود',
       footer: [{ id: 'admin', label: adminLabel(t.adminPct), cells: { amount: { v: t.admin, f: X => `ROUND(${X.total('amount')}*${+t.adminPct || 0}/100,2)` } } }, { id: 'due', label: 'إجمالي الميزانية', strong: true, cells: { amount: { v: t.due, f: X => `${X.total('amount')}+${X.foot('admin', 'amount')}` } } }] }],
@@ -307,7 +307,7 @@ export function payrollModel(D, payroll) {
   return {
     fileName: `كشف المرتبات - ${monthLabel(payroll.month)}`, title: `كشف مرتبات شهر ${monthLabel(payroll.month)}`, subtitle: { approved: 'معتمد', paid: 'تم الصرف' }[payroll.status] || 'معاينة قبل الاعتماد', name: 'المرتبات', portrait: false,
     kpis: [{ label: 'عدد الموظفين', v: rows.length, type: 'int' }, { label: 'إجمالي المستحقات', v: round2(t.gross), f: X => `${X.total('base')}+${X.total('extra')}` }, { label: 'صافي المنصرف', v: sum(rows, r => r.net), f: X => X.total('net') }],
-    tables: [{ id: 'main', columns: [N, { key: 'name', label: 'الموظف', width: 26 }, { key: 'job', label: 'الوظيفة', width: 16 }, { key: 'trips', label: 'المرات', type: 'int', width: 8 }, M('base', 'الأساسي'), M('extra', 'بدلات ومكافآت'), M('absence', 'غياب'), M('ins', 'تأمينات'), M('tax', 'ضرائب'), M('advance', 'سلف'), M('penalty', 'جزاءات'), M('net', 'الصافي', { strong: true, width: 15, f: NET }), { key: 'sign', label: 'التوقيع', width: 18 }], rows }],
+    tables: [{ id: 'main', columns: [N, { key: 'name', label: 'الموظف', width: 26 }, { key: 'job', label: 'الوظيفة', width: 16 }, M('base', 'الأساسي'), M('extra', 'بدلات ومكافآت'), M('absence', 'غياب'), M('ins', 'تأمينات'), M('tax', 'ضرائب'), M('advance', 'سلف'), M('penalty', 'جزاءات'), M('net', 'الصافي', { strong: true, width: 15, f: NET }), { key: 'sign', label: 'التوقيع', width: 18 }], rows }],
     words: `صافي المنصرف: ${F.amountInWords(sum(rows, r => r.net))}`, signatures: signs(D.settings)
   };
 }
@@ -331,7 +331,7 @@ export function employeeMonths(D, f = {}) {
   const e = (D.employees || []).find(x => x._id === f.employeeId) || {};
   const rows = (D.payrolls || []).filter(p => monthIn(p.month, f)).sort((a, b) => a.month.localeCompare(b.month)).flatMap(p => p.lines.filter(l => l.employeeId === f.employeeId).map(l => Object.assign(payLine(l), { month: monthLabel(p.month) })));
   return { fileName: `كشف موظف - ${e.name || ''} - ${rangeText(f)}`, title: `كشف مرتبات ${e.name || ''}`, subtitle: rangeText(f), name: 'كشف موظف', portrait: false, meta: [['الوظيفة', e.jobTitle], ['الرقم التأميني', e.insuranceNumber], ['مؤمن عليه', e.insured || +e.insurance ? 'نعم' : 'لا']], kpis: [{ label: 'صافي ما استلمه', v: sum(rows, r => r.net), f: X => X.total('net') }, { label: 'الضرائب', v: sum(rows, r => r.tax), f: X => X.total('tax') }, { label: 'التأمينات', v: sum(rows, r => r.ins), f: X => X.total('ins') }],
-    tables: [{ id: 'main', columns: [{ key: 'month', label: 'الشهر', width: 16 }, { key: 'trips', label: 'المرات', type: 'int' }, M('base', 'الأساسي'), M('extra', 'بدلات ومكافآت'), M('absence', 'غياب'), M('ins', 'تأمينات'), M('tax', 'ضرائب'), M('advance', 'سلف'), M('penalty', 'جزاءات'), M('net', 'الصافي', { strong: true, f: NET })], rows }] };
+    tables: [{ id: 'main', columns: [{ key: 'month', label: 'الشهر', width: 16 }, M('base', 'الأساسي'), M('extra', 'بدلات ومكافآت'), M('absence', 'غياب'), M('ins', 'تأمينات'), M('tax', 'ضرائب'), M('advance', 'سلف'), M('penalty', 'جزاءات'), M('net', 'الصافي', { strong: true, f: NET })], rows }] };
 }
 
 export function taxInsurance(D, f = {}) {

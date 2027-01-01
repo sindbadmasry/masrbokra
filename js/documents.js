@@ -17,7 +17,7 @@ import {
   doclineHTML, themeVars, fileNameOf, dayDate, shortDate, figureOf, footerLines, footerTextOf, thumbSVG, isBlankRow, ORG
 } from './doctemplates.js';
 import { buildDocx, buildXlsx } from './ooxml.js';
-import { deliverXlsx } from './xlsxpreview.js';
+import { deliverXlsx, deliverDocx } from './xlsxpreview.js';
 import { lessonSections, aggregatePerformance, issuesOverall, rankedText } from './perflogic.js';
 import { count } from './reportlogic.js';
 import { editorsText } from './sharedlogic.js';
@@ -419,6 +419,7 @@ function docCard(r) {
         ${iconBtn('dc-word', 'fa-file-word', 'تصدير Word', r._id, 'word')}
         ${iconBtn('dc-excel', 'fa-file-excel', 'تصدير Excel', r._id, 'excel')}
         ${iconBtn('dc-excel', 'fa-eye', 'معاينة Excel', r._id, '').replace('data-action', 'data-preview data-action')}
+        ${iconBtn('dc-word', 'fa-paper-plane', 'إرسال', r._id, '').replace('data-action', 'data-send data-action')}
         <details class="dc-more dc-card-more">
           <summary class="dc-iconbtn" title="المزيد" aria-label="المزيد"><i class="fas fa-ellipsis-vertical"></i></summary>
           <div class="dc-menu">
@@ -546,6 +547,7 @@ function barHTML(t, d) {
       <button class="dc-btn word" data-action="dc-word" title="تصدير إلى Word"><i class="fas fa-file-word"></i><span>Word</span></button>
       <button class="dc-btn excel" data-action="dc-excel" title="تصدير إلى Excel"><i class="fas fa-file-excel"></i><span>Excel</span></button>
       <button class="dc-btn" data-action="dc-excel" data-preview title="معاينة ملف Excel"><i class="fas fa-eye"></i><span>معاينة Excel</span></button>
+      <button class="dc-btn" data-action="dc-word" data-send title="إرسال المستند"><i class="fas fa-paper-plane"></i><span>إرسال</span></button>
       <details class="dc-more" ${UI.shared ? 'hidden' : ''}>
         <summary class="dc-ib" title="المزيد" aria-label="المزيد"><i class="fas fa-ellipsis-vertical"></i></summary>
         <div class="dc-menu">
@@ -1538,7 +1540,8 @@ function download(bytes, name, mime) {
 
 async function exportWord(d) {
   const bytes = buildDocx(documentModel(d, api.settings()), { logo: await getLogo() });
-  download(bytes, fileNameOf(d) + '.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  const name = fileNameOf(d) + '.docx';
+  return deliverDocx(bytes, name, () => download(bytes, name, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'), [{ label: 'Excel', name: fileNameOf(d) + '.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', make: async () => buildXlsx(documentModel(d, api.settings()), { logo: await getLogo() }) }]);
 }
 async function exportExcel(d) {
   const bytes = buildXlsx(documentModel(d, api.settings()), { logo: await getLogo() });
@@ -1902,7 +1905,7 @@ const ACTIONS = {
   'dc-redo': () => redo(),
   'dc-save': async () => { UI.dirty = true; await save(); if (!UI.dirty) api.toast(UI.local ? 'حُفظ على الجهاز وسيُرفع عند توفر الإنترنت' : 'تم الحفظ', UI.local ? 'warning' : 'success'); },
   'dc-print': (el) => { const d = docFor(el); if (d) printDocument(d); },
-  'dc-word': async (el) => { const d = docFor(el); if (d) { await exportWord(d); api.toast('تم تنزيل ملف Word', 'success'); } },
+  'dc-word': async (el) => { const d = docFor(el); if (d && await exportWord(d)) { api.toast('تم تنزيل ملف Word', 'success'); } },
   'dc-excel': async (el) => { const d = docFor(el); if (d) { await exportExcel(d); api.toast('تم تنزيل ملف Excel', 'success'); } },
   'dc-duplicate': (el) => {
     const src = docFor(el);

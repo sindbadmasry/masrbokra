@@ -298,8 +298,8 @@ export function createUI(core) {
     const signatures = S.settings.excelSignatures !== false, sheets = sheetsOf(m).map(s => signatures ? s : Object.assign({}, s, { signatures: [] }));
     return { name: `${m.fileName.replace(/[\\/:*?"<>|]/g, '-')}.xlsx`, mime: XLSX, bytes: buildWorkbook({ title: m.title, sheets, footer: footerTextOf(S.settings), theme: S.settings.excelTheme || 'navy' }, { logo: S.settings.excelLogo === false ? null : await getLogo() }) };
   };
-  ui.excel = async (m) => {
-    try { const f = await ui.excelFile(m); deliverXlsx(f.bytes, f.name, () => ui.download(f.bytes, f.name)); } catch (e) { core.ctx.toast('تعذر إنشاء الملف: ' + e.message, 'error'); }
+  ui.excel = async (m, mail = null) => {
+    try { const f = await ui.excelFile(m); deliverXlsx(f.bytes, f.name, () => ui.download(f.bytes, f.name), mail); } catch (e) { core.ctx.toast('تعذر إنشاء الملف: ' + e.message, 'error'); }
   };
 
   /* ---------------- فلتر الفترة ---------------- */

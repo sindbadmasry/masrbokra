@@ -36,6 +36,11 @@ test('تسوية الممول: النسبة بجوار البند وداخل ا�
   assert.ok(text(buildWorkbook({ sheets: [cheques] })).includes('>001234<'));
 });
 
+test('الميزانية بلا حالة، وكشف المرتب بلا عمود المرات', () => {
+  const m = allModels(), has = (x, w) => text(buildWorkbook({ sheets: M.sheetsOf(x) })).includes(`>${w}<`);
+  assert.ok(!has(m.budget, 'الحالة')); assert.ok(!has(m.payroll, 'المرات') && !has(m.employee, 'المرات')); assert.ok(has(m.trips, 'المرات'));
+});
+
 test('المطالبات: كل مبلغ في حالته، والمرفوض خارج الإجماليات', () => {
   const { claims } = allModels();
   assert.deepEqual(claims.kpis.map(k => k.v), [4, 350, 480.5, 220]);

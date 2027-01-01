@@ -7,14 +7,14 @@ import * as L from './ledger.js';
 import * as M from './models.js';
 import * as DB from '../data.js';
 import { toBase64, fromBase64, mergePdf, sheetsToPdf } from '../docpdf.js';
-import { renderXlsx } from '../xlsxpreview.js';
+import { renderXlsx, PAGE_CSS } from '../xlsxpreview.js';
+import { setMailer } from '../sendfile.js';
 
 const MAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 export const validCloudUrl = (u) => /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/.test(String(u || '').trim());
 const mb = (n) => `${(n / 1048576).toLocaleString('en-US', { maximumFractionDigits: 1 })} ميجا`;
 /** حد مرفقات جيميل 25 ميجا بعد الترميز */
 const MAX_MAIL = 17 * 1048576;
-const PAGE_CSS = '.xp-page{position:relative;background:#fff;color:#000;padding:24px;font-family:Arial,sans-serif;box-sizing:border-box}.xp-page *{box-sizing:border-box}.xp-page table{table-layout:fixed;border-collapse:collapse}.xp-page td{padding:1px 5px;line-height:1.35;overflow-wrap:anywhere;white-space:pre-line}.xp-page td.dots{white-space:nowrap;overflow:hidden}.xp-page a{color:#0563C1}.xp-logo{position:absolute;top:24px;left:40px;height:66px}';
 
 export function initCloud(core) {
   const { S, UI, ui, esc, money, today, btn, mini, run, openForm, afterSave, ctx } = core;
@@ -101,7 +101,7 @@ export function initCloud(core) {
           { id: 'who', type: 'custom', wide: true, label: 'إرسال إلى', html: () => `<div class="ml-people">${people.map(p => { const on = p._id === (pick || partyId); return `<div class="ml-row"><span><b>${esc(p.name)}</b>${p.contactName ? ` — ${esc(p.contactName)}` : ''}<small dir="ltr">${esc(p.email)}</small></span><label><input type="checkbox" data-to="${esc(p.email)}" ${on ? 'checked' : ''}> إلى</label><label><input type="checkbox" data-cc="${esc(p.email)}"> نسخة</label></div>`; }).join('') || '<p class="muted-note">لا توجد إيميلات محفوظة. أضف أول إيميل.</p>'}</div><button type="button" class="btn btn-outline btn-sm" id="ml-new"><i class="fas fa-plus"></i> إيميل جديد</button>`,
             mount: () => document.getElementById('ml-new').addEventListener('click', () => contactForm(null, open)), read: () => ({ to: [...document.querySelectorAll('[data-to]:checked')].map(x => x.dataset.to), cc: [...document.querySelectorAll('[data-cc]:checked')].map(x => x.dataset.cc) }) },
           { id: 'subject', label: 'الموضوع', type: 'text', value: subject, required: true, wide: true }, { id: 'body', label: 'نص الرسالة', type: 'textarea', rows: 7, value: body, required: true },
-          { id: 'att', type: 'custom', wide: true, label: 'المرفقات (ألغِ العلامة لاستبعاد أي ملف)', html: () => `<div class="ml-files">${files.map((f, i) => `<label class="inline-check"><input type="checkbox" data-file="${i}" checked> <span>${esc(f.name)} <small>${mb(f.bytes.length)}</small></span></label>`).join('')}${docs.length ? `${docs.length > 1 ? '<label class="inline-check ml-merge"><input type="checkbox" id="ml-merge" checked> <b>دمج المستندات المختارة في ملف PDF واحد</b></label>' : ''}${docs.map((d, i) => `<label class="inline-check doc"><input type="checkbox" data-doc="${i}" checked> <span>${esc(d.name)} <small>${esc([d.item, ctx.fmtDate(d.date), `${d.pages} صفحة`].filter(Boolean).join(' • '))}</small></span></label>`).join('')}` : '<p class="muted-note">لا توجد مستندات مرفقة بمصروفات هذه الفترة.</p>'}</div>`,
+          { id: 'att', type: 'custom', wide: true, label: 'المرفقات (ألغِ العلامة لاستبعاد أي ملف)', html: () => `<div class="ml-files">${files.map((f, i) => `<label class="inline-check"><input type="checkbox" data-file="${i}" checked> <span>${esc(f.name)} <small>${mb(f.bytes.length)}</small></span></label>`).join('')}${docs.length ? `${docs.length > 1 ? '<label class="inline-check ml-merge"><input type="checkbox" id="ml-merge" checked> <b>دمج المستندات المختارة في ملف PDF واحد</b></label>' : ''}${docs.map((d, i) => `<label class="inline-check doc"><input type="checkbox" data-doc="${i}" checked> <span>${esc(d.name)} <small>${esc([d.item, ctx.fmtDate(d.date), `${d.pages} صفحة`].filter(Boolean).join(' • '))}</small></span></label>`).join('')}` : ''}</div>`,
             read: () => ({ files: [...document.querySelectorAll('[data-file]:checked')].map(x => files[+x.dataset.file]), docs: [...document.querySelectorAll('[data-doc]:checked')].map(x => docs[+x.dataset.doc]), merge: !!(document.getElementById('ml-merge') || {}).checked }) }
         ],
         onSubmit: async (v) => {
@@ -127,6 +127,9 @@ export function initCloud(core) {
   };
   /** Excel، ومعه PDF لمن لا يفتح Excel */
   core.mailFiles = async (m, extra = []) => { const x = await ui.excelFile(m), pdf = await sheetsToPdf((await renderXlsx(x.bytes)).slice(0, 1), PAGE_CSS, m.title); return [...extra, x, pdf && { name: x.name.replace(/\.xlsx$/, '.pdf'), mime: 'application/pdf', bytes: pdf }]; };
+
+  // أي تقرير أو شيت في البرنامج كله
+  setMailer({ can: () => core.isFinance(), send: ({ name, files }) => core.sendMail({ title: 'إرسال بالإيميل', subject: name, files, body: `السادة / ...\nتحية طيبة وبعد،،\n\nمرفق لسيادتكم: ${name}.\n\nوتفضلوا بقبول فائق الاحترام والتقدير،،\nجمعية مصر بكرة للتنمية` }) });
 
   const actions = {
     'cloud-copy': async () => { try { const t = await (await fetch('cloud/Code.gs', { cache: 'no-store' })).text(); if (!/function doPost/.test(t)) throw new Error('تعذر تحميل السكربت'); await navigator.clipboard.writeText(t); ctx.toast('تم نسخ السكربت. الصقه في صفحة Google', 'success'); } catch (e) { fail(e); } },

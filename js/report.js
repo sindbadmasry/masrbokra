@@ -8,7 +8,7 @@ import { buildDashboard, isCadre } from './logic.js';
 import * as R from './reportlogic.js';
 import { rankedText, sortChoices, isActivity, normText } from './perflogic.js';
 import { buildDocx, buildXlsx } from './ooxml.js';
-import { deliverXlsx } from './xlsxpreview.js';
+import { deliverXlsx, deliverDocx } from './xlsxpreview.js';
 import { ORG, footerTextOf, letterheadHTML } from './doctemplates.js';
 import { financeSnapshot, officeSettings, moneyText, canSeeFinance, openForm } from './office.js';
 import { documentById } from './documents.js';
@@ -1587,8 +1587,8 @@ async function exportWord() {
     stopEditing();
     const model = await reportModel();
     const bytes = buildDocx(model, { logo: await getLogo() });
-    download(bytes, fileBase() + '.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-    ctx.toast('تم تنزيل التقرير بصيغة Word', 'success');
+    const name = fileBase() + '.docx', xl = state.loaded && state.loaded.excelJson ? JSON.parse(state.loaded.excelJson) : state.A ? excelModel() : null;
+    if (deliverDocx(bytes, name, () => download(bytes, name, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'), xl ? [{ label: 'Excel', name: fileBase() + ' - بيانات.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', make: async () => buildXlsx(xl, { logo: await getLogo() }) }] : [])) ctx.toast('تم تنزيل التقرير بصيغة Word', 'success');
   } catch (e) {
     console.error(e);
     ctx.toast('تعذر إنشاء ملف Word', 'error');

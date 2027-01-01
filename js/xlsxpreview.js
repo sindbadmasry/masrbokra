@@ -3,6 +3,12 @@
    أي زر تصدير + data-preview يعرض نفس الملف بدل تنزيله، فلا يختلف ما يُعاين عما يُنزَّل
    ========================================================= */
 import { unzip, unxml } from './finance/importer.js';
+import { sendCard } from './sendfile.js';
+import { sheetsToPdf } from './docpdf.js';
+
+/** شكل الورقة عند تحويلها إلى PDF */
+export const PAGE_CSS = '.xp-page{position:relative;background:#fff;color:#000;padding:24px;font-family:Arial,sans-serif;box-sizing:border-box}.xp-page *{box-sizing:border-box}.xp-page table{table-layout:fixed;border-collapse:collapse}.xp-page td{padding:1px 5px;line-height:1.35;overflow-wrap:anywhere;white-space:pre-line}.xp-page td.dots{white-space:nowrap;overflow:hidden}.xp-page a{color:#0563C1}.xp-logo{position:absolute;top:24px;left:40px;height:66px}';
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const MAX_ROWS = 400;
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -69,29 +75,36 @@ export async function renderXlsx(bytes) {
 }
 
 /* ---------------- الواجهة ---------------- */
-let wanted = false, back = null;
+let wanted = '', back = null;
 if (typeof document !== 'undefined') {
   // آخر زر ضُغط هو الذي يحدد: معاينة أم تنزيل
-  document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-action]'); if (b) wanted = 'preview' in b.dataset; }, true);
+  document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-action]'); if (b) wanted = 'preview' in b.dataset ? 'preview' : 'send' in b.dataset ? 'send' : ''; }, true);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.querySelector('.xp')) { e.stopImmediatePropagation(); close(); } }, true);
 }
 function close() { const x = document.querySelector('.xp'); if (x) x.remove(); document.body.classList.remove('xp-open'); if (back && back.isConnected) back.focus({ preventScroll: true }); }
 
-/** يُستدعى مكان التنزيل. يعيد true لو نُزّل الملف، وfalse لو عُرض للمعاينة */
-export function deliverXlsx(bytes, name, download) {
-  if (!wanted) { download(); return true; }
-  wanted = false; show(bytes, name, download); return false;
+const pdfOf = (bytes, name) => ({ label: 'PDF', name: name.replace(/\.xlsx$/, '.pdf'), mime: 'application/pdf', make: async () => sheetsToPdf(await renderXlsx(bytes), PAGE_CSS, name.replace(/\.xlsx$/, '')) });
+const send = (bytes, name, mail) => sendCard({ formats: [{ label: 'Excel', name, mime: XLSX, bytes }, pdfOf(bytes, name)], mail });
+/** يُستدعى مكان التنزيل. يعيد true لو نُزّل الملف، وfalse لو عُرض للمعاينة أو الإرسال. mail: إرسال خاص بهذا الملف */
+export function deliverXlsx(bytes, name, download, mail = null) {
+  const w = wanted; wanted = ''; if (!w) { download(); return true; }
+  if (w === 'send') send(bytes, name, mail); else show(bytes, name, download, mail); return false;
+}
+/** ملف Word، ومعه صيغ أخرى لنفس المستند عند الإرسال: others [{ label, name, mime, make }] */
+export function deliverDocx(bytes, name, download, others = []) {
+  const w = wanted; wanted = ''; if (w !== 'send') { download(); return true; }
+  sendCard({ formats: [{ label: 'Word', name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes }, ...others] }); return false;
 }
 
-async function show(bytes, name, download) {
+async function show(bytes, name, download, mail) {
   const sheets = await renderXlsx(bytes);
   close(); back = document.activeElement;
   const el = document.createElement('div'); el.className = 'xp'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'معاينة ملف Excel');
-  el.innerHTML = `<div class="xp-head"><div class="xp-name"><b>معاينة</b><span>${esc(name.replace(/\.xlsx$/, ''))}</span></div><div class="xp-tools"><button type="button" class="icon-btn" data-xp="out" aria-label="تصغير"><i class="fas fa-magnifying-glass-minus"></i></button><button type="button" class="icon-btn" data-xp="in" aria-label="تكبير"><i class="fas fa-magnifying-glass-plus"></i></button><button type="button" class="btn btn-success btn-sm" data-xp="save"><i class="fas fa-download"></i> تنزيل Excel</button><button type="button" class="icon-btn" data-xp="close" aria-label="إغلاق"><i class="fas fa-times"></i></button></div></div><div class="xp-body" tabindex="0"><div class="xp-page" dir="rtl"></div></div>${sheets.length > 1 ? `<div class="xp-tabs" role="tablist">${sheets.map((s, i) => `<button type="button" role="tab" data-xp="tab" data-i="${i}">${esc(s.name)}</button>`).join('')}</div>` : ''}`;
+  el.innerHTML = `<div class="xp-head"><div class="xp-name"><b>معاينة</b><span>${esc(name.replace(/\.xlsx$/, ''))}</span></div><div class="xp-tools"><button type="button" class="icon-btn" data-xp="out" aria-label="تصغير"><i class="fas fa-magnifying-glass-minus"></i></button><button type="button" class="icon-btn" data-xp="in" aria-label="تكبير"><i class="fas fa-magnifying-glass-plus"></i></button><button type="button" class="icon-btn" data-xp="send" title="إرسال" aria-label="إرسال"><i class="fas fa-paper-plane"></i></button><button type="button" class="btn btn-success btn-sm" data-xp="save"><i class="fas fa-download"></i> تنزيل Excel</button><button type="button" class="icon-btn" data-xp="close" aria-label="إغلاق"><i class="fas fa-times"></i></button></div></div><div class="xp-body" tabindex="0"><div class="xp-page" dir="rtl"></div></div>${sheets.length > 1 ? `<div class="xp-tabs" role="tablist">${sheets.map((s, i) => `<button type="button" role="tab" data-xp="tab" data-i="${i}">${esc(s.name)}</button>`).join('')}</div>` : ''}`;
   document.body.appendChild(el); document.body.classList.add('xp-open');
   const body = el.querySelector('.xp-body'), page = el.querySelector('.xp-page'); let zoom = 1;
   const scale = (z) => { zoom = Math.min(2, Math.max(0.35, z)); page.style.zoom = zoom; };
   const tab = (i) => { const s = sheets[i]; page.innerHTML = s.html; page.style.width = `${s.width + 48}px`; el.querySelectorAll('[role="tab"]').forEach((b, k) => { b.classList.toggle('on', k === i); b.setAttribute('aria-selected', k === i); }); scale(Math.min(1, (body.clientWidth - 24) / (s.width + 48))); body.scrollTop = 0; };
-  el.addEventListener('click', (e) => { const b = e.target.closest('[data-xp]'); if (!b) return; const k = b.dataset.xp; if (k === 'close') close(); else if (k === 'save') download(); else if (k === 'tab') tab(+b.dataset.i); else scale(zoom * (k === 'in' ? 1.25 : 0.8)); });
+  el.addEventListener('click', (e) => { const b = e.target.closest('[data-xp]'); if (!b) return; const k = b.dataset.xp; if (k === 'close') close(); else if (k === 'save') download(); else if (k === 'send') { close(); send(bytes, name, mail); } else if (k === 'tab') tab(+b.dataset.i); else scale(zoom * (k === 'in' ? 1.25 : 0.8)); });
   tab(0); el.querySelector('[data-xp="close"]').focus();
 }

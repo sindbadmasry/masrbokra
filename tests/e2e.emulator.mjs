@@ -206,8 +206,8 @@ ok('إخفاء قسم من التقرير', await A.$eval('#sec-team', el => get
 await A.$eval('[data-rb-sec="team"]', el => el.click());
 ok('إظهار القسم مرة أخرى', await A.$eval('#sec-team', el => getComputedStyle(el).display !== 'none'));
 const fileHead = async (d) => fs.readFileSync(await d.path()).slice(0, 2).toString();
-const [repWord] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="report-word"]')]);
-const [repXl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="report-excel"]')]);
+const [repWord] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="report-word"]:not([data-preview]):not([data-send])')]);
+const [repXl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="report-excel"]:not([data-preview]):not([data-send])')]);
 ok('تصدير التقرير Word و Excel', (await fileHead(repWord)) === 'PK' && (await fileHead(repXl)) === 'PK');
 await A.screenshot({ path: OUT + 'e2e-report.png' });
 
@@ -219,16 +219,17 @@ await A.screenshot({ path: OUT + 'e2e-report.png' });
   ok('معاينة من لوحة الإعداد', /سجل حضور الطلاب/.test(await pv('[data-action="report-build-excel"][data-kind="general"][data-preview]')));
   for (const [tab, act, word] of [['students', 'export-students', 'حضور الطلاب'], ['absence', 'export-absence', 'متابعة الغياب'], ['teachers', 'export-teachers', 'كشف المدرسين']]) {
     await A.click(`#tab-btn-${tab}`); ok(`معاينة ${word}`, (await pv(`[data-action="${act}"][data-preview]`)).includes(word));
-    const [d] = await Promise.all([A.waitForEvent('download'), A.click(`[data-action="${act}"]:not([data-preview])`)]); ok(`تصدير ${word} ملف Excel حقيقي`, fs.readFileSync(await d.path()).slice(0, 2).toString() === 'PK');
+    const [d] = await Promise.all([A.waitForEvent('download'), A.click(`[data-action="${act}"]:not([data-preview]):not([data-send])`)]); ok(`تصدير ${word} ملف Excel حقيقي`, fs.readFileSync(await d.path()).slice(0, 2).toString() === 'PK');
   }
-  await A.click('#tab-btn-general');
+  await A.click('[data-action="export-teachers"][data-send]'); ok('زر إرسال مع كشف المدرسين', await A.waitForSelector('.sf-opt:not([disabled])', { timeout: 8000 }).then(() => true, () => false)); await A.keyboard.press('Escape'); ok('Esc يغلق بطاقة الإرسال', !(await A.locator('.sf').count()));
+  await A.click('#tab-btn-general'); await A.click('[data-action="report-word"][data-send]'); await A.waitForSelector('.sf-opt:not([disabled])'); ok('إرسال التقرير الفني: Word أو Excel', /Word/.test(await A.innerText('.sf')) && /Excel/.test(await A.innerText('.sf'))); await A.click('.sf [data-sf="close"]');
 }
 
 /* ---------- بيانات التقرير في Excel ---------- */
 {
   const { readXlsx } = await import('../js/finance/importer.js'), { zip } = await import('../js/ooxml.js');
   ok('المدرس لا يرى تصدير البيانات', !(await T.isVisible('#report-data-card')));
-  const [dx] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="rd-export"]')]), sheets = await readXlsx(fs.readFileSync(await dx.path()));
+  const [dx] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="rd-export"]:not([data-preview]):not([data-send])')]), sheets = await readXlsx(fs.readFileSync(await dx.path()));
   const get = (n) => sheets.find(s => s.name === n), att = get('الحضور'), n0 = att.rows.length - 1;
   ok('ملف البيانات فيه كل الأوراق', ['التعليمات', 'الطلاب', 'الحضور', 'الأداء اليومي', 'المنهج والاختيارات', 'إجازات الفريق'].every(get) && n0 > 0 && get('الطلاب').rows.length === 4);
   // تعديل الملف كما يفعل المستخدم: طالب جديد، وكشف حضور جديد، وسطر خطأ
@@ -270,7 +271,7 @@ await wait(400); await A.locator('#smart-report-container').screenshot({ path: O
 await A.emulateMedia({ media: 'print' }); await A.evaluate(() => document.body.classList.add('printing-report'));
 ok('التنبيه يظهر في الطباعة', await A.isVisible('.rd-modified'));
 await A.evaluate(() => document.body.classList.remove('printing-report')); await A.emulateMedia({ media: null });
-for (const t of ['word', 'excel']) { const [d] = await Promise.all([A.waitForEvent('download'), A.click(`[data-action="report-${t}"]`)]); ok(`التنبيه داخل ملف ${t}`, fs.readFileSync(await d.path()).toString('utf8').includes('لا تطابق سجلات الحضور')); }
+for (const t of ['word', 'excel']) { const [d] = await Promise.all([A.waitForEvent('download'), A.click(`[data-action="report-${t}"]:not([data-preview]):not([data-send])`)]); ok(`التنبيه داخل ملف ${t}`, fs.readFileSync(await d.path()).toString('utf8').includes('لا تطابق سجلات الحضور')); }
 await A.click('[data-action="toggle-edit"]');
 ok('التنبيه خارج الأجزاء القابلة للتحرير', await A.$eval('.rd-modified', el => !el.isContentEditable));
 await A.click('[data-action="toggle-edit"]');
@@ -385,9 +386,9 @@ await A.click('[data-action="dc-view"][data-view="preview"]'); await wait(300);
 ok('المعاينة تعرض المستند بترويسة الجمعية', (await A.textContent('.dc-sheet')).includes('ميزانية تقديرية لمشروع الاختبار') && (await A.isVisible('.dc-sheet .dp-head')));
 await A.click('[data-action="dc-view"][data-view="edit"]'); await wait(200);
 await A.waitForFunction(() => { const t = document.getElementById('dc-status').textContent; return t.includes('محفوظ') && !t.includes('غير'); }, null, { timeout: 10000 }).catch(() => {});
-const [wordDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-word"]')]);
+const [wordDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-word"]:not([data-preview]):not([data-send])')]);
 await A.click('[data-action="dc-excel"][data-preview]:visible'); await A.waitForSelector('.xp-page td'); ok('معاينة Excel لمستند من النماذج', (await A.locator('.xp-page td').count()) > 10); await A.click('.xp [data-xp="close"]');
-const [xlDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-excel"]')]);
+const [xlDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-excel"]:not([data-preview]):not([data-send])')]);
 const head = async (d) => (await import('fs')).readFileSync(await d.path()).slice(0, 2).toString();
 ok('تصدير Word و Excel', (await head(wordDl)) === 'PK' && (await head(xlDl)) === 'PK');
 await A.click('[data-action="dc-back"]'); await wait(500);
@@ -443,7 +444,7 @@ await A.click('[data-action="dc-new"][data-type="certificate"]'); await wait(300
 await A.fill('[data-bind="cell.main.0.0.name"]', 'طالب متفوق');
 await A.fill('[data-bind="cell.main.0.1.name"]', 'طالبة متفوقة');
 ok('معاينة الشهادة وعددها', (await A.textContent('[data-certprev]')).includes('طالب متفوق') && (await A.textContent('[data-certcount]')).includes('2'));
-const [certDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-word"]')]);
+const [certDl] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="dc-word"]:not([data-preview]):not([data-send])')]);
 ok('تصدير الشهادات إلى Word', (await head(certDl)) === 'PK');
 await A.click('[data-action="dc-back"]'); await wait(300);
 
@@ -558,10 +559,10 @@ ok('إخفاء قسم من الإعداد يخفيه من الورقة', await A
 await A.click('#prb-sections label:has([data-prb-sec="followup"])');
 // Chromium بدون واجهة يسمّي الملفات العربية «download»؛ نقرأ الاسم من الرابط نفسه
 await A.evaluate(() => { const c = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { window.__dlName = this.download; return c.call(this); }; });
-const [progWord] = await Promise.all([A.waitForEvent('download'), A.click('#report-controls [data-action="report-word"]')]);
+const [progWord] = await Promise.all([A.waitForEvent('download'), A.click('#report-controls [data-action="report-word"]:not([data-preview]):not([data-send])')]);
 const progWordName = await A.evaluate(() => window.__dlName);
 ok('تقرير البرنامج إلى Word', (await head(progWord)) === 'PK' && progWordName.startsWith(`تقرير برنامج ${progName}`), progWordName);
-const [progXlsx] = await Promise.all([A.waitForEvent('download'), A.click('#report-controls [data-action="report-excel"]')]);
+const [progXlsx] = await Promise.all([A.waitForEvent('download'), A.click('#report-controls [data-action="report-excel"]:not([data-preview]):not([data-send])')]);
 ok('بيانات تقرير البرنامج إلى Excel', (await head(progXlsx)) === 'PK');
 await A.click('#rpt-share-btn');
 await A.waitForSelector('#audience-modal', { state: 'visible', timeout: 5000 });

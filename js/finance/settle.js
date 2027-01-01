@@ -19,7 +19,7 @@ export function initSettle(core) {
   const base = (p, m) => { const s = stored(p, m); return { projectId: p._id, period: m, status: (s && s.status) || 'draft', overrides: (s && s.overrides) || [], revision: (s && s.revision) || 0 }; };
   const saveS = (p, m, data, msg) => run([{ op: stored(p, m) ? 'update' : 'add', col: 'settlements', id: L.settlementId(p._id, m), data: Object.assign(base(p, m), data) }], msg);
   /** نسخة لكل ممول ونسخة الشؤون، حتى لو الشهر بلا بيانات */
-  const exportButtons = (p) => { const fs = p ? ui.funders(p._id).filter(([f]) => f !== L.ORG) : [['none', 'الممول']]; return fs.map(([f, n]) => btn('st-excel', `Excel نسخة ${esc(n)}`, 'fa-file-excel', 'btn-success', `data-funder="${esc(f)}"`)).join('') + btn('st-excel', 'Excel نسخة الشؤون (كل الجهات)', 'fa-file-excel', 'btn-success') + (p ? fs.map(([f, n]) => btn('st-mail', `إرسال بالإيميل ${esc(n)}`, 'fa-paper-plane', 'btn-primary', `data-funder="${esc(f)}"`)).join('') + btn('st-mail', 'إرسال نسخة الشؤون', 'fa-paper-plane', 'btn-primary') : '') + fs.map(([f, n]) => btn('st-print', `طباعة ${esc(n)}`, 'fa-print', 'btn-outline', `data-funder="${esc(f)}"`)).join('') + btn('st-print', 'طباعة نسخة الشؤون', 'fa-print', 'btn-outline'); };
+  const exportButtons = (p) => { const fs = p ? ui.funders(p._id).filter(([f]) => f !== L.ORG) : [['none', 'الممول']]; return fs.map(([f, n]) => btn('st-excel', `Excel نسخة ${esc(n)}`, 'fa-file-excel', 'btn-success', `data-funder="${esc(f)}"`)).join('') + btn('st-excel', 'Excel نسخة الشؤون (كل الجهات)', 'fa-file-excel', 'btn-success') + fs.map(([f, n]) => btn('st-print', `طباعة ${esc(n)}`, 'fa-print', 'btn-outline', `data-funder="${esc(f)}"`)).join('') + btn('st-print', 'طباعة نسخة الشؤون', 'fa-print', 'btn-outline'); };
   const noProject = (more = '') => ui.empty('أضف مشروعاً أولاً', btn('fin-settings', 'إضافة مشروع', 'fa-plus', 'btn-primary', 'data-tab="projects"')) + more;
   /** نموذج فارغ يُعاين ويُصدَّر قبل إضافة أول مشروع أو ميزانية */
   const blankProject = () => ({ _id: '', name: 'المشروع', funders: [{ partyId: 'none', adminPct: 0 }] });
@@ -134,7 +134,7 @@ export function initSettle(core) {
     },
     'st-revise': async () => { const p = project(), m = month(), s = compute(p, m); if (!confirm(`إصدار مراجعة ${s.revision + 1} بإجمالي ${moneyText(s.live.total)} بدلاً من ${moneyText(s.total)}؟`)) return; try { afterSave(await saveS(p, m, { status: 'approved', snapshot: L.snapshotOf(s.live), revision: s.revision + 1, approvedByName: core.me().name, approvedDate: today() }, 'صدرت المراجعة الجديدة')); } catch (e) { fail(e); } },
     'st-reopen': async () => { if (!confirm('إعادة التسوية إلى مسودة لتعديلها؟')) return; try { afterSave(await saveS(project(), month(), { status: 'draft', snapshot: null }, 'التسوية الآن مسودة')); } catch (e) { fail(e); } },
-    'st-excel': (el) => ui.excel(withDocs(el.dataset.funder)),
+    'st-excel': (el) => ui.excel(withDocs(el.dataset.funder), project() ? () => actions['st-mail'](el) : null),
     'st-mail': async (el) => {
       const p = project(), m = month(), fid = el.dataset.funder, x = withDocs(fid), name = fid ? M.namesOf(ui.data()).funder(fid) : '', t = compute(p, m);
       if (t.status !== 'approved' && !confirm('التسوية لم تُعتمد بعد وقد تتغير أرقامها. إرسالها الآن؟')) return;

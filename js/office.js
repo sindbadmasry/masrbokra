@@ -410,8 +410,8 @@ function table(headers, rows, empty = 'لا توجد بيانات') {
 
 const btn1 = (action, label, icon, cls = 'btn-primary', extra = '') => `<button class="btn ${cls} btn-sm" data-action="${action}" ${extra}><i class="fas ${icon}"></i> ${label}</button>`;
 /** كل زر Excel يظهر ومعه زر معاينة لنفس الملف */
-const btn = (action, label, icon, cls, extra = '') => icon === 'fa-file-excel' ? `<span class="xl-pair">${btn1(action, label, icon, cls, extra)}${btn1(action, 'معاينة', 'fa-eye', 'btn-outline', `${extra} data-preview aria-label="معاينة ${label}"`)}</span>` : btn1(action, label, icon, cls, extra);
-const mini = (action, icon, title, color, extra = '') => (icon === 'fa-file-excel' ? mini(action, 'fa-eye', `معاينة ${title}`, 'var(--text-muted)', `${extra} data-preview`) : '') + `<button class="icon-btn mini" data-action="${action}" title="${title}" aria-label="${title}" ${extra} style="color:${color}"><i class="fas ${icon}"></i></button>`;
+const btn = (action, label, icon, cls, extra = '') => icon === 'fa-file-excel' ? `<span class="xl-pair">${btn1(action, label, icon, cls, extra)}${btn1(action, 'معاينة', 'fa-eye', 'btn-outline', `${extra} data-preview aria-label="معاينة ${label}"`)}<button class="btn btn-outline btn-sm xl-send" data-action="${action}" ${extra} data-send title="إرسال" aria-label="إرسال ${label}"><i class="fas fa-paper-plane"></i></button></span>` : btn1(action, label, icon, cls, extra);
+const mini = (action, icon, title, color, extra = '') => (icon === 'fa-file-excel' ? mini(action, 'fa-eye', `معاينة ${title}`, 'var(--text-muted)', `${extra} data-preview`) + mini(action, 'fa-paper-plane', `إرسال ${title}`, 'var(--primary)', `${extra} data-send`) : '') + `<button class="icon-btn mini" data-action="${action}" title="${title}" aria-label="${title}" ${extra} style="color:${color}"><i class="fas ${icon}"></i></button>`;
 const monthInput = (key) => `<input type="month" class="input-field" data-of-change="${key}" value="${esc(core.ui.month(key))}">`;
 const statusFilter = (key, list) => `<select class="input-field" data-of-change="${key}">${options([['', 'كل الحالات'], ...list.map(s => [s, F.STATUS_LABELS[s]])], UI[key])}</select>`;
 

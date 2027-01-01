@@ -116,14 +116,14 @@ export function initFunderClaim(core) {
           ${loose.length ? `<p class="fin-note warn">من هذا الممول شيكات غير موزعة على الشهور بمبلغ ${money(sum(loose, L.chequeUnallocated))} ولم تُخصم من المطالبة. وزّعها من شاشة الشيكات أولاً.</p>` : ''}
           ${c.credit ? `<p class="fin-note warn">للممول رصيد زائد ${money(c.credit)} في شهور أخرى من الفترة، ولم يُخصم من المطالبة.</p>` : ''}
           <label class="fc-label" for="fc-letter">نص الخطاب (يُكتب تلقائياً، ويمكنك تعديله)</label><textarea id="fc-letter" class="input-field" rows="11">${esc(letter)}</textarea>
-          <div class="btn-row">${btn('fc-save', 'حفظ وتسجيل في الصادر', 'fa-check', 'btn-success')}${btn('fc-print', 'طباعة / PDF', 'fa-print', 'btn-outline')}${btn('fc-word', 'Word', 'fa-file-word', 'btn-outline')}${btn('fc-excel', 'Excel', 'fa-file-excel', 'btn-outline')}${btn('fc-mail', 'إرسال بالإيميل', 'fa-paper-plane', 'btn-primary')}</div>
+          <div class="btn-row">${btn('fc-save', 'حفظ وتسجيل في الصادر', 'fa-check', 'btn-success')}${btn('fc-print', 'طباعة / PDF', 'fa-print', 'btn-outline')}${btn('fc-word', 'Word', 'fa-file-word', 'btn-outline')}${btn('fc-excel', 'Excel', 'fa-file-excel', 'btn-outline')}</div>
           ${ui.modelHTML(claimModel(c, S.settings))}${history}`;
       }
     }
   };
   const target = (el) => el.dataset.id ? saved(el.dataset.id) : current();
   const actions = {
-    'fc-print': (el) => { const x = target(el); if (x) print(x); }, 'fc-word': (el) => { const x = target(el); if (x) word(x); }, 'fc-excel': (el) => { const x = target(el) || { c: Object.assign(claimData(ui.data(), pick()), { funder: 'الممول' }) }; ui.excel(claimModel(x.c, S.settings)); },
+    'fc-print': (el) => { const x = target(el); if (x) print(x); }, 'fc-word': (el) => { const x = target(el); if (x) word(x); }, 'fc-excel': (el) => { const x = target(el) || { c: Object.assign(claimData(ui.data(), pick()), { funder: 'الممول' }) }; ui.excel(claimModel(x.c, S.settings), !el.dataset.id && x.c.rows.length ? () => actions['fc-mail']() : null); },
     'fc-mail': () => {
       const x = current(), D = ui.data(), c = x.c, on = new Set(c.rows.map(r => `${r.project}|${r.period}`)), n = M.namesOf(D);
       const docs = D.projects.filter(p => c.projects.includes(p.name)).flatMap(p => [...new Set(c.rows.filter(r => r.project === p.name).map(r => r.period))].filter(m => on.has(`${n.project(p._id)}|${m}`)).flatMap(m => M.docsOf(D, { projectId: p._id, funderId: c.funderId, from: m, to: m })));
