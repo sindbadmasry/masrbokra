@@ -229,7 +229,7 @@ export function scanDocuments({ toast = () => {}, name = '', start = '', initial
         const { readText } = await import('./ocr.js'), list2 = [];
         for (const p of on) { if (p.bytes) for (const b of await renderPdf(p.bytes, { maxSide: 2200 })) list2.push({ blob: b, quad: FULL(), turns: 0 }); else list2.push(p); }
         for (const [i, p] of list2.entries()) {
-          const c = await renderPage({ ...p, mode: p.mode === 'original' && p.quad.flat().join() === FULL().flat().join() ? 'original' : 'gray' }, 2000), r = await readText(c, { english, onProgress: (s, x) => say(s === 'load' ? `تحميل أداة القراءة أول مرة... ${Math.round(x * 100)}%` : `قراءة صفحة ${i + 1} من ${list2.length}... ${Math.round(x * 100)}%`) });
+          const c = await renderPage({ ...p, mode: p.mode === 'original' && p.quad.flat().join() === FULL().flat().join() ? 'original' : 'gray' }, 2600), r = await readText(c, { english, onProgress: (s, x) => say(s === 'load' ? `تحميل أداة القراءة أول مرة... ${Math.round(x * 100)}%` : `قراءة صفحة ${i + 1} من ${list2.length}... ${Math.round(x * 100)}%`) });
           if (r.confidence < 65) low = true; out.push(r.text);
         }
       } catch (e) { await wait(false); console.warn('ocr', e); return toast(navigator.onLine ? `تعذرت القراءة: ${(e && e.message) || 'خطأ في أداة القراءة'}` : 'أول قراءة تحتاج إنترنت لتحميل الأداة', 'error'); }
