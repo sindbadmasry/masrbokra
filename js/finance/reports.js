@@ -20,7 +20,7 @@ const CATALOG = [
   ['الشيكات', [
     ['cheques', 'دفتر الشيكات', 'fa-money-check', ['project', 'funder'], M.chequeRegister], ['matching', 'مطابقة الشيكات بالتسويات', 'fa-link', ['project', 'funder'], M.matching]]],
   ['المرتبات والالتزامات', [
-    ['employees', 'إجمالي مرتبات الموظفين', 'fa-users', [], M.employeesReport], ['employee', 'كشف موظف', 'fa-user', ['employee'], M.employeeMonths], ['advances', 'السلف', 'fa-hand-holding-dollar', [], (D) => M.advancesModel(D), true],
+    ['employees', 'إجمالي مرتبات الموظفين', 'fa-users', [], M.employeesReport], ['employee', 'كشف موظف', 'fa-user', ['employee'], M.employeeMonths], ['claims', 'المطالبات المالية', 'fa-file-invoice-dollar', [], M.claimsModel], ['advances', 'السلف', 'fa-hand-holding-dollar', [], (D) => M.advancesModel(D), true],
     ['tax', 'الضرائب والتأمينات', 'fa-percent', [], M.taxInsurance], ['trips', 'كشف السائقين', 'fa-van-shuttle', [], (D, f) => M.tripsModel(D, (f.end || f.start).slice(0, 7))], ['assets', 'العهد والأصول', 'fa-laptop', [], (D) => M.assetsModel(D), true]]],
   ['المراجعة', [
     ['open', 'حركات تحتاج توزيعاً', 'fa-circle-question', [], M.unallocatedModel], ['nodoc', 'مصروفات بلا مستند', 'fa-image', [], M.noDocModel], ['void', 'الحركات الملغاة', 'fa-ban', [], M.voidedModel]]]

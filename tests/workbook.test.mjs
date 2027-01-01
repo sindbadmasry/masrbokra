@@ -15,7 +15,7 @@ export function allModels(D = fixture()) {
     budget: M.budgetPlan(D, D.budgets[0]), budgetActual: M.budgetActual(D, D.budgets[0], '2025-06'), receipts: M.receiptRegister(D, y), inkind: M.receiptRegister(D, { ...y, book: 'inkind' }),
     missing: M.missingReceipts(D), donors: M.topDonors(D, y), cheques: M.chequeRegister(D, y), matching: M.matching(D, y), account: M.accountModel(D, { ...y, accountId: 'cash' }), accounts: M.accountModel(D, y), balances: M.balances(D, y),
     expenses: M.expenseDetail(D, y), income: M.incomeDetail(D, y), projects: M.projectsSummary(D, y), months: M.monthsCompare(D, y), payroll: M.payrollModel(D, D.payrolls[1]), employees: M.employeesReport(D, y), employee: M.employeeMonths(D, { ...y, employeeId: 'e1' }),
-    tax: M.taxInsurance(D, y), trips: M.tripsModel(D, '2025-02'), advances: M.advancesModel(D), assets: M.assetsModel(D), voided: M.voidedModel(D, y), unallocated: M.unallocatedModel(D, y), noDoc: M.noDocModel(D, y), comprehensive: M.comprehensive(D, y)
+    tax: M.taxInsurance(D, y), trips: M.tripsModel(D, '2025-02'), claims: M.claimsModel(D, y), advances: M.advancesModel(D), assets: M.assetsModel(D), voided: M.voidedModel(D, y), unallocated: M.unallocatedModel(D, y), noDoc: M.noDocModel(D, y), comprehensive: M.comprehensive(D, y)
   };
 }
 
@@ -32,6 +32,13 @@ test('تسوية الممول: النسبة في خلية تشير إليها ا
   const out = text(buildWorkbook({ sheets: [funder] }));
   assert.match(out, /<f>ROUND\(D\d+\*\$[A-Z]\$\d+,2\)<\/f>/);
   assert.ok(text(buildWorkbook({ sheets: [cheques] })).includes('>001234<'));
+});
+
+test('المطالبات: كل مبلغ في حالته، والمرفوض خارج الإجماليات', () => {
+  const { claims } = allModels();
+  assert.deepEqual(claims.kpis.map(k => k.v), [4, 350, 480.5, 220]);
+  assert.deepEqual(claims.tables[1].rows.map(r => [r.name, r.n2, r.paid, r.due, r.wait]), [['سائق تجريبي', 2, 0, 480.5, 0], ['معلمة تجريبية', 2, 350, 0, 220]]);
+  assert.deepEqual(M.claimsModel(fixture(), { status: 'Approved' }).kpis.map(k => k.v), [1, 0, 480.5, 0]);
 });
 
 test('أسماء الأوراق المتكررة تُميَّز', () => {

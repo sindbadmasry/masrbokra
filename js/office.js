@@ -13,6 +13,7 @@ import { OLD_CATEGORY_ITEM, PAY_TYPES, ACCOUNT_TYPES, CHEQUE_STATUS } from './fi
 import { createUI } from './finance/ui.js';
 import { initCash } from './finance/cash.js';
 import { initSettle } from './finance/settle.js';
+import { initFunderClaim } from './finance/funderclaim.js';
 import { initPeople } from './finance/people.js';
 import { initReports } from './finance/reports.js';
 import { initSettings } from './finance/settings.js';
@@ -70,10 +71,10 @@ export function initOffice(context) {
   ctx = context;
   Object.assign(core, { ctx, me: () => me });
   const ui = core.ui = createUI(core);
-  const mods = [initCash(core), initSettle(core), initPeople(core), initReports(core), initSettings(core), initImport(core)];
+  const mods = [initCash(core), initSettle(core), initPeople(core), initReports(core), initSettings(core), initImport(core), initFunderClaim(core)];
   core.settle = mods[1];
   core.cash = mods[0];
-  const models = { payroll: () => M.payrollModel(ui.data(), currentPayrollData()) };
+  const models = { payroll: () => M.payrollModel(ui.data(), currentPayrollData()), claims: () => M.claimsModel(ui.data(), { status: UI.claimStatus }) };
   mods.forEach(m => { Object.assign(PANELS, m.panels); Object.assign(ACTIONS, m.actions); Object.assign(models, m.models); });
   ACTIONS['fin-xl'] = (el) => { const m = models[el.dataset.model](); if (m) ui.excel(m); };
   ACTIONS['fin-print'] = (el) => { const m = models[el.dataset.model](); if (m) ui.printModel(m); };
@@ -202,7 +203,7 @@ const TILES = [ // خدمات كل الموظفين
 const SECTIONS = [
   { title: 'المصروفات', icon: 'fa-money-bill-wave', color: '#dc2626', panels: [['expenses', 'كل المصروفات', 'fa-list-ul'], ['grid', 'شبكة الشهر', 'fa-table-cells'], ['claims', 'المطالبات المالية', 'fa-file-invoice-dollar']] },
   { title: 'الوارد والحسابات', icon: 'fa-hand-holding-heart', color: '#16a34a', panels: [['receipts', 'الإيصالات', 'fa-receipt'], ['cheques', 'الشيكات', 'fa-money-check'], ['treasury', 'الخزينة والحسابات', 'fa-cash-register']] },
-  { title: 'التسويات', icon: 'fa-file-signature', color: '#7c3aed', panels: [['settlement', 'التسوية الشهرية', 'fa-calendar-day'], ['annual', 'التسوية السنوية', 'fa-calendar-check'], ['periods', 'إقفال الشهور', 'fa-lock']] },
+  { title: 'التسويات', icon: 'fa-file-signature', color: '#7c3aed', panels: [['settlement', 'التسوية الشهرية', 'fa-calendar-day'], ['funder-claim', 'مطالبة ممول', 'fa-file-invoice'], ['annual', 'التسوية السنوية', 'fa-calendar-check'], ['periods', 'إقفال الشهور', 'fa-lock']] },
   { title: 'الميزانية', icon: 'fa-scale-balanced', color: '#ea580c', panels: [['budget', 'الميزانية التقديرية', 'fa-calculator'], ['budget-actual', 'المقدر والفعلي', 'fa-chart-simple']] },
   { title: 'الموظفون', icon: 'fa-id-badge', color: '#0284c7', panels: [['employees', 'بيانات الموظفين', 'fa-id-badge'], ['payroll', 'كشوف المرتبات', 'fa-money-check-dollar'], ['trips', 'حضور السائقين', 'fa-van-shuttle'], ['adjustments', 'الخصومات والمكافآت', 'fa-scale-unbalanced'], ['advances', 'السلف', 'fa-hand-holding-dollar'], ['liabilities', 'الضرائب والتأمينات', 'fa-percent'], ['requests', 'الطلبات الإدارية', 'fa-inbox']] },
   { title: 'التقارير', icon: 'fa-chart-line', color: '#db2777', panels: [['reports', 'كل التقارير', 'fa-chart-line']] },
@@ -503,7 +504,7 @@ const PANELS = {
   claims: {
     toolbar: () => `${statusFilter('claimStatus', ['Pending', 'Approved', 'Paid', 'Rejected', 'Cancelled'])}
       ${btn('of-new-claim-for', 'تسجيل مطالبة', 'fa-plus', 'btn-success')}
-      ${btn('of-export-claims', 'Excel', 'fa-file-excel', 'btn-outline')}`,
+      ${btn('fin-xl', 'Excel', 'fa-file-excel', 'btn-success', 'data-model="claims"')}${btn('fin-print', 'طباعة', 'fa-print', 'btn-outline', 'data-model="claims"')}`,
     body: () => {
       const list = S.claims.filter(c => !UI.claimStatus || c.status === UI.claimStatus).sort(byPendingThenNewest);
       const due = F.sum(S.claims.filter(c => c.status === 'Approved'), c => c.amount);
@@ -987,9 +988,6 @@ const ACTIONS = {
       <tr><th>تاريخ الصرف</th><td>${esc(ctx.fmtDate(c.paidDate))}</td></tr>
     </table><div class="print-signs"><div><b>توقيع المستلم</b><span></span></div></div>`);
   },
-  'of-export-claims': () => ctx.downloadCSV(`المطالبات_${today()}.csv`, ['التاريخ', 'الموظف', 'البند', 'الوصف', 'المبلغ', 'الحالة', 'تاريخ الصرف'],
-    S.claims.sort(byNewest).map(c => [c.date, c.requesterName, c.category, c.description, c.amount, F.STATUS_LABELS[c.status] || c.status, c.paidDate || ''])),
-
   /* ----- الموظفون ----- */
   'of-new-employee': () => employeeForm(null),
   'of-edit-employee': (el) => employeeForm(S.employees.find(e => e._id === el.dataset.id)),

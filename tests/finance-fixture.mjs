@@ -10,6 +10,12 @@ export function fixture() {
     items: DEFAULT_ITEMS,
     parties: [{ _id: 'F1', name: 'ممول تجريبي', roles: ['funder'] }, { _id: 'F2', name: 'ممول ثانٍ', roles: ['funder'] }, { _id: 'D1', name: 'متبرع أ', roles: ['donor'] }],
     projects: [{ _id: 'P1', name: 'مشروع الأمل', funders: [{ partyId: 'F1', adminPct: 10 }, { partyId: 'F2', adminPct: 7.5 }] }, { _id: 'P2', name: 'مشروع النور', funders: [{ partyId: 'F1', adminPct: 0 }] }],
+    claims: [
+      { _id: 'c1', date: '2025-02-03', requesterName: 'معلمة تجريبية', category: 'مواصلات', description: 'رحلة المتحف', amount: 350, status: 'Paid', paidDate: '2025-02-05', decidedByName: 'مدير تجريبي', transactionId: 'none' },
+      { _id: 'c2', date: '2025-02-10', requesterName: 'سائق تجريبي', category: 'أخرى', description: 'زيت سيارة', amount: 480.5, status: 'Approved', decidedByName: 'مدير تجريبي' },
+      { _id: 'c3', date: '2025-03-01', requesterName: 'معلمة تجريبية', category: 'أدوات ومستلزمات', description: 'ألوان وورق', amount: 220, status: 'Pending' },
+      { _id: 'c4', date: '2025-03-04', requesterName: 'سائق تجريبي', category: 'ضيافة', description: '', amount: 90, status: 'Rejected', decidedByName: 'مدير تجريبي', decisionNote: 'بدون فاتورة' }
+    ],
     transactions: [], receipts: [], cheques: [], settlements: [], budgets: [], tripSheets: [], assets: [], advances: [], adjustments: [], payrolls: [],
     employees: [
       { _id: 'e1', uid: 'u1', name: 'معلمة تجريبية', jobTitle: 'مدرسة', baseSalary: 3000, allowances: 250, insured: true, insuranceWage: 2500, taxable: true, taxFixed: 35, allocation: [{ projectId: 'P1', itemId: 'i501', funderId: 'F1', pct: 100 }] },

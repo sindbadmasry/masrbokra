@@ -187,6 +187,10 @@ button.fin-item { font: inherit; color: inherit; text-align: start; width: 100%;
 }
 @media print { .fin-fab, .fin-undo, .fin-nav, .fin-subnav { display: none !important; } .print-doc .fin-table.wide { min-width: 0; } .print-doc .fin-table td, .print-doc .fin-table th { position: static; font-size: 9.5pt; padding: 4px; } .print-doc .office-summary { display: none; } }
 
+/* ---------- مطالبة ممول ---------- */
+.fc-label { display: block; font-weight: 700; font-size: 14px; margin-bottom: 6px; } #fc-letter { line-height: 1.95; font-size: 14.5px; margin-bottom: 12px; resize: vertical; }
+.fc-letter p { margin: 0 0 9px; font-size: 13.5pt; line-height: 1.9; text-align: justify; } .fc-letter p:first-child { font-weight: 700; }
+
 /* ---------- بيانات التقرير في Excel ---------- */
 #rd-year { width: auto; min-width: 100px; }
 .rd-changes { margin: 0; padding-inline-start: 18px; font-size: 13.5px; line-height: 1.8; max-height: 260px; overflow-y: auto; }

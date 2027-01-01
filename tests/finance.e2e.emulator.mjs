@@ -220,6 +220,24 @@ await A.fill('[data-im="year"]', '2020'); await A.dispatchEvent('[data-im="year"
 await A.selectOption('[data-of-year]', '2020').catch(() => {});
 });
 
+/* ---------- مطالبة ممول ---------- */
+await step('مطالبة ممول', async () => {
+await panel(A, 'funder-claim');
+const letter = await A.inputValue('#fc-letter');
+ok('خطاب المطالبة يُكتب تلقائياً للممول والفترة والمبلغ', /مؤسسة نور/.test(letter) && /من يناير 2020 إلى ديسمبر 2020/.test(letter) && /1,375\.00/.test(letter), letter);
+ok('تنبيه بشيك غير موزع وتسويات غير معتمدة', /غير موزعة/.test(await text(A)) && /لم تُعتمد/.test(await text(A)));
+await A.fill('[data-of-change="fcTo"]', '2020-01'); await A.dispatchEvent('[data-of-change="fcTo"]', 'change');
+ok('تغيير الشهر يعيد كتابة الخطاب', await A.waitForFunction(() => /خلال شهر يناير 2020/.test(document.getElementById('fc-letter').value) && /165\.00/.test(document.getElementById('fc-letter').value), null, { timeout: 4000 }).then(() => true, () => false), await A.inputValue('#fc-letter'));
+await A.fill('#fc-letter', (await A.inputValue('#fc-letter')) + '\nسطر مضاف');
+ok('Excel وWord للمطالبة', await grab(A, () => A.click('[data-action="fc-excel"]')) && await (async () => { const [d] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="fc-word"]')]); return fs.readFileSync(await d.path()).toString('utf8').includes('سطر مضاف'); })());
+await shot(A, 'funder-claim');
+await A.click('[data-action="fc-save"]'); await submit(A, 'حفظ المطالبة'); await wait(900);
+ok('المطالبة تُطبع وفيها تعديل المستخدم', /سطر مضاف/.test(await A.evaluate(() => window.printed || '')));
+ok('وتظهر في المطالبات السابقة', /مطالبات سابقة/.test(await text(A)) && /سبق إصدار/.test(await text(A)));
+await panel(B, 'funder-claim'); await shot(B, 'm-funder-claim');
+await panel(A, 'correspondence'); ok('وتُسجل في الصادر', /مطالبة مالية بمبلغ 165/.test(await text(A)), await text(A));
+});
+
 /* ---------- الإقفال ---------- */
 await step('الإقفال', async () => {
 await panel(A, 'periods'); await A.click(`[data-action="fin-close-period"][data-p="${lock}"]`).catch(async () => { await A.selectOption('[data-of-year]', year); await A.click(`[data-action="fin-close-period"][data-p="${lock}"]`); }); await wait(900);

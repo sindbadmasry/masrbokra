@@ -309,6 +309,7 @@ await openTile(A, 'claims');
 await A.click('[data-action="of-approve-claim"]'); await submitForm(A);
 await A.click('[data-action="of-pay-claim"]'); await submitForm(A);
 ok('صرف المطالبة', (await A.textContent('#office-panel-body')).includes('تم الصرف'));
+{ const [d] = await Promise.all([A.waitForEvent('download'), A.click('[data-action="fin-xl"][data-model="claims"]')]); const x = fs.readFileSync(await d.path()).toString('utf8'); ok('شيت Excel للمطالبات', x.startsWith('PK') && x.includes('صاحب المطالبة') && x.includes('مواصلات رحلة الأطفال')); }
 
 // مكافأة وخصم على الشهر
 await openTile(A, 'adjustments');

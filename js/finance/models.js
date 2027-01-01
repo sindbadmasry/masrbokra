@@ -346,6 +346,27 @@ export function advancesModel(D) {
   return { fileName: 'كشف السلف', title: 'كشف السلف', name: 'السلف', kpis: [{ label: 'المتبقي على الموظفين', v: sum(rows, r => r.left), f: X => X.total('left') }], tables: [{ id: 'main', columns: [{ key: 'name', label: 'الموظف', width: 26 }, { key: 'start', label: 'بداية الخصم', width: 16 }, { key: 'n2', label: 'الأقساط', type: 'int' }, { key: 'amount', label: 'المبلغ', type: 'money', total: true }, { key: 'paid', label: 'المسدد', type: 'money', total: true }, { key: 'left', label: 'المتبقي', type: 'money', total: true, strong: true, f: X => `${X.c('amount')}-${X.c('paid')}` }], rows }] };
 }
 
+/** المطالبات المالية: كل مبلغ في عمود حالته، فلا يدخل المرفوض والملغي في أي إجمالي */
+export function claimsModel(D, f = {}) {
+  const tx = new Map(D.transactions.map(t => [t._id, t])), S = F.STATUS_LABELS;
+  const list = (D.claims || []).filter(c => inRange(c.date, f) && (!f.status || c.status === f.status)).sort(byDate);
+  const split = (c) => ({ paid: c.status === 'Paid' ? round2(c.amount) : 0, due: c.status === 'Approved' ? round2(c.amount) : 0, wait: c.status === 'Pending' ? round2(c.amount) : 0 });
+  const rows = num(list.map(c => { const t = tx.get(c.transactionId) || {}; return { date: c.date, name: c.requesterName, cat: c.category, text: c.description || '', amount: round2(c.amount), status: S[c.status] || c.status, ...split(c), paidDate: c.paidDate || '', doc: t.voucherNo ? `إذن ${t.voucherNo}` : '', note: [c.decidedByName, c.decisionNote].filter(Boolean).join(': ') }; }));
+  const by = new Map();
+  list.forEach(c => { const k = c.requesterName || '', r = by.get(k) || { name: k, n2: 0, paid: 0, due: 0, wait: 0 }, s = split(c); r.n2++; ['paid', 'due', 'wait'].forEach(x => { r[x] = round2(r[x] + s[x]); }); by.set(k, r); });
+  const money = [{ key: 'paid', label: 'تم صرفه', type: 'money', total: true }, { key: 'due', label: 'معتمد ينتظر الصرف', type: 'money', total: true }, { key: 'wait', label: 'قيد المراجعة', type: 'money', total: true }];
+  const title = `المطالبات المالية${f.status ? ` — ${S[f.status]}` : ''}`, period = f.start || f.end ? rangeText(f) : '';
+  return {
+    fileName: [title, period].filter(Boolean).join(' - '), title, subtitle: period, name: 'المطالبات', portrait: false,
+    kpis: [{ label: 'عدد المطالبات', v: rows.length, type: 'int' }, ...money.map(c => ({ label: c.label, v: sum(rows, r => r[c.key]), f: X => X.t('main').total(c.key) }))],
+    tables: [
+      { id: 'main', filter: true, columns: [N, { key: 'date', label: 'التاريخ', type: 'date' }, { key: 'name', label: 'صاحب المطالبة', width: 22 }, { key: 'cat', label: 'البند', width: 16 }, { key: 'text', label: 'البيان', width: 30 }, { key: 'amount', label: 'المبلغ', type: 'money' }, { key: 'status', label: 'الحالة', width: 13 }, ...money, { key: 'paidDate', label: 'تاريخ الصرف', type: 'date' }, { key: 'doc', label: 'إذن الصرف', width: 11 }, { key: 'note', label: 'القرار', width: 22 }], rows },
+      { id: 'by', title: 'ملخص كل موظف', columns: [{ key: 'name', label: 'صاحب المطالبة', width: 26 }, { key: 'n2', label: 'العدد', type: 'int', total: true }, ...money], rows: [...by.values()].sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar')) }
+    ],
+    notes: ['المطالبات المرفوضة والملغاة تظهر في السجل ولا تدخل في الإجماليات.'], signatures: signs(D.settings)
+  };
+}
+
 export function assetsModel(D) {
   const n = namesOf(D);
   return { fileName: 'سجل العهد والأصول', title: 'سجل العهد والأصول', name: 'العهد', portrait: false, tables: [{ id: 'main', filter: true, columns: [N, { key: 'name', label: 'الصنف', width: 28 }, { key: 'code', label: 'الكود', type: 'code' }, { key: 'qty', label: 'العدد', type: 'int' }, { key: 'value', label: 'القيمة', type: 'money', total: true }, { key: 'holder', label: 'في عهدة', width: 24 }, { key: 'date', label: 'تاريخ التسليم', type: 'date', width: 14 }, { key: 'status', label: 'الحالة', width: 14 }], rows: num((D.assets || []).map(a => ({ name: a.name, code: a.code, qty: +a.quantity || 1, value: +a.value || 0, holder: a.employeeId ? n.employee(a.employeeId) : 'المخزن', date: a.date, status: a.status }))) }], signatures: signs(D.settings) };
@@ -380,7 +401,7 @@ export function comprehensive(D, f = {}) {
       { id: 'cats', title: 'الإيرادات والمصروفات حسب النوع', columns: [{ key: 'cat', label: 'البند', width: 40 }, { key: 'inc', label: 'إيرادات', type: 'money', total: true, width: 20 }, { key: 'exp', label: 'مصروفات', type: 'money', total: true, span: 2 }], rows: cats.map(c => ({ cat: c.category, inc: c.type === 'income' ? c.total : 0, exp: c.type === 'income' ? 0 : c.total })) }
     ], signatures: signs(D.settings)
   };
-  const rest = [balances(D, f), projectsSummary(D, f), incomeDetail(D, f), expenseDetail(D, f), receiptRegister(D, f), chequeRegister(D, f), dues, employeesReport(D, f), taxInsurance(D, f)];
+  const rest = [balances(D, f), projectsSummary(D, f), incomeDetail(D, f), expenseDetail(D, f), receiptRegister(D, f), chequeRegister(D, f), dues, employeesReport(D, f), taxInsurance(D, f), claimsModel(D, { start: f.start, end: f.end })];
   return { fileName: `التقرير المالي الشامل - ${rangeText(f)}`, title: 'التقرير المالي الشامل', sheets: [summary, ...rest.filter(m => m.tables.some(t => (t.rows || []).length))] };
 }
 
