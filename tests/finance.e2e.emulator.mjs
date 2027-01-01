@@ -299,6 +299,13 @@ await A.fill('[data-im="year"]', '2020'); await A.dispatchEvent('[data-im="year"
 await A.selectOption('[data-of-year]', '2020').catch(() => {});
 });
 
+/* ---------- تفعيل وإيقاف المصاريف الإدارية ---------- */
+await step('المصاريف الإدارية اختيارية', async () => {
+await panel(A, 'settlement'); const openP = async () => { await tab(A, 'projects'); await A.locator('.fin-item', { hasText: 'مشروع تجريبي' }).first().locator('[data-action="set-edit"]').click(); await A.waitForSelector('#pf-list'); };
+await openP(); ok('الخيار مفعل مبدئياً والنسبة ظاهرة', await A.isChecked('#of-f-adminOn') && await A.isVisible('[data-pct="0"]')); await A.uncheck('#of-f-adminOn'); ok('الإيقاف يخفي خانة النسبة', !(await A.isVisible('[data-pct="0"]'))); await shot(A, 'admin-off'); await submit(A, 'إيقاف الإداري'); ok('القائمة توضح أنه بلا إداري', /بلا مصاريف إدارية/.test(await text(A)));
+await openP(); await A.check('#of-f-adminOn'); ok('النسبة محفوظة عند إعادة التفعيل', +(await A.inputValue('[data-pct="0"]')) === 10); await submit(A, 'تفعيل الإداري');
+});
+
 /* ---------- مطالبة ممول ---------- */
 await step('مطالبة ممول', async () => {
 await panel(A, 'funder-claim');

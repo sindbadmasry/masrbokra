@@ -88,10 +88,13 @@ const itemSort = (items) => {
   return { get: (id) => m.get(id) || { _id: id, code: '', name: 'بند محذوف', order: 9999 }, cmp: (a, b) => (m.get(a) ? +m.get(a).order || 0 : 9999) - (m.get(b) ? +m.get(b).order || 0 : 9999) || String(a).localeCompare(String(b)) };
 };
 
+/** المصاريف الإدارية مفعلة في المشروع؟ الإيقاف لا يمسح النسب المحفوظة */
+export const adminOn = (project) => !(project && project.adminOff);
+
 /** ممولو المشروع بالترتيب، والجمعية آخرهم، ومعهم أي ممول له مصروفات فعلية */
 export function fundersOf(project, parties = [], extra = []) {
   const name = (id) => id === ORG ? ORG_NAME : (parties.find(p => p._id === id) || {}).name || 'ممول محذوف';
-  const list = ((project && project.funders) || []).map(f => ({ id: f.partyId, name: name(f.partyId), adminPct: +f.adminPct || 0 }));
+  const list = ((project && project.funders) || []).map(f => ({ id: f.partyId, name: name(f.partyId), adminPct: adminOn(project) ? +f.adminPct || 0 : 0 }));
   extra.forEach(id => { if (id !== ORG && !list.some(f => f.id === id)) list.push({ id, name: name(id), adminPct: 0 }); });
   list.push({ id: ORG, name: ORG_NAME, adminPct: 0 });
   return list;
@@ -226,9 +229,10 @@ export function annualOf({ project, year, funderId = 'all', transactions, items,
 
 export const budgetId = (projectId, year) => `${projectId}_${year}`;
 export const budgetRowAmount = (r) => round2((+r.qty || 0) * (+r.price || 0));
-export function budgetTotals(b) {
+/** المشروع بلا مصاريف إدارية: لا تُحسب في ميزانيته، إلا ميزانية اعتُمدت بها */
+export function budgetTotals(b, project) {
   const sections = ((b && b.sections) || []).map(s => sum(s.rows || [], budgetRowAmount));
-  return Object.assign({ sections }, dueOf(sum(sections), b && b.adminPct));
+  return Object.assign({ sections }, dueOf(sum(sections), b && (adminOn(project) || b.status === 'approved') ? b.adminPct : 0));
 }
 export function budgetByItem(b) {
   const m = new Map();

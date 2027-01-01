@@ -53,3 +53,13 @@ test('أسماء الأوراق المتكررة تُميَّز', () => {
   const out = text(buildWorkbook({ sheets: [s, s] }));
   assert.ok(out.includes('name="ورقة"') && out.includes('name="ورقة 2"'));
 });
+
+test('إيقاف المصاريف الإدارية: تختفي من كل الشيتات والمستحق = المصروفات، والمعتمد لا يتغير', async () => {
+  const on = fixture(), D = fixture(); D.projects.forEach(p => { p.adminOff = true; }); D.settlements = []; const m = allModels(D);
+  for (const k of ['funder', 'annual', 'budget']) { const out = text(buildWorkbook({ sheets: M.sheetsOf(m[k]) })); assert.ok(!/المصاريف الإدارية/.test(out), k); assert.ok(!/undefined|NaN/.test(out), k); }
+  assert.equal(m.funder.kpis[0].v, allModels(on).funder.kpis[0].v); assert.equal(D.projects[0].funders[0].adminPct, 10);
+  const L = await import('../js/finance/ledger.js'), C = await import('../js/finance/funderclaim.js'), P = D.projects[0], a = { period: '2025-04', transactions: on.transactions, items: on.items, parties: on.parties };
+  const c = C.claimData(D, { funderId: 'F1', projectId: P._id, from: '2025-04', to: '2025-06' }); assert.equal(c.totals.due, c.totals.subtotal); assert.ok(!/إدارية/.test(C.claimLetter(c))); assert.ok(!C.claimModel(c).tables[0].columns.some(x => x.key === 'admin'));
+  const live = L.settlementOf({ ...a, project: on.projects[0] }), saved = { status: 'approved', revision: 1, snapshot: L.snapshotOf(live) };
+  assert.equal(L.settlementOf({ ...a, project: P, settlement: saved }).totals.F1.admin, live.totals.F1.admin); assert.equal(L.settlementOf({ ...a, project: P }).totals.F1.admin, 0);
+});

@@ -47,13 +47,13 @@ export function funderSettlement(D, { project, period, funderId }) {
   return {
     fileName: `تسوية - ${project.name} - ${f.name} - ${monthLabel(period)}`,
     title: `تسوية شهر ${monthLabel(period)}`, subtitle: `${proj(project.name)} — ${f.name}`, onePage: true, name: 'التسوية',
-    kpis: [{ label: 'إجمالي المصروفات', v: t.subtotal, f: X => X.total('amount') }, { label: adminLabel(t.adminPct), v: t.admin, f: X => X.foot('admin', 'amount') }, { label: 'الإجمالي المستحق', v: t.due, f: X => X.foot('due', 'amount') }],
+    kpis: t.admin || t.adminPct ? [{ label: 'إجمالي المصروفات', v: t.subtotal, f: X => X.total('amount') }, { label: adminLabel(t.adminPct), v: t.admin, f: X => X.foot('admin', 'amount') }, { label: 'الإجمالي المستحق', v: t.due, f: X => X.foot('due', 'amount') }] : [{ label: 'الإجمالي المستحق', v: t.due, f: X => X.total('amount') }],
     meta: [['المشروع', project.name], ['الممول', f.name]],
     tables: [{
-      id: 'main', totalLabel: 'إجمالي المصروفات',
+      id: 'main', totalLabel: t.admin || t.adminPct ? 'إجمالي المصروفات' : 'الإجمالي المستحق',
       columns: [N, { key: 'code', label: 'الكود', type: 'code' }, { key: 'item', label: 'البند', width: 34 }, { key: 'amount', label: 'المبلغ (ج.م)', type: 'money', total: true, width: 18 }, { key: 'note', label: 'ملاحظات', width: 26 }],
       rows,
-      footer: [{ id: 'admin', label: adminLabel(t.adminPct), cells: { amount: { v: t.admin, f: X => `ROUND(${X.total('amount')}*${+t.adminPct || 0}/100,2)` } } },
+      footer: !t.admin && !t.adminPct ? [] : [{ id: 'admin', label: adminLabel(t.adminPct), cells: { amount: { v: t.admin, f: X => `ROUND(${X.total('amount')}*${+t.adminPct || 0}/100,2)` } } },
         { id: 'due', label: 'الإجمالي المستحق', strong: true, cells: { amount: { v: t.due, f: X => `${X.total('amount')}+${X.foot('admin', 'amount')}` } } }]
     }],
     words: `فقط وقدره: ${F.amountInWords(t.due)}`, signatures: signs(D.settings)
@@ -104,10 +104,13 @@ function annualSheet(D, a) {
   const m = (arr) => Object.fromEntries(arr.map((v, i) => [`m${i}`, v]));
   const keys = a.periods.map((_, i) => `m${i}`);
   const cells = (arr, total, fn, totalFn) => Object.assign(Object.fromEntries(keys.map((k, i) => [k, { v: arr[i], f: X => fn(X, k, i) }])), { total: { v: total, f: totalFn || (X => X.rowNo && `SUM(${X.self.replace(/[A-Z]+/, 'B')}:${X.self.replace(/[A-Z]+/, 'M')})`) } });
-  const one = a.adminPct !== null;
+  const one = a.adminPct !== null, withAdmin = !!(a.adminPct || a.totals.admin);
+  // شهر اعتُمد بنسبة أخرى: تبقى قيمته المعتمدة لا معادلة بالنسبة الحالية
+  const adminF = (X, k, i) => Math.abs(round2(a.subtotal[i] * (+a.adminPct || 0) / 100) - a.admin[i]) < 0.005 ? `ROUND(${X.total(k)}*${+a.adminPct || 0}/100,2)` : null;
   const footer = [];
-  if (one) footer.push({ id: 'admin', label: adminLabel(a.adminPct), cells: cells(a.admin, a.totals.admin, (X, k) => `ROUND(${X.total(k)}*${+a.adminPct || 0}/100,2)`) }, { id: 'due', label: 'الإجمالي المستحق', cells: cells(a.due, a.totals.due, (X, k) => `${X.total(k)}+${X.foot('admin', k)}`) });
-  else footer.push({ id: 'due', label: 'المستحق على الممولين بالإداري', cells: cells(a.claim, a.totals.claim, () => null) });
+  if (one && !withAdmin) footer.push({ id: 'due', label: 'الإجمالي المستحق', cells: cells(a.due, a.totals.due, (X, k) => X.total(k)) });
+  else if (one) footer.push({ id: 'admin', label: adminLabel(a.adminPct), cells: cells(a.admin, a.totals.admin, adminF) }, { id: 'due', label: 'الإجمالي المستحق', cells: cells(a.due, a.totals.due, (X, k) => `${X.total(k)}+${X.foot('admin', k)}`) });
+  else footer.push({ id: 'due', label: a.totals.admin ? 'المستحق على الممولين بالإداري' : 'المستحق على الممولين', cells: cells(a.claim, a.totals.claim, () => null) });
   footer.push(
     { id: 'paid', label: 'الشيكات المحصّلة عن الشهر', cells: cells(a.paid, a.totals.paid, () => null) },
     { id: 'net', label: 'الصافي', strong: true, cells: cells(a.net, a.totals.net, (X, k) => `${X.foot('paid', k)}-${X.foot('due', k)}`, X => `${X.foot('paid', 'total')}-${X.foot('due', 'total')}`) },
@@ -170,14 +173,14 @@ export function matching(D, f = {}) {
 /* ---------------- الميزانية ---------------- */
 
 export function budgetPlan(D, budget) {
-  const n = namesOf(D), t = L.budgetTotals(budget), pname = n.project(budget.projectId);
+  const n = namesOf(D), t = L.budgetTotals(budget, D.projects.find(p => p._id === budget.projectId)), pname = n.project(budget.projectId), withAdmin = !!(t.admin || t.adminPct);
   return {
     fileName: `الميزانية التقديرية - ${pname} - ${budget.year}`, title: `الميزانية التقديرية ${budget.year}`, subtitle: proj(pname), name: 'الميزانية',
-    kpis: [{ label: 'إجمالي البنود', v: t.subtotal, f: X => X.total('amount') }, { label: adminLabel(t.adminPct), v: t.admin, f: X => X.foot('admin', 'amount') }, { label: 'إجمالي الميزانية', v: t.due, f: X => X.foot('due', 'amount') }],
+    kpis: !withAdmin ? [{ label: 'إجمالي الميزانية', v: t.due, f: X => X.total('amount') }] : [{ label: 'إجمالي البنود', v: t.subtotal, f: X => X.total('amount') }, { label: adminLabel(t.adminPct), v: t.admin, f: X => X.foot('admin', 'amount') }, { label: 'إجمالي الميزانية', v: t.due, f: X => X.foot('due', 'amount') }],
     meta: [['المشروع', pname], ['الممول', budget.funderId && budget.funderId !== 'all' ? n.funder(budget.funderId) : '']],
     tables: [{ id: 'main', columns: [{ key: 'desc', label: 'البيان', width: 40 }, { key: 'item', label: 'البند', width: 22 }, { key: 'qty', label: 'العدد', type: 'int', width: 10 }, { key: 'price', label: 'السعر', type: 'money', width: 14 }, { key: 'amount', label: 'المبلغ', type: 'money', total: true, width: 17, f: X => `ROUND(${X.c('qty')}*${X.c('price')},2)` }],
-      sections: (budget.sections || []).filter(s => (s.rows || []).length).map(s => ({ title: s.title, rows: s.rows.map(r => ({ desc: r.description || n.item(r.itemId), item: n.item(r.itemId), qty: +r.qty || 0, price: +r.price || 0, amount: L.budgetRowAmount(r) })) })), totalLabel: 'إجمالي البنود',
-      footer: [{ id: 'admin', label: adminLabel(t.adminPct), cells: { amount: { v: t.admin, f: X => `ROUND(${X.total('amount')}*${+t.adminPct || 0}/100,2)` } } }, { id: 'due', label: 'إجمالي الميزانية', strong: true, cells: { amount: { v: t.due, f: X => `${X.total('amount')}+${X.foot('admin', 'amount')}` } } }] }],
+      sections: (budget.sections || []).filter(s => (s.rows || []).length).map(s => ({ title: s.title, rows: s.rows.map(r => ({ desc: r.description || n.item(r.itemId), item: n.item(r.itemId), qty: +r.qty || 0, price: +r.price || 0, amount: L.budgetRowAmount(r) })) })), totalLabel: withAdmin ? 'إجمالي البنود' : 'إجمالي الميزانية',
+      footer: !withAdmin ? [] : [{ id: 'admin', label: adminLabel(t.adminPct), cells: { amount: { v: t.admin, f: X => `ROUND(${X.total('amount')}*${+t.adminPct || 0}/100,2)` } } }, { id: 'due', label: 'إجمالي الميزانية', strong: true, cells: { amount: { v: t.due, f: X => `${X.total('amount')}+${X.foot('admin', 'amount')}` } } }] }],
     words: `فقط وقدره: ${F.amountInWords(t.due)}`, signatures: signs(D.settings)
   };
 }

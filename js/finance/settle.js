@@ -39,7 +39,7 @@ export function initSettle(core) {
       ${ok && Math.abs(s.drift) > 0.004 ? `<p class="fin-note warn">تغيرت الحركات بعد الاعتماد: يوجد فرق ${money(s.drift)} عن المعتمد. ${isAdmin() ? '<button class="chip" data-action="st-revise">إصدار مراجعة جديدة</button>' : 'اطلب من المدير إصدار مراجعة.'}</p>` : ''}
       ${s.rows.length ? `<div class="table-container"><table class="office-table fin-grid ro"><thead><tr><th class="t">البند</th>${fs.map(f => `<th>${esc(f.name)}</th>`).join('')}<th>الإجمالي</th></tr></thead>
         <tbody>${s.rows.map(r => `<tr><td class="t"><b>${esc(r.name)}</b></td>${fs.map(f => cell(r, f)).join('')}<td class="tot" data-l="الإجمالي">${core.plain(r.total)}</td></tr>`).join('')}</tbody>
-        <tfoot>${row('الإجمالي', f => core.plain(f ? s.totals[f.id].subtotal : s.total), 'sub')}${row('المصاريف الإدارية', f => f ? (s.totals[f.id].adminPct ? `${core.plain(s.totals[f.id].admin)} <small>${s.totals[f.id].adminPct}%</small>` : '-') : core.plain(all('admin')), 'sub')}${row('المستحق', f => `<b>${core.plain(f ? s.totals[f.id].due : all('due'))}</b>`, 'grand')}
+        <tfoot>${row('الإجمالي', f => core.plain(f ? s.totals[f.id].subtotal : s.total), 'sub')}${!all('admin') && !Object.values(s.totals).some(x => x.adminPct) ? '' : row('المصاريف الإدارية', f => f ? (s.totals[f.id].adminPct ? `${core.plain(s.totals[f.id].admin)} <small>${s.totals[f.id].adminPct}%</small>` : '-') : core.plain(all('admin')), 'sub')}${row('المستحق', f => `<b>${core.plain(f ? s.totals[f.id].due : all('due'))}</b>`, 'grand')}
         ${row('المحصّل بالشيكات', f => !f || f.id === L.ORG ? '' : core.plain(L.collectedFor(S.cheques, { projectId: p._id, period: m, funderId: f.id })), 'sub')}</tfoot></table></div>
         ${ok ? '' : '<p class="muted-note">اضغط على أي مبلغ لتفاصيله أو لتعديله يدوياً بسبب. التعديل يخص التسوية فقط ولا يغير الحركات.</p>'}`
       : ui.empty(`لا توجد مصروفات على ${esc(p.name)} في ${esc(monthLabel(m))}`, btn('fin-new-expense', 'تسجيل مصروف', 'fa-plus'))}
@@ -70,15 +70,15 @@ export function initSettle(core) {
       return `<div class="fin-status">${ui.statusChip(ok ? 'معتمدة' : 'مسودة', ok ? 'ok' : 'wait')}</div>${ui.modelHTML(M.budgetPlan(ui.data(), b))}
         <div class="btn-row">${!ok || isAdmin() ? btn('bg-edit', 'تعديل', 'fa-pen') : ''}${!ok ? btn('bg-approve', 'اعتماد', 'fa-check', 'btn-success') : ''}${btn('fin-print', 'طباعة', 'fa-print', 'btn-outline', 'data-model="budget"')}</div>`;
     }
-    const t = L.budgetTotals(clean(draft)), items = [['', 'بند المصروف...'], ...ui.items('expense').map(i => [i._id, i.name])];
-    return `<div class="fin-budget"><div class="fin-form-row"><label>الممول<select class="input-field" data-bg="funderId">${options([['all', 'كل الجهات'], ...ui.funders(p._id)], draft.funderId)}</select></label><label>المصاريف الإدارية %<input class="input-field" inputmode="decimal" data-bg="adminPct" value="${esc(draft.adminPct)}"></label></div>
+    const t = L.budgetTotals(clean(draft), project()), items = [['', 'بند المصروف...'], ...ui.items('expense').map(i => [i._id, i.name])];
+    return `<div class="fin-budget"><div class="fin-form-row"><label>الممول<select class="input-field" data-bg="funderId">${options([['all', 'كل الجهات'], ...ui.funders(p._id)], draft.funderId)}</select></label>${L.adminOn(p) ? `<label>المصاريف الإدارية %<input class="input-field" inputmode="decimal" data-bg="adminPct" value="${esc(draft.adminPct)}"></label>` : ''}</div>
       ${draft.sections.map((s, i) => `<section><div class="fin-sec-head"><input class="input-field" data-bg="title" data-s="${i}" value="${esc(s.title)}" placeholder="اسم الباب" aria-label="اسم الباب"><b data-bg-sum="${i}">${money(t.sections[i] || F.sum(s.rows, L.budgetRowAmount))}</b><button class="icon-btn mini" data-action="bg-del-sec" data-s="${i}" aria-label="حذف الباب" style="color:var(--danger)"><i class="fas fa-trash"></i></button></div>
         ${s.rows.map((r, j) => `<div class="fin-bg-row"><select class="input-field" data-bg="itemId" data-s="${i}" data-r="${j}" aria-label="البند">${options(items, r.itemId)}</select><input class="input-field" data-bg="description" data-s="${i}" data-r="${j}" value="${esc(r.description)}" placeholder="البيان" aria-label="البيان"><input class="input-field" inputmode="decimal" data-bg="qty" data-s="${i}" data-r="${j}" value="${esc(r.qty)}" placeholder="العدد" aria-label="العدد"><input class="input-field" inputmode="decimal" data-bg="price" data-s="${i}" data-r="${j}" value="${esc(r.price)}" placeholder="السعر" aria-label="السعر"><b data-bg-amt="${i}-${j}">${core.plain((L.parseNum(r.qty) || 0) * (L.parseNum(r.price) || 0))}</b><button class="icon-btn mini" data-action="bg-del-row" data-s="${i}" data-r="${j}" aria-label="حذف السطر" style="color:var(--danger)"><i class="fas fa-times"></i></button></div>`).join('')}
         ${btn('bg-add-row', 'سطر', 'fa-plus', 'btn-outline', `data-s="${i}"`)}</section>`).join('')}
       <div class="btn-row">${btn('bg-add-sec', 'باب جديد', 'fa-folder-plus', 'btn-outline')}</div>
       <p class="fin-note" id="bg-total">${totalText(t)}</p><div class="btn-row">${btn('bg-save', 'حفظ الميزانية', 'fa-check', 'btn-success')}${btn('bg-cancel', 'إلغاء', 'fa-times', 'btn-outline')}</div></div>`;
   }
-  const totalText = (t) => `إجمالي البنود <b>${money(t.subtotal)}</b> + إداري <b>${money(t.admin)}</b> = <b>${money(t.due)}</b>`;
+  const totalText = (t) => !t.admin ? `إجمالي الميزانية <b>${money(t.due)}</b>` : `إجمالي البنود <b>${money(t.subtotal)}</b> + إداري <b>${money(t.admin)}</b> = <b>${money(t.due)}</b>`;
   document.addEventListener('input', (e) => {
     const d = e.target.dataset;
     if (!d || !d.bg || !editing()) return;
@@ -91,7 +91,7 @@ export function initSettle(core) {
       if (a) a.textContent = core.plain(amt(r));
       const s = document.querySelector(`[data-bg-sum="${d.s}"]`); if (s) s.innerHTML = money(F.sum(draft.sections[+d.s].rows, amt));
     }
-    const tt = document.getElementById('bg-total'); if (tt) tt.innerHTML = totalText(L.budgetTotals(clean(draft)));
+    const tt = document.getElementById('bg-total'); if (tt) tt.innerHTML = totalText(L.budgetTotals(clean(draft), project()));
   });
   /** بند المصروف الأقرب لاسم مكتوب */
   const guessItem = (text) => { const n = L.norm(text), list = ui.items('expense'); return (list.find(i => L.norm(i.name) === n) || list.find(i => n.includes(L.norm(i.name))) || {})._id || ''; };
