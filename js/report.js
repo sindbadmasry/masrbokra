@@ -315,6 +315,9 @@ async function generate(kind = state.kind) {
 
 /* ---------------- النسخة المعدّلة ---------------- */
 
+/** الأداة مخفية حالياً. true يعيد زر «تعديل النسب». النسخ المحفوظة تبقى مقروءة بتنبيهها */
+const SHOW_ADJUST = false;
+
 const noticeText = (A) => `نسخة معدّلة: أرقام هذا التقرير عُدّلت يدوياً ولا تطابق سجلات الحضور والأداء الفعلية. ${A.changes.map(c => `${c.label}: الفعلي ${c.from}%، وفي هذه النسخة ${c.to}%`).join('. ')}. عدّلها ${A.changedBy} بتاريخ ${R.arDate(ctx.getLocalToday())}.`;
 /** يقع قبل عنوان التقرير، خارج الأجزاء القابلة للتحرير، فيُحفظ ويُطبع ويُصدَّر مع النسخة دائماً */
 const noticeHTML = (A) => A && A.changes ? `
@@ -1181,7 +1184,7 @@ function updateToolbar() {
   $('smart-report-container').classList.toggle('no-remove', !!state.loaded && !admin);
   show('rpt-save-btn', !!state.shared);
   show('edit-mode-btn', !state.shared);
-  show('rpt-adjust-btn', !!state.A && !state.loaded && canSeeFinance());
+  show('rpt-adjust-btn', SHOW_ADJUST && !!state.A && !state.loaded && canSeeFinance());
   const regen = $('rpt-regen-btn');
   if (regen) regen.innerHTML = state.loaded ? '<i class="fas fa-wand-magic-sparkles"></i> تقرير جديد' : '<i class="fas fa-rotate"></i> تحديث';
   const canBuild = !ctx.canViewReport || ctx.canViewReport();

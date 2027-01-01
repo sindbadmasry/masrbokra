@@ -213,7 +213,9 @@ await A.screenshot({ path: OUT + 'e2e-report.png' });
 
 /* ---------- النسخة المعدّلة من التقرير ---------- */
 const original = await A.textContent('#sec-summary');
-await A.click('[data-action="report-adjust"]');
+ok('زر «تعديل النسب» مخفي', !(await A.isVisible('#rpt-adjust-btn')));
+// الأداة نفسها تبقى مختبرة حتى إعادة إظهارها
+await A.$eval('#rpt-adjust-btn', b => { b.classList.remove('hidden'); b.click(); });
 await A.fill('#of-f-attend', '35');
 ok('نسبة مستحيلة بأعداد التقرير تُرفض بسبب واضح', /غير ممكنة/.test(await A.textContent('#adj-preview')), await A.textContent('#adj-preview'));
 await A.fill('#of-f-attend', '100'); await A.fill('#of-f-reach', '67');
