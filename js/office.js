@@ -14,6 +14,7 @@ import { createUI } from './finance/ui.js';
 import { initCash } from './finance/cash.js';
 import { initSettle } from './finance/settle.js';
 import { initFunderClaim } from './finance/funderclaim.js';
+import { initClaimLetter } from './finance/claimletter.js';
 import { initCloud } from './finance/cloud.js';
 import { initPeople } from './finance/people.js';
 import { initBrooke } from './finance/brooke.js';
@@ -73,7 +74,7 @@ export function initOffice(context) {
   ctx = context;
   Object.assign(core, { ctx, me: () => me });
   const ui = core.ui = createUI(core);
-  const mods = [initCash(core), initSettle(core), initPeople(core), initReports(core), initSettings(core), initImport(core), initFunderClaim(core), initCloud(core), initBrooke(core)];
+  const mods = [initCash(core), initSettle(core), initPeople(core), initReports(core), initSettings(core), initImport(core), initFunderClaim(core), initCloud(core), initBrooke(core), initClaimLetter(core)];
   core.brooke = mods[8];
   core.settle = mods[1];
   core.cash = mods[0];
@@ -205,7 +206,7 @@ const TILES = [ // خدمات كل الموظفين
 
 /** أقسام المالية وشاشاتها: [المعرف، الاسم، الأيقونة] */
 const SECTIONS = [
-  { title: 'المصروفات', icon: 'fa-money-bill-wave', color: '#dc2626', panels: [['expenses', 'كل المصروفات', 'fa-list-ul'], ['grid', 'شبكة الشهر', 'fa-table-cells'], ['claims', 'المطالبات المالية', 'fa-file-invoice-dollar']] },
+  { title: 'المصروفات', icon: 'fa-money-bill-wave', color: '#dc2626', panels: [['expenses', 'كل المصروفات', 'fa-list-ul'], ['grid', 'شبكة الشهر', 'fa-table-cells'], ['claim-letter', 'المطالبات المالية', 'fa-file-invoice-dollar'], ['claims', 'مطالبات الموظفين', 'fa-receipt']] },
   { title: 'الوارد والحسابات', icon: 'fa-hand-holding-heart', color: '#16a34a', panels: [['receipts', 'الإيصالات', 'fa-receipt'], ['cheques', 'الشيكات', 'fa-money-check'], ['treasury', 'الخزينة والحسابات', 'fa-cash-register']] },
   { title: 'التسويات', icon: 'fa-file-signature', color: '#7c3aed', panels: [['settlement', 'التسوية الشهرية', 'fa-calendar-day'], ['funder-claim', 'مطالبة ممول', 'fa-file-invoice'], ['annual', 'التسوية السنوية', 'fa-calendar-check'], ['periods', 'إقفال الشهور', 'fa-lock']] },
   { title: 'الميزانية', icon: 'fa-scale-balanced', color: '#ea580c', panels: [['budget', 'الميزانية التقديرية', 'fa-calculator'], ['budget-actual', 'المقدر والفعلي', 'fa-chart-simple']] },
@@ -214,7 +215,7 @@ const SECTIONS = [
   { title: 'المستندات', icon: 'fa-folder-open', color: '#0f766e', panels: [['documents', 'النماذج والمستندات', 'fa-folder-open'], ['correspondence', 'الصادر والوارد', 'fa-envelope-open-text'], ['assets', 'العهد والأصول', 'fa-laptop']] },
   { title: 'الإعدادات', icon: 'fa-sliders', color: '#475569', panels: [['settings', 'كل الإعدادات', 'fa-sliders']] }
 ];
-const MONTH_KEYS = ['payMonth', 'adjMonth', 'gridMonth', 'stMonth', 'trMonth'];
+const MONTH_KEYS = ['payMonth', 'adjMonth', 'gridMonth', 'stMonth', 'trMonth', 'glStart', 'glEnd'];
 const sectionOf = (panel) => SECTIONS.find(s => s.panels.some(p => p[0] === panel));
 
 /** أدوات مشتركة تُمرَّر لوحدات js/finance/ */

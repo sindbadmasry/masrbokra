@@ -77,7 +77,7 @@ const step = async (name, fn) => {
 /* ---------- التصدير والمعاينة بلا أي بيانات ---------- */
 const preview = async (p, sel) => { await p.click(sel); await p.waitForSelector('.xp-page td'); const o = await p.evaluate(() => ({ cells: document.querySelectorAll('.xp-page td').length, text: document.querySelector('.xp-page').innerText, name: document.querySelector('.xp-name span').textContent })); await p.click('.xp [data-xp="close"]'); return o; };
 await step('التصدير والمعاينة بلا بيانات', async () => {
-const bad = [], list = { claims: 'fin-xl', requests: 'of-export-requests', expenses: 'fin-xl', receipts: 'fin-xl', cheques: 'fin-xl', treasury: 'fin-xl', settlement: 'st-excel', 'funder-claim': 'fc-excel', annual: 'fin-xl', budget: 'fin-xl', 'budget-actual': 'fin-xl', payroll: 'fin-xl', trips: 'fin-xl', liabilities: 'fin-xl', assets: 'fin-xl' };
+const bad = [], list = { 'claim-letter': 'gl-excel', claims: 'fin-xl', requests: 'of-export-requests', expenses: 'fin-xl', receipts: 'fin-xl', cheques: 'fin-xl', treasury: 'fin-xl', settlement: 'st-excel', 'funder-claim': 'fc-excel', annual: 'fin-xl', budget: 'fin-xl', 'budget-actual': 'fin-xl', payroll: 'fin-xl', trips: 'fin-xl', liabilities: 'fin-xl', assets: 'fin-xl' };
 for (const [id, act] of Object.entries(list)) { await panel(A, id); const n = await A.locator(`[data-action="${act}"]:not([data-preview])`).count(), o = await preview(A, `[data-action="${act}"][data-preview] >> nth=0`).catch(e => ({ cells: 0, text: String(e.message).slice(0, 90) })); if (!n || o.cells < 8 || /undefined|NaN/.test(o.text + o.name)) bad.push(`${id}: ${n} ${o.cells} ${o.text.slice(0, 120)}`); }
 ok(`${Object.keys(list).length} شاشة: زر Excel والمعاينة يعملان بلا بيانات`, !bad.length, bad.join('\n'));
 await panel(A, 'reports'); const ids = await A.$$eval('[data-action="rp-open"]', l => l.map(x => x.dataset.id)), badR = [];
@@ -363,6 +363,30 @@ ok('المطالبة تُطبع وفيها تعديل المستخدم', /سطر
 ok('وتظهر في المطالبات السابقة', /مطالبات سابقة/.test(await text(A)) && /سبق إصدار/.test(await text(A)));
 await panel(B, 'funder-claim'); await shot(B, 'm-funder-claim');
 await panel(A, 'correspondence'); ok('وتُسجل في الصادر', /مطالبة مالية بمبلغ 165/.test(await text(A)), await text(A));
+});
+
+/* ---------- المطالبات المالية: خطاب من المصروفات الفعلية ---------- */
+await step('المطالبات المالية', async () => {
+const val = () => A.inputValue('#gl-letter'), total = async () => +(await A.innerText('#gl-total b')).replace(/[^\d.]/g, '').replace(/\.$/, ''), set = async (k, v) => { await A.fill(`[data-of-change="${k}"]`, v); await A.dispatchEvent(`[data-of-change="${k}"]`, 'change'); await wait(150); };
+await panel(A, 'claim-letter'); await set('glStart', '2020-01-01'); await set('glEnd', '2020-12-31');
+const all = await total(), n = await A.locator('.gl-row').count();
+ok('بنود المطالبة من المصروفات الفعلية، والصيغة عامة بلا جهة', n > 1 && all > 0 && /إلى من يهمه الأمر/.test(await val()), `${n} ${all} ${await val()}`);
+await A.fill('#gl-party', 'مؤسسة الخير'); ok('كتابة الجهة توجّه الخطاب إليها', /السادة \/ مؤسسة الخير/.test(await val()));
+await A.fill('#gl-letter', (await val()) + '\nسطر خاص');
+const first = +(await A.inputValue('.gl-row >> nth=0 >> .gl-amount')); await A.uncheck('.gl-row >> nth=0 >> [data-k="on"]');
+ok('استبعاد بند يخصمه من الإجمالي والخطاب ويبقي تعديل النص', Math.abs(await total() - (all - first)) < 0.01 && (await val()).includes((all - first).toLocaleString('en-US', { minimumFractionDigits: 2 })) && /سطر خاص/.test(await val()), `${await total()} ${all} ${first} ${await val()}`);
+await A.fill('.gl-row >> nth=1 >> .gl-amount', '٦٠'); await A.fill('.gl-row >> nth=1 >> .gl-item', 'بند معدل'); ok('تعديل المبلغ يوضح المسجل', /المسجل/.test(await A.innerText('.gl-row >> nth=1 >> .gl-was')));
+await A.click('[data-action="gl-add"]'); await A.keyboard.type('بند يدوي'); await A.fill('.gl-row >> nth=-1 >> .gl-amount', '25'); await shot(A, 'claim-letter');
+await A.click('[data-action="gl-print"]'); const out = await A.evaluate(() => window.printed); ok('الطباعة بالبنود المعدلة والمضافة', /بند معدل/.test(out) && /بند يدوي/.test(out) && /سطر خاص/.test(out), out);
+ok('Excel', await grab(A, () => A.click('[data-action="gl-excel"]:not([data-preview]):not([data-send])')));
+const sum = await total(); await A.selectOption('[data-of-change="glMode"]', 'total'); await A.click('[data-action="gl-print"]');
+ok('الإجمالي فقط: نفس المبلغ بلا جدول', await total() === sum && !/بند معدل/.test(await A.evaluate(() => window.printed)) && !/بيان بالمصروفات/.test(await val()));
+await A.selectOption('[data-of-change="glMode"]', 'detail'); await A.click('[data-action="gl-save"]'); await submit(A, 'حفظ المطالبة'); await wait(900);
+ok('المطالبة محفوظة وتُطبع ثانية', /مطالبات سابقة/.test(await text(A)) && /سبق إصدار/.test(await text(A)));
+await A.click('.fin-list [data-action="gl-print"]'); ok('النسخة المحفوظة كما صدرت', /بند يدوي/.test(await A.evaluate(() => window.printed)));
+await A.click('[data-action="gl-reset"]'); ok('استعادة البنود المسجلة', await total() === all);
+await panel(B, 'claim-letter'); await B.fill('[data-of-change="glStart"]', '2020-01-01'); await B.dispatchEvent('[data-of-change="glStart"]', 'change'); await wait(300); ok('لا تمرير أفقي على الهاتف', await overflow(B) <= 0); await shot(B, 'm-claim-letter');
+await B.evaluate(() => document.querySelector('.gl-rows').scrollIntoView()); await shot(B, 'm-claim-rows');
 });
 
 /* ---------- الإقفال ---------- */

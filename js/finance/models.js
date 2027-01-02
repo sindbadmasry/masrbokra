@@ -434,7 +434,7 @@ export function claimsModel(D, f = {}) {
   const by = new Map();
   list.forEach(c => { const k = c.requesterName || '', r = by.get(k) || { name: k, n2: 0, paid: 0, due: 0, wait: 0 }, s = split(c); r.n2++; ['paid', 'due', 'wait'].forEach(x => { r[x] = round2(r[x] + s[x]); }); by.set(k, r); });
   const money = [{ key: 'paid', label: 'تم صرفه', type: 'money', total: true }, { key: 'due', label: 'معتمد ينتظر الصرف', type: 'money', total: true }, { key: 'wait', label: 'قيد المراجعة', type: 'money', total: true }];
-  const title = `المطالبات المالية${f.status ? ` — ${S[f.status]}` : ''}`, period = f.start || f.end ? rangeText(f) : '';
+  const title = `مطالبات الموظفين${f.status ? ` — ${S[f.status]}` : ''}`, period = f.start || f.end ? rangeText(f) : '';
   return {
     fileName: [title, period].filter(Boolean).join(' - '), title, subtitle: period, name: 'المطالبات', portrait: false,
     kpis: [{ label: 'عدد المطالبات', v: rows.length, type: 'int' }, ...money.map(c => ({ label: c.label, v: sum(rows, r => r[c.key]), f: X => X.t('main').total(c.key) }))],

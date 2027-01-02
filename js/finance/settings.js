@@ -14,7 +14,7 @@ const TABS = [
 ];
 const ROLES = { funder: 'ممول', donor: 'متبرع', supplier: 'مورد', government: 'جهة حكومية', contact: 'جهة مراسلات' };
 const LISTS = [
-  ['claims', 'بنود المطالبات المالية', F.CLAIM_CATEGORIES, 'تظهر للموظفين عند تقديم مطالبة'], ['requests', 'أنواع الطلبات الإدارية', F.REQUEST_TYPES, 'تظهر للموظفين عند تقديم طلب', ['سلفة']], ['methods', 'طرق الدفع', F.PAYMENT_METHODS, '', ['نقدي', 'شيك']],
+  ['claims', 'بنود مطالبات الموظفين', F.CLAIM_CATEGORIES, 'تظهر للموظفين عند تقديم مطالبة'], ['requests', 'أنواع الطلبات الإدارية', F.REQUEST_TYPES, 'تظهر للموظفين عند تقديم طلب', ['سلفة']], ['methods', 'طرق الدفع', F.PAYMENT_METHODS, '', ['نقدي', 'شيك']],
   ['deductions', 'أنواع الخصومات', F.DEDUCTION_CATEGORIES, '', ['غياب', 'تأمينات', 'ضرائب']], ['bonuses', 'أنواع المكافآت والإضافات', F.BONUS_CATEGORIES, ''], ['assetStatus', 'حالات العهد', ['مستلمة', 'بالمخزن', 'تالفة', 'مفقودة', 'مرتجعة'], '']
 ];
 const COLS = { transactions: 'حركة', receipts: 'إيصال', cheques: 'شيك', settlements: 'تسوية', budgets: 'ميزانية', projects: 'مشروع', items: 'بند', parties: 'جهة', accounts: 'حساب', employees: 'موظف', payrolls: 'كشف مرتبات', advances: 'سلفة', adjustments: 'خصم/مكافأة', claims: 'مطالبة', requests: 'طلب', periods: 'شهر', tripSheets: 'كشف سائق', brooke: 'كشف بروك', assets: 'عهدة', meta: 'إعدادات', correspondence: 'خطاب', students: 'طالب', attendance: 'كشف حضور', performance: 'أداء يومي', activities: 'اختيار منهج', leaves: 'إجازة' };

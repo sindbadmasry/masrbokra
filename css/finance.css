@@ -190,8 +190,16 @@ button.fin-item { font: inherit; color: inherit; text-align: start; width: 100%;
 @media print { .fin-fab, .fin-undo, .fin-nav, .fin-subnav { display: none !important; } .print-doc .fin-table.wide { min-width: 0; } .print-doc .fin-table td, .print-doc .fin-table th { position: static; font-size: 9.5pt; padding: 4px; } .print-doc .office-summary { display: none; } }
 
 /* ---------- مطالبة ممول ---------- */
-.fc-label { display: block; font-weight: 700; font-size: 14px; margin-bottom: 6px; } #fc-letter { line-height: 1.95; font-size: 14.5px; margin-bottom: 12px; resize: vertical; }
+.fc-label { display: block; font-weight: 700; font-size: 14px; margin-bottom: 6px; } #fc-letter, #gl-letter { line-height: 1.95; font-size: 14.5px; margin-bottom: 12px; resize: vertical; }
 .fc-letter p { margin: 0 0 9px; font-size: 13.5pt; line-height: 1.9; text-align: justify; } .fc-letter p:first-child { font-weight: 700; }
+/* ---------- بنود المطالبات المالية ---------- */
+.gl-rows { display: grid; gap: 8px; } .gl-allrow { margin: 4px 0 10px; }
+.gl-row { display: grid; grid-template-columns: 22px minmax(130px, 1.2fr) minmax(150px, 2fr) 130px 150px; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; }
+.gl-row .input-field { margin: 0; min-width: 0; } .gl-row > input[type=checkbox] { width: 20px; height: 20px; margin: 0; }
+.gl-row.off .input-field { opacity: .45; text-decoration: line-through; } .gl-amount { font-weight: 700; text-align: center; }
+.gl-meta { grid-column: 5; grid-row: 1; color: var(--text-muted); } .gl-was { font-style: normal; color: var(--warning); } .gl-row .icon-btn { grid-column: 5; grid-row: 1; justify-self: end; }
+.gl-total { display: flex; justify-content: space-between; align-items: center; margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: var(--primary-soft); font-size: 15px; }
+@media (max-width: 759px) { .gl-row { grid-template-columns: 22px 1fr 112px; } .gl-text { grid-column: 2 / 4; grid-row: 2; } .gl-meta { grid-column: 2; grid-row: 3; } .gl-row .icon-btn { grid-column: 3; grid-row: 3; } }
 
 /* ---------- بيانات التقرير في Excel ---------- */
 #rd-year { width: auto; min-width: 100px; }
