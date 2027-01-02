@@ -18,7 +18,7 @@ const NUMERIC = new Set(['money', 'int', 'pct']);
  * نموذج الورقة:
  * { name, title, subtitle, meta: [[عنوان، قيمة]], params: [{ id, label, v, type }], kpis: [{ label, v, f, type }],
  *   tables: [{ id, title, columns: [{ key, label, type, width, total, f, bar }], rows, sections, totalLabel, footer: [{ id, label, cells: { key: { v, f, type } }, strong }], filter }],
- *   notes, words, signatures, portrait, onePage, freezeCols }
+ *   letter: نص خطاب يسبق الجداول، notes, words, signatures, portrait, onePage, freezeCols }
  * f: دالة تستقبل X (مراجع الخلايا) وترجع نص المعادلة.
  */
 export function buildWorkbook({ title, sheets, footer = '', theme = 'navy', creator }, { logo } = {}) {
@@ -145,6 +145,12 @@ function sheetXml(m, S, C, logo, footer, active) {
     });
   }
 
+  /* ---- نص الخطاب: كل فقرة في صف ---- */
+  if (m.letter) {
+    add([], 8);
+    m.letter.split('\n').filter(x => x.trim()).forEach((t, i) => merge(0, last, add(span(0, last, xf({ font: { size: 12, bold: i === 0 }, h: 'right' }), { v: `${t.trim()}\u200f` }), 19 * lines(t, totalW * 0.85) + 4)));
+  }
+
   /* ---- الجداول ---- */
   for (const t of tables) {
     add([], 8);
@@ -157,7 +163,7 @@ function sheetXml(m, S, C, logo, footer, active) {
     const hs = xf({ font: { bold: true, color: 'FFFFFF', size: cols.length > 9 ? 10 : 11 }, fill: C.primary, border: 'thin', h: 'center' });
     const headRow = add(cols.flatMap((c, i) => spread({ s: hs, v: c.label }, i)), Math.max(24, 15 * Math.max(...cols.map((c, i) => lines(c.label, cw[i])))));
     mergeWide();
-    if (titleRow === null) { titleRow = headRow; if (!m.noFreeze) freezeRow = headRow; }
+    if (titleRow === null) { titleRow = headRow; if (!m.noFreeze && !m.letter) freezeRow = headRow; }
     const cellOf = (c, i, row, style) => {
       let v = row[c.key], type = c.type;
       if (type === 'date') { const n = serial(v); if (n === null) type = undefined; else v = n; }

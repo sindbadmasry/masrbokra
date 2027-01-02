@@ -31,6 +31,8 @@ test('Word وExcel بجدول أو بالإجمالي فقط', () => {
   for (const totalOnly of [false, true]) {
     const c = JSON.parse(JSON.stringify(buildClaim({ ...f, rows, totalOnly }))), w = claimWord(c, letterText(letterParts(c)));
     assert.equal(w.blocks.some(b => b.kind === 'table'), !totalOnly); assert.equal(sum(claimTable(c).tables[0].rows), c.total);
+    const letter = letterText(letterParts(c)) + '\nسطر أضافه المستخدم', book = new TextDecoder().decode(buildWorkbook({ sheets: [claimTable(c, {}, letter)] }));
+    for (const line of letter.split('\n')) assert.ok(book.includes(line), line);
     for (const b of [buildWorkbook({ sheets: [claimTable(c)] }), buildDocx(w)]) { const x = new TextDecoder().decode(b); assert.ok(x.startsWith('PK') && !/undefined|NaN/.test(x)); }
   }
 });

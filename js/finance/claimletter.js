@@ -73,14 +73,14 @@ const signs = (s) => [{ label: s.accountantTitle || 'المحاسب', name: s.ac
 const shown = (c) => c.totalOnly ? [{ n: 1, date: '', item: `إجمالي المصروفات ${periodText(c)}`, text: '', amount: c.total }] : c.rows.map((r, i) => ({ n: i + 1, ...r }));
 
 /** البيان: طباعة وExcel */
-export function claimTable(c, settings = {}) {
+export function claimTable(c, settings = {}, letter = '') {
   const rows = shown(c), any = (k) => rows.some(r => r[k]);
   return {
-    fileName: `مطالبة مالية - ${c.party || GENERAL} - ${dmy(c.start)} إلى ${dmy(c.end)}`, title: `مطالبة مالية — ${c.party || GENERAL}`, subtitle: [c.project, `المصروفات ${periodText(c)}`].filter(Boolean).join(' — '), name: 'المطالبة',
-    kpis: [{ label: 'إجمالي المطالبة', v: c.total, f: X => X.t('main').total('amount') }],
+    fileName: `مطالبة مالية - ${c.party || GENERAL} - ${dmy(c.start)} إلى ${dmy(c.end)}`, title: `مطالبة مالية — ${c.party || GENERAL}`, subtitle: [c.project, `المصروفات ${periodText(c)}`].filter(Boolean).join(' — '), name: 'المطالبة', letter,
+    kpis: letter ? [] : [{ label: 'إجمالي المطالبة', v: c.total, f: X => X.t('main').total('amount') }],
     meta: [['الجهة', c.party || GENERAL], ...(c.serial ? [['رقم الصادر', c.serial]] : []), ...(c.date ? [['التاريخ', c.date]] : [])],
     tables: [{ id: 'main', title: 'بيان المصروفات', columns: [{ key: 'n', label: 'م', type: 'int', width: 6 }, ...(any('date') ? [{ key: 'date', label: 'التاريخ', type: 'date' }] : []), { key: 'item', label: 'البند', width: 30 }, ...(any('text') ? [{ key: 'text', label: 'البيان', width: 34 }] : []), { key: 'amount', label: 'المبلغ (ج.م)', type: 'money', total: true, width: 18 }], rows }],
-    words: F.amountInWords(c.total), signatures: signs(settings)
+    words: F.amountInWords(c.total), signatures: signs(settings).slice(letter ? 1 : 0)
   };
 }
 
@@ -193,7 +193,7 @@ export function initClaimLetter(core) {
   const issue = (el, fn) => { const x = target(el); if (!x) return; if (!(x.c.total > 0)) { ctx.toast('اختر بنداً واحداً على الأقل بمبلغ أكبر من صفر', 'warning'); return; } fn(x); };
   const mail = () => {
     const x = current(), party = S.parties.find(p => L.norm(p.name) === L.norm(x.c.party));
-    core.sendMail({ title: `إرسال مطالبة — ${esc(x.c.party || GENERAL)}`, partyId: party && party._id, subject: `مطالبة مالية بمبلغ ${fmt(x.c.total)} جنيه`, body: x.letter, files: () => x.c.totalOnly ? [wordFile(x)] : core.mailFiles(claimTable(x.c, S.settings), [wordFile(x)]) });
+    core.sendMail({ title: `إرسال مطالبة — ${esc(x.c.party || GENERAL)}`, partyId: party && party._id, subject: `مطالبة مالية بمبلغ ${fmt(x.c.total)} جنيه`, body: x.letter, files: () => x.c.totalOnly ? [wordFile(x)] : core.mailFiles(claimTable(x.c, S.settings, x.letter), [wordFile(x)]) });
   };
   const actions = {
     'gl-add': () => { draft.extra.push({ id: `x${++extraNo}`, extra: true, on: true, date: '', item: '', text: '', amount: 0 }); core.refresh(true); const all = document.querySelectorAll('.gl-row .gl-item'); if (all.length) all[all.length - 1].focus(); },
@@ -202,7 +202,7 @@ export function initClaimLetter(core) {
     'gl-rewrite': () => { draft.edited = null; core.refresh(true); },
     'gl-print': (el) => issue(el, print),
     'gl-word': (el) => issue(el, x => { const f = wordFile(x); ui.download(f.bytes, f.name, f.mime); }),
-    'gl-excel': (el) => { const x = target(el); if (x) ui.excel(claimTable(x.c, S.settings), !el.dataset.id && x.c.total > 0 ? mail : null); },
+    'gl-excel': (el) => { const x = target(el); if (x) ui.excel(claimTable(x.c, S.settings, x.letter), !el.dataset.id && x.c.total > 0 ? mail : null); },
     'gl-save': (el) => issue(el, ({ c, letter }) => core.openForm({
       title: 'تسجيل المطالبة في الصادر', submitLabel: 'حفظ وطباعة',
       fields: [{ id: 'i', type: 'info', html: `${esc(c.party || GENERAL)} — ${money(c.total)}. تُحفظ كما صدرت ولا تتغير بعد ذلك لو تغيرت المصروفات.` }, { id: 'serial', label: 'رقم الصادر', type: 'text', value: F.nextSerial(S.correspondence, 'out', today().slice(0, 4)), required: true, dir: 'ltr' }, { id: 'date', label: 'التاريخ', type: 'date', value: today(), required: true }],

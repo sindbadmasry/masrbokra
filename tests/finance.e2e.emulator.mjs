@@ -378,7 +378,8 @@ ok('استبعاد بند يخصمه من الإجمالي والخطاب ويب
 await A.fill('.gl-row >> nth=1 >> .gl-amount', '٦٠'); await A.fill('.gl-row >> nth=1 >> .gl-item', 'بند معدل'); ok('تعديل المبلغ يوضح المسجل', /المسجل/.test(await A.innerText('.gl-row >> nth=1 >> .gl-was')));
 await A.click('[data-action="gl-add"]'); await A.keyboard.type('بند يدوي'); await A.fill('.gl-row >> nth=-1 >> .gl-amount', '25'); await shot(A, 'claim-letter');
 await A.click('[data-action="gl-print"]'); const out = await A.evaluate(() => window.printed); ok('الطباعة بالبنود المعدلة والمضافة', /بند معدل/.test(out) && /بند يدوي/.test(out) && /سطر خاص/.test(out), out);
-ok('Excel', await grab(A, () => A.click('[data-action="gl-excel"]:not([data-preview]):not([data-send])')));
+ok('Excel وفيه نص الخطاب بتعديل المستخدم', await grab(A, () => A.click('[data-action="gl-excel"]:not([data-preview]):not([data-send])')) && /سطر خاص/.test(fs.readFileSync(files.at(-1), 'utf8')));
+const pv = await preview(A, '[data-action="gl-excel"][data-preview]'); ok('ومعاينة Excel تعرض الخطاب', /مؤسسة الخير[^]*سطر خاص[^]*بند معدل/.test(pv.text), pv.text);
 const sum = await total(); await A.selectOption('[data-of-change="glMode"]', 'total'); await A.click('[data-action="gl-print"]');
 ok('الإجمالي فقط: نفس المبلغ بلا جدول', await total() === sum && !/بند معدل/.test(await A.evaluate(() => window.printed)) && !/بيان بالمصروفات/.test(await val()));
 await A.selectOption('[data-of-change="glMode"]', 'detail'); await A.click('[data-action="gl-save"]'); await submit(A, 'حفظ المطالبة'); await wait(900);

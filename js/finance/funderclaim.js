@@ -51,10 +51,10 @@ const hasAdmin = (c) => c.rows.some(r => r.admin || r.pct);
 const monthCols = (many, pct, admin) => [...(many ? [{ key: 'project', label: 'المشروع', width: 24 }] : []), { key: 'month', label: 'الشهر', width: 18 }, { key: 'subtotal', label: 'المصروفات', type: 'money', total: true }, ...(admin ? [{ key: 'admin', label: adminLabel(pct, 'مصاريف إدارية'), type: 'money', total: true }] : []), { key: 'due', label: 'المستحق', type: 'money', total: true, f: X => admin ? `${X.c('subtotal')}+${X.c('admin')}` : X.c('subtotal') }, { key: 'collected', label: 'المسدد', type: 'money', total: true }, { key: 'remaining', label: 'المطلوب سداده', type: 'money', total: true, strong: true, width: 17, f: X => `${X.c('due')}-${X.c('collected')}` }];
 
 /** كشف المطالبة: شاشة وطباعة وExcel */
-export function claimModel(c, settings = {}) {
+export function claimModel(c, settings = {}, letter = '') {
   const same = c.rows.every(r => Math.abs(round2(r.subtotal + r.admin) - r.due) < 0.005), cols = monthCols(c.projects.length > 1, onePct(c), hasAdmin(c)).map(x => x.key === 'due' && !same ? Object.assign(x, { f: undefined }) : x);
   return {
-    fileName: `مطالبة ${c.funder} - ${monthLabel(c.from)}${c.to !== c.from ? ` إلى ${monthLabel(c.to)}` : ''}`, title: `مطالبة مالية — ${c.funder}`, subtitle: c.projects.join('، '), name: 'المطالبة',
+    fileName: `مطالبة ${c.funder} - ${monthLabel(c.from)}${c.to !== c.from ? ` إلى ${monthLabel(c.to)}` : ''}`, title: `مطالبة مالية — ${c.funder}`, subtitle: c.projects.join('، '), name: 'المطالبة', letter,
     kpis: [{ label: 'إجمالي المستحق', v: c.totals.due, f: X => X.t('main').total('due') }, { label: 'المسدد', v: c.totals.collected, f: X => X.t('main').total('collected') }, { label: 'المطلوب سداده', v: c.totals.remaining, f: X => X.t('main').total('remaining') }],
     meta: [['الممول', c.funder], ...(c.serial ? [['رقم الصادر', c.serial]] : []), ...(c.date ? [['التاريخ', c.date]] : [])],
     tables: [
@@ -124,12 +124,12 @@ export function initFunderClaim(core) {
   };
   const target = (el) => el.dataset.id ? saved(el.dataset.id) : current();
   const actions = {
-    'fc-print': (el) => { const x = target(el); if (x) print(x); }, 'fc-word': (el) => { const x = target(el); if (x) word(x); }, 'fc-excel': (el) => { const x = target(el) || { c: Object.assign(claimData(ui.data(), pick()), { funder: 'الممول' }) }; ui.excel(claimModel(x.c, S.settings), !el.dataset.id && x.c.rows.length ? () => actions['fc-mail']() : null); },
+    'fc-print': (el) => { const x = target(el); if (x) print(x); }, 'fc-word': (el) => { const x = target(el); if (x) word(x); }, 'fc-excel': (el) => { const x = target(el) || { c: Object.assign(claimData(ui.data(), pick()), { funder: 'الممول' }) }; ui.excel(claimModel(x.c, S.settings, x.letter), !el.dataset.id && x.c.rows.length ? () => actions['fc-mail']() : null); },
     'fc-mail': () => {
       const x = current(), D = ui.data(), c = x.c, on = new Set(c.rows.map(r => `${r.project}|${r.period}`)), n = M.namesOf(D);
       const docs = D.projects.filter(p => c.projects.includes(p.name)).flatMap(p => [...new Set(c.rows.filter(r => r.project === p.name).map(r => r.period))].filter(m => on.has(`${n.project(p._id)}|${m}`)).flatMap(m => M.docsOf(D, { projectId: p._id, funderId: c.funderId, from: m, to: m })));
       const letter = { name: `${claimModel(c).fileName}.docx`.replace(/[\\/:*?"<>|]/g, '-'), mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: buildDocx(claimDocx(Object.assign({ dateText: ctx.fmtDate(today()) }, c), x.letter, S.settings)) };
-      core.sendMail({ title: `إرسال مطالبة — ${esc(c.funder)}`, partyId: c.funderId, subject: `مطالبة مالية بمبلغ ${fmt(c.totals.remaining)} جنيه`, body: x.letter, docs: [...new Map(docs.map(d => [d.id, d])).values()], files: () => core.mailFiles(claimModel(c, S.settings), [letter]) });
+      core.sendMail({ title: `إرسال مطالبة — ${esc(c.funder)}`, partyId: c.funderId, subject: `مطالبة مالية بمبلغ ${fmt(c.totals.remaining)} جنيه`, body: x.letter, docs: [...new Map(docs.map(d => [d.id, d])).values()], files: () => core.mailFiles(claimModel(c, S.settings, x.letter), [letter]) });
     },
     'fc-save': () => {
       const { c, letter } = current();
