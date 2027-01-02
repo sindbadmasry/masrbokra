@@ -12,6 +12,7 @@
       "tools/**",
       "tests/**",
       "docs/**",
+      "mikrotik/**",
       "package*.json",
       "README.md",
       "*.log",

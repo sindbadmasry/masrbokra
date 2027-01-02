@@ -1,0 +1,27 @@
+:root{--bg:#eef2ee;--card:#fff;--ink:#14261f;--dim:#5b6b64;--line:#cfd9d3;--main:#0b6b4f;--on:#fff;--lamp:#e8a317;--bad:#a8261c;--badbg:#fbe9e6}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1714;--card:#15231e;--ink:#e9f1ed;--dim:#9db0a7;--line:#2c4038;--main:#3fbf95;--on:#07140f;--lamp:#f2b632;--bad:#ffb4a8;--badbg:#3a1a16}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:16px/1.7 "Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif;display:flex;align-items:center;justify-content:center;padding:20px 16px}
+main{width:100%;max-width:400px}
+h1{font-size:28px;line-height:1.35;margin:0 0 4px;overflow-wrap:anywhere}
+.sub{margin:0 0 20px;color:var(--dim)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+label{display:block;font-weight:600;margin:0 0 6px}
+input{width:100%;height:50px;padding:0 14px;margin:0 0 16px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:9px;direction:ltr;text-align:right}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--lamp);outline-offset:2px}
+.pw{position:relative}.pw input{padding-left:76px}
+.pw button{position:absolute;left:4px;top:3px;height:44px;padding:0 12px;border:0;background:none;color:var(--main);font:inherit;font-size:14px;cursor:pointer}
+.go{display:block;width:100%;min-height:50px;padding:10px;border:0;border-radius:9px;background:var(--main);color:var(--on);font:inherit;font-weight:700;text-align:center;text-decoration:none;cursor:pointer}
+.go.out{background:none;color:var(--bad);border:1px solid var(--line);margin-top:20px}
+.err{background:var(--badbg);color:var(--bad);border-radius:9px;padding:10px 14px;margin:0 0 16px}
+.link{display:block;text-align:center;margin-top:14px;color:var(--main)}
+.renew{margin-top:20px}
+.renew p{margin:0;display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.renew b{font-size:22px;direction:ltr;font-variant-numeric:tabular-nums}
+.track{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:6px 0}
+.track i{display:block;height:100%;width:0;background:var(--lamp)}
+.renew small,.help{color:var(--dim);font-size:14px}
+.help{text-align:center;margin:20px 0 0}.help a{color:var(--main);font-weight:700;direction:ltr;display:inline-block}
+dl{margin:0}dl div{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+dl div:last-child{border:0}dt{color:var(--dim)}dd{margin:0;font-weight:600;direction:ltr;overflow-wrap:anywhere}

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="pragma" content="no-cache">
+$(if refresh-timeout)<meta http-equiv="refresh" content="$(refresh-timeout-secs)">$(endif)
+<title>تسجيل الدخول</title>
+<link rel="stylesheet" href="/mq.css">
+</head>
+<body data-identity="$(identity)">
+<main>
+<h1 id="net">$(identity)</h1>
+<p class="sub">أنت متصل بالإنترنت</p>
+<div class="card">
+<dl>
+<div><dt>المستخدم</dt><dd>$(username)</dd></div>
+<div><dt>التحميل في هذه الجلسة</dt><dd>$(bytes-out-nice)</dd></div>
+<div><dt>الرفع في هذه الجلسة</dt><dd>$(bytes-in-nice)</dd></div>
+<div><dt>مدة الاتصال</dt><dd>$(uptime)</dd></div>
+<div><dt>عنوان الجهاز</dt><dd>$(ip)</dd></div>
+</dl>
+</div>
+<section class="renew">
+<p><span>تجديد الرصيد بعد</span><b id="left">--:--:--</b></p>
+<div class="track"><i id="bar"></i></div>
+<small>يتجدد يومياً الساعة <span id="at"></span>. لو الرصيد خلص قبلها يفضل النت شغال بسرعة <span id="slow"></span>.</small>
+</section>
+$(if login-by-mac != 'yes')<a class="go out" href="$(link-logout)">تسجيل الخروج</a>$(endif)
+<p class="help" id="help" hidden>للاشتراك والدعم: <a id="tel"></a></p>
+</main>
+<script src="/mq-config.js"></script>
+<script src="/mq.js"></script>
+</body>
+</html>

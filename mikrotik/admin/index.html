@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إدارة الاشتراكات</title>
+<style>
+:root{--bg:#eef2ee;--card:#fff;--ink:#14261f;--dim:#5b6b64;--line:#cfd9d3;--main:#0b6b4f;--on:#fff;--lamp:#c98500;--bad:#a8261c;--soft:#e2ebe5}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1714;--card:#15231e;--ink:#e9f1ed;--dim:#9db0a7;--line:#2c4038;--main:#3fbf95;--on:#07140f;--lamp:#f2b632;--bad:#ff9d8e;--soft:#1e3029}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif}
+.wrap{max-width:900px;margin:auto;padding:16px}
+h1{font-size:22px;margin:0}h2{font-size:20px;margin:0 0 14px}
+button,input,select{font:inherit;color:inherit}
+button{min-height:44px;padding:6px 14px;border:1px solid var(--line);border-radius:9px;background:var(--card);cursor:pointer}
+button.p{background:var(--main);border-color:var(--main);color:var(--on);font-weight:700}
+button.d{color:var(--bad)}button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:3px solid var(--lamp);outline-offset:2px}
+input,select{width:100%;height:46px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
+label{display:block;font-weight:600;font-size:14px}label input,label select{margin-top:4px;font-weight:400;font-size:16px}
+.ltr{direction:ltr;text-align:right}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.filters{display:flex;gap:8px;overflow-x:auto;margin:16px 0 12px;padding:3px}
+.filters button{white-space:nowrap}.filters [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.filters b{font-variant-numeric:tabular-nums}
+.tools{display:flex;gap:8px;margin-bottom:12px}.tools input{flex:1;min-width:0;background:var(--card)}
+.list{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.item{padding:14px 16px;border-bottom:1px solid var(--line)}.item:last-child{border:0}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.top strong{font-size:17px;overflow-wrap:anywhere}
+.state{font-size:14px;font-weight:700;white-space:nowrap;color:var(--dim)}
+.state.on{color:var(--main)}.state.slow{color:var(--lamp)}.state.off{color:var(--bad)}
+.meta{color:var(--dim);font-size:14px;margin:2px 0 8px;overflow-wrap:anywhere}
+.meta bdi{display:inline-block}
+.track{height:6px;border-radius:3px;background:var(--soft);overflow:hidden;margin:4px 0 10px}
+.track i{display:block;height:100%;background:var(--main)}.track.full i{background:var(--lamp)}
+.use{display:flex;justify-content:space-between;font-size:14px;font-variant-numeric:tabular-nums}
+.empty{padding:32px 16px;text-align:center;color:var(--dim)}
+.login{max-width:400px;margin:8vh auto}.login form,dialog form{display:grid;gap:14px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+dialog{width:min(520px,calc(100% - 24px));max-height:calc(100dvh - 24px);border:1px solid var(--line);border-radius:14px;background:var(--card);color:inherit;padding:20px}
+dialog::backdrop{background:#0009}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.two>*{min-width:0}
+.err{color:var(--bad);margin:0}.note{color:var(--dim);font-size:14px;margin:0}
+.warn{border:1px solid var(--lamp);border-radius:9px;padding:10px 14px;margin:12px 0 0}
+#toast{position:fixed;bottom:16px;right:16px;left:16px;max-width:420px;margin:auto;padding:12px 16px;border-radius:9px;background:var(--ink);color:var(--bg)}
+</style>
+</head>
+<body>
+<div class="wrap login" id="login" hidden>
+  <div class="box">
+    <h2>إدارة الاشتراكات</h2>
+    <form id="loginForm">
+      <label>عنوان الراوتر<input class="ltr" name="host" required inputmode="url" autocapitalize="none"></label>
+      <div class="two">
+        <label>مستخدم الراوتر<input class="ltr" name="user" required autocomplete="username" autocapitalize="none"></label>
+        <label>كلمة المرور<input class="ltr" name="password" type="password" autocomplete="current-password"></label>
+      </div>
+      <label>منفذ API<input class="ltr" name="port" value="8728" inputmode="numeric"></label>
+      <p class="err" role="alert"></p>
+      <button class="p">دخول</button>
+    </form>
+  </div>
+</div>
+
+<div class="wrap" id="app" hidden>
+  <header>
+    <h1>إدارة الاشتراكات</h1>
+    <div class="row"><button id="packs">الباقات</button><button id="refresh">تحديث الاستهلاك</button><button id="logout">خروج</button></div>
+  </header>
+  <p class="warn" id="warn" hidden>سكريبت الرصيد اليومي غير مركب على الراوتر. شغّل install.rsc أولاً حتى يُحسب الاستهلاك.</p>
+  <div class="filters" id="filters"></div>
+  <div class="tools"><input id="q" type="search" placeholder="ابحث بالاسم أو الرقم" aria-label="بحث"><button class="p" id="add">مشترك جديد</button></div>
+  <div class="list" id="list"></div>
+  <p class="note" id="foot"></p>
+</div>
+
+<dialog id="userDlg"><form id="userForm">
+  <h2></h2><input type="hidden" name="id">
+  <div class="two"><label>اسم المشترك<input name="name"></label><label>الموبايل<input class="ltr" name="phone" inputmode="tel"></label></div>
+  <div class="two"><label>اسم الدخول<input class="ltr" name="login" required autocomplete="off" autocapitalize="none"></label><label>كلمة المرور<input class="ltr" name="password" autocomplete="off" autocapitalize="none"></label></div>
+  <div class="two"><label>الباقة (السرعة)<select name="profile"></select></label><label>الرصيد اليومي (ميجا)<input class="ltr" name="quota" inputmode="numeric" placeholder="0 = بدون حد"></label></div>
+  <div class="two"><label>ينتهي في<input name="exp" type="date"></label><label>السعر<input class="ltr" name="price" inputmode="decimal"></label></div>
+  <p class="note">1 جيجا = 1024 ميجا. يعمل الاشتراك حتى آخر يوم الانتهاء.</p>
+  <p class="err" role="alert"></p>
+  <div class="row"><button class="p">حفظ</button><button type="button" data-close>إلغاء</button></div>
+</form></dialog>
+
+<dialog id="packDlg">
+  <h2>الباقات</h2><div class="list" id="packList"></div><br>
+  <form id="packForm"><input type="hidden" name="id">
+    <label>اسم الباقة<input name="name" required></label>
+    <div class="two"><label>السرعة رفع/تحميل<input class="ltr" name="rate" placeholder="1M/4M"></label><label>عدد الأجهزة للحساب<input class="ltr" name="shared" inputmode="numeric" value="1"></label></div>
+    <p class="err" role="alert"></p>
+    <div class="row"><button class="p">حفظ الباقة</button><button type="button" data-close>إغلاق</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let D = null, filter = "all", timer;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const size = mb => mb >= 1024 ? +(mb / 1024).toFixed(1) + " جيجا" : mb + " ميجا";
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const plus = n => { const d = new Date(today()); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const expired = u => u.exp && u.exp < today();
+
+const FILTERS = {
+  all: ["الكل", () => true],
+  online: ["متصل", u => u.online],
+  slow: ["سرعة مخفضة", u => u.slow],
+  soon: ["ينتهي خلال 3 أيام", u => u.exp && !expired(u) && u.exp <= plus(3)],
+  expired: ["منتهي", expired],
+  off: ["موقوف", u => u.disabled && !expired(u)]
+};
+
+function toast(t) { $("toast").textContent = t; $("toast").hidden = false; clearTimeout(timer); timer = setTimeout(() => $("toast").hidden = true, 4000); }
+
+async function api(action, body = {}) {
+  let res, data;
+  try {
+    res = await fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    data = await res.json();
+  } catch { throw new Error("برنامج الإدارة غير شغال. شغّل admin.py مرة أخرى"); }
+  if (res.status === 401) { show(null); }
+  if (!res.ok) throw new Error(data.error);
+  if (data.users) show(data);
+  return data;
+}
+
+function show(data) {
+  D = data;
+  $("login").hidden = !!data; $("app").hidden = !data;
+  if (data) render();
+}
+
+function state(u) {
+  if (expired(u)) return ["off", "منتهي"];
+  if (u.disabled) return ["off", "موقوف"];
+  if (u.slow) return ["slow", "سرعة مخفضة"];
+  return u.online ? ["on", "متصل"] : ["", "غير متصل"];
+}
+
+function render() {
+  $("warn").hidden = D.installed;
+  $("filters").innerHTML = Object.entries(FILTERS).map(([k, [t, f]]) =>
+    `<button data-f="${k}" aria-pressed="${k === filter}">${t} <b>${D.users.filter(f).length}</b></button>`).join("");
+  const q = $("q").value.trim().toLowerCase();
+  const rows = D.users.filter(FILTERS[filter][1]).filter(u => !q || [u.name, u.login, u.phone].join(" ").toLowerCase().includes(q));
+  $("list").innerHTML = rows.map(u => {
+    const [cls, txt] = state(u), pct = u.quota ? Math.min(100, u.used / u.quota * 100) : 0;
+    const meta = [u.name && u.login, u.phone, "باقة " + u.profile, u.exp && "ينتهي " + u.exp, u.price && u.price + " جنيه"].filter(Boolean);
+    return `<div class="item" data-id="${esc(u.id)}">
+      <div class="top"><strong>${esc(u.name || u.login)}</strong><span class="state ${cls}">${txt}</span></div>
+      <div class="meta">${meta.map(m => `<bdi>${esc(m)}</bdi>`).join("، ")}</div>
+      ${u.quota ? `<div class="use"><span>استهلك ${size(u.used)}</span><span>من ${size(u.quota)}</span></div><div class="track ${pct >= 100 ? "full" : ""}"><i style="width:${pct}%"></i></div>` : `<div class="meta">بدون حد يومي</div>`}
+      <div class="row"><button data-a="renew">تجديد 30 يوم</button><button data-a="edit">تعديل</button>${u.quota ? `<button data-a="reset">تصفير الاستهلاك</button>` : ""}<button data-a="toggle">${u.disabled ? "تشغيل" : "إيقاف"}</button><button class="d" data-a="delete">حذف</button></div>
+    </div>`;
+  }).join("") || `<p class="empty">${D.users.length ? "لا يوجد مشتركون بهذا البحث" : "لا يوجد مشتركون بعد. اضغط «مشترك جديد»"}</p>`;
+  $("foot").textContent = "أرقام الاستهلاك تُحفظ كل 10 دقائق. للأرقام اللحظية اضغط «تحديث الاستهلاك»." + (D.hour === null ? "" : ` التجديد اليومي الساعة ${D.hour}:00 (نظام 24 ساعة).`);
+  $("packList").innerHTML = D.packages.map(p => `<div class="item" data-id="${esc(p.id)}"><div class="top"><strong>${esc(p.name)}</strong><bdi dir="ltr">${esc(p.rate) || "بدون حد سرعة"}</bdi></div>
+    <div class="meta">${esc(p.shared)} جهاز للحساب</div><div class="row"><button data-a="edit">تعديل</button>${p.default ? "" : `<button class="d" data-a="delete">حذف</button>`}</div></div>`).join("");
+}
+
+function fill(form, values) {
+  form.reset();
+  form.elements.id.value = "";
+  form.querySelector(".err").textContent = "";
+  for (const k in values) if (form.elements[k]) form.elements[k].value = values[k] ?? "";
+}
+
+function openUser(u) {
+  const f = $("userForm");
+  f.elements.profile.innerHTML = D.packages.map(p => `<option value="${esc(p.name)}">${esc(p.name)}${p.rate ? " (" + esc(p.rate) + ")" : ""}</option>`).join("");
+  fill(f, u || { exp: plus(30) });
+  f.querySelector("h2").textContent = u ? "تعديل مشترك" : "مشترك جديد";
+  $("userDlg").showModal();
+}
+
+async function busy(btn, work, done) {
+  btn.disabled = true;
+  try { await work(); if (done) toast(done); } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+}
+
+function onSubmit(form, action, done) {
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const btn = form.querySelector(".p"), err = form.querySelector(".err");
+    err.textContent = ""; btn.disabled = true;
+    try { await api(action, Object.fromEntries(new FormData(form))); done(); }
+    catch (x) { err.textContent = x.message; }
+    finally { btn.disabled = false; }
+  };
+}
+
+onSubmit($("loginForm"), "login", () => { $("loginForm").elements.password.value = ""; });
+onSubmit($("userForm"), "user", () => { $("userDlg").close(); toast("تم الحفظ"); });
+onSubmit($("packForm"), "package", () => { fill($("packForm"), {}); toast("تم حفظ الباقة"); });
+
+document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
+$("q").oninput = render;
+$("add").onclick = () => openUser();
+$("packs").onclick = () => { fill($("packForm"), {}); $("packDlg").showModal(); };
+$("logout").onclick = async () => { try { await api("logout"); } catch {} show(null); };
+$("refresh").onclick = e => { toast("جارٍ التحديث، حتى 30 ثانية"); busy(e.target, () => api("refresh"), "تم تحديث الاستهلاك"); };
+$("filters").onclick = e => { const b = e.target.closest("[data-f]"); if (b) { filter = b.dataset.f; render(); } };
+
+$("list").onclick = e => {
+  const b = e.target.closest("[data-a]"); if (!b) return;
+  const u = D.users.find(x => x.id === b.closest(".item").dataset.id), who = u.name || u.login;
+  const a = b.dataset.a;
+  if (a === "edit") openUser(u);
+  if (a === "renew" && confirm(`تجديد اشتراك ${who} لمدة 30 يوم؟`)) busy(b, () => api("renew", { id: u.id, days: 30 }), "تم التجديد");
+  if (a === "reset") { toast("جارٍ التصفير، حتى 30 ثانية"); busy(b, () => api("reset", { id: u.id }), "تم تصفير استهلاك " + who); }
+  if (a === "toggle") busy(b, () => api("toggle", { id: u.id, disabled: !u.disabled }), u.disabled ? "تم التشغيل" : "تم الإيقاف");
+  if (a === "delete" && confirm(`حذف ${who} نهائياً؟`)) busy(b, () => api("delete", { id: u.id }), "تم الحذف");
+};
+$("packList").onclick = e => {
+  const b = e.target.closest("[data-a]"); if (!b) return;
+  const p = D.packages.find(x => x.id === b.closest(".item").dataset.id);
+  if (b.dataset.a === "edit") fill($("packForm"), p);
+  else if (confirm(`حذف باقة ${p.name}؟`)) busy(b, () => api("package-delete", { id: p.id }), "تم حذف الباقة");
+};
+
+api("data").catch(() => show(null));
+</script>
+</body>
+</html>

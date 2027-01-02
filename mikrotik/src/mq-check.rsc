@@ -1,0 +1,11 @@
+# mq-check: open New Terminal and run:  /system script run mq-check
+:put ("RouterOS:        " . [/system resource get version])
+:put ("Clock:           " . [/system clock get date] . " " . [/system clock get time])
+:put ("Scheduler runs:  " . [/system scheduler get [find name="mq-scheduler"] run-count])
+:put ("Users w/ quota:  " . [:len [/ip hotspot user find where comment~"quota=[1-9]"]])
+:put ("Online now:      " . [:len [/ip hotspot active find]])
+:put ("Slowed now:      " . [:len [/ip firewall address-list find where list="mq-slow"]])
+:put ("Mangle rules:    " . [:len [/ip firewall mangle find where comment="mq-slow"]] . " (should be 2)")
+:put ("Queues:          " . [:len [/queue tree find where comment="mq-slow"]] . " (should be 2)")
+:put ("Active fasttrack:" . [:len [/ip firewall filter find where action=fasttrack-connection and disabled=no and dynamic=no]] . " (should be 0)")
+:put ("Saved usage:     " . [/system script get [find name="mq-state"] source])

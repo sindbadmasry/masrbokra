@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="pragma" content="no-cache">
+<title>تسجيل الدخول</title>
+<link rel="stylesheet" href="/mq.css">
+</head>
+<body data-identity="$(identity)">
+<main>
+<h1 id="net">$(identity)</h1>
+<p class="sub">سجّل دخولك للاتصال بالإنترنت</p>
+<div class="card">
+$(if error)<p class="err" id="err" role="alert">$(error)</p>$(endif)
+<form name="login" action="$(link-login-only)" method="post" onsubmit="return doLogin()">
+<input type="hidden" name="dst" value="$(link-orig)">
+<input type="hidden" name="popup" value="true">
+<label for="u">اسم المستخدم</label>
+<input id="u" name="username" type="text" value="$(username)" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+<label for="p">كلمة المرور</label>
+<div class="pw"><input id="p" name="password" type="password" autocomplete="current-password"><button type="button" id="eye">إظهار</button></div>
+<button class="go" type="submit">دخول</button>
+</form>
+$(if trial == 'yes')<a class="link" href="$(link-login-only)?dst=$(link-orig-esc)&amp;username=T-$(mac-esc)">تجربة مجانية</a>$(endif)
+</div>
+<section class="renew">
+<p><span>تجديد الرصيد بعد</span><b id="left">--:--:--</b></p>
+<div class="track"><i id="bar"></i></div>
+<small>يتجدد يومياً الساعة <span id="at"></span>. لو الرصيد خلص قبلها يفضل النت شغال بسرعة <span id="slow"></span>.</small>
+</section>
+$(if chap-id)
+<form name="sendin" action="$(link-login-only)" method="post" hidden>
+<input type="hidden" name="username">
+<input type="hidden" name="password">
+<input type="hidden" name="dst" value="$(link-orig)">
+<input type="hidden" name="popup" value="true">
+</form>
+<script src="/md5.js"></script>
+<script>
+function doLogin() {
+  document.sendin.username.value = document.login.username.value;
+  document.sendin.password.value = hexMD5('$(chap-id)' + document.login.password.value + '$(chap-challenge)');
+  document.sendin.submit();
+  return false;
+}
+</script>
+$(else)
+<script>function doLogin() { return true; }</script>
+$(endif)
+<p class="help" id="help" hidden>للاشتراك والدعم: <a id="tel"></a></p>
+</main>
+<script src="/mq-config.js"></script>
+<script src="/mq.js"></script>
+</body>
+</html>
