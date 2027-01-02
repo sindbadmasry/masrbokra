@@ -124,6 +124,7 @@ export function initCash(core) {
   function voidOps(t, reason) {
     const ops = [{ op: 'update', col: 'transactions', id: t._id, months: t, data: { void: true, voidReason: reason } }], k = t.source || {};
     if (k.kind === 'claim') ops.push({ op: 'update', col: 'claims', id: k.id, data: { status: 'Approved', paidDate: '', transactionId: '' } });
+    if (k.kind === 'brooke' && S.brooke.some(b => b._id === k.id)) ops.push({ op: 'update', col: 'brooke', id: k.id, data: { status: 'draft', paidDate: '', transactionId: '' } });
     if (k.kind === 'advance') ops.push({ op: 'update', col: 'advances', id: k.id, data: { status: 'Cancelled' } });
     if (k.kind === 'payroll') { const p = S.payrolls.find(x => x.month === k.id); if (p) { ops.push({ op: 'update', col: 'payrolls', id: k.id, data: { status: 'approved', paidDate: '', paidAt: '', transactionId: '' } }); p.lines.forEach(l => ops.push({ op: 'update', col: 'payslips', id: `${k.id}_${l.employeeId}`, data: { status: 'approved' } })); } }
     if (t.receiptId && S.receipts.some(r => r._id === t.receiptId)) ops.push({ op: 'update', col: 'receipts', id: t.receiptId, data: { void: true, voidReason: reason } });

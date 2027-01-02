@@ -242,6 +242,21 @@ await row('سائق تجريبي').locator('[data-action="of-delete-employee"]')
 await row('مدرس اللصق').locator('[data-action="of-delete-employee"]').click(); await wait(900); ok('حذف موظف بلا سجلات', await row('مدرس اللصق').count() === 0 && await has(A, 'مدرسة اللصق'));
 });
 
+/* ---------- كشف بروك ---------- */
+await step('كشف بروك', async () => {
+const y = new Date().getFullYear(), sel = '[data-action="of-pay-tab"][data-tab="brooke"]', create = async (p) => { await panel(p, 'payroll'); await p.click(sel); await p.click('[data-action="br-new"]'); await p.fill('#of-f-rate', '1000'); for (const m of ['01', '02', '03']) await p.check(`#br-months input[value="${y}-${m}"]`); };
+await create(A); await A.check('#br-all'); const first = A.locator('#br-people [data-k="0"]'); await first.fill('2500');
+await A.fill('#of-f-rate', '1100'); ok('التلقائي يتغير واليدوي ثابت', await first.inputValue() === '2500' && await A.inputValue('#br-people [data-k="1"]') === '3300');
+await shot(A, 'brooke-form'); await submit(A, 'حفظ كشف بروك'); ok('كشف بروك: 2500 + 3300', await has(A, '5,800') && await has(A, 'عن 3 أشهر: يناير، فبراير، مارس'), await text(A));
+await A.click('[data-action="br-print"]'); ok('طباعة كشف بروك بالشهور', /عن 3 أشهر[\s\S]*التوقيع/.test(await A.evaluate(() => window.printed)));
+await A.click('[data-action="br-pay"]'); await submit(A, 'صرف كشف بروك'); ok('الكشف مصروف ومقفل', await has(A, 'إلغاء الصرف') && !(await A.locator('[data-action="br-edit"]').count())); await shot(A, 'brooke');
+await panel(A, 'expenses'); ok('المصروف في الدفتر', await has(A, '5,800'), await text(A));
+await create(B); await B.check('#br-people [data-on="1"]'); ok('نموذج بروك لا يخرج عن عرض الهاتف', await overflow(B) <= 1); await shot(B, 'm-brooke-form'); await submit(B, 'كشف ثان'); ok('تنبيه تكرار الشهر', await has(B, 'سبق الصرف'), await text(B)); ok('بطاقة بروك داخل عرض الهاتف', await overflow(B) <= 1); await B.locator('[data-action="br-del"]').scrollIntoViewIfNeeded(); await shot(B, 'm-brooke');
+await B.click('[data-action="br-del"]'); ok('حذف المسودة', await B.waitForFunction(() => !document.querySelector('[data-action="br-del"]'), null, { timeout: 4000 }).then(() => true, () => false));
+await panel(A, 'payroll'); await A.click('#office-panel-body [data-action="fin-void"]'); await A.fill('#of-f-reason', 'تجربة'); await submit(A, 'إلغاء صرف بروك'); ok('إلغاء الصرف يعيده مسودة', await has(A, 'مسودة') && await A.locator('[data-action="br-edit"]').count() === 1, await text(A));
+await A.click('[data-action="of-pay-tab"][data-tab="teachers"]');
+});
+
 /* ---------- المستندات: كاميرا، دمج، Drive، روابط، وإيميل ---------- */
 await step('المستندات', async () => {
 const png = await A.evaluate(async ({ d, w, h }) => { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(new ImageData(Uint8ClampedArray.from(atob(d), x => x.charCodeAt(0)), w, h), 0, 0); return c.toDataURL('image/jpeg', 0.9).split(',')[1]; }, { d: Buffer.from(shotImg.img.data).toString('base64'), w: shotImg.img.width, h: shotImg.img.height });

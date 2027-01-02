@@ -83,3 +83,11 @@ test('حذف موظف: مسموح لمن لا سجلات له فقط', () => {
   assert.deepEqual(L.employeeRecords('new', D), []); assert.deepEqual(L.employeeRecords('e2', D), ['كشوف مرتبات معتمدة', 'كشوف حضور سائقين']);
   assert.deepEqual(L.employeeRecords('x', { accounts: [{ holderEmployeeId: 'x' }], advances: [{ employeeId: 'x' }] }), ['سلف', 'عهد']);
 });
+
+test('كشف بروك: أسماء الشهور والتكرار والأعمدة الثلاثة', () => {
+  assert.equal(F.monthsText(['2027-01']), 'عن شهر يناير 2027'); assert.equal(F.monthsText(['2027-01', '2026-12']), 'عن شهرين: ديسمبر 2026، يناير 2027');
+  assert.equal(F.monthsText(['2027-03', '2027-01', '2027-02']), 'عن 3 أشهر: يناير، فبراير، مارس 2027');
+  const old = { _id: 'o', status: 'paid', months: ['2027-01', '2027-02'], rows: [{ employeeId: 'e1', name: 'أ' }] }, b = { _id: 'n', status: 'draft', months: ['2027-02', '2027-03'], rows: [{ employeeId: 'e1', name: 'أ', amount: 2000 }, { employeeId: 'e2', name: 'ب', amount: 1500 }], total: 3500 };
+  assert.deepEqual(F.brookeOverlap(b, [old, b]), [{ name: 'أ', months: ['2027-02'] }]); assert.deepEqual(F.brookeOverlap(b, [{ ...old, status: 'draft' }]), []);
+  const m = M.brookeModel({ settings: {} }, b); assert.deepEqual(m.tables[0].columns.map(c => c.label), ['الاسم', 'المبلغ', 'التوقيع']); assert.ok(!/undefined|NaN/.test(text(m)));
+});

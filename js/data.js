@@ -524,7 +524,7 @@ export function saveChoices(me, { add = [], update = [], remove = [] } = {}) {
 
 /** المجموعات المسموح الكتابة فيها من شاشة الشؤون الإدارية (والصلاحيات تفرضها firestore.rules) */
 const OFFICE_COLLECTIONS = new Set(['employees', 'requests', 'claims', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'documents', 'meta',
-  'accounts', 'items', 'parties', 'projects', 'receipts', 'cheques', 'settlements', 'budgets', 'tripSheets', 'assets', 'attachments', 'periods', 'auditLog']);
+  'accounts', 'items', 'parties', 'projects', 'receipts', 'cheques', 'settlements', 'budgets', 'tripSheets', 'brooke', 'assets', 'attachments', 'periods', 'auditLog']);
 
 /** مجموعات يُسمح بالاشتراك فيها للقراءة فقط من الشؤون الإدارية */
 const OFFICE_READ_ONLY = new Set(['leaves']);
@@ -622,7 +622,7 @@ export async function officeBatch(me, ops, label = 'officeBatch') {
 
 const BACKUP_COLLECTIONS = ['users', 'students', 'activities', 'attendance', 'performance', 'leaves',
   'employees', 'requests', 'claims', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'documents',
-  'accounts', 'items', 'parties', 'projects', 'receipts', 'cheques', 'settlements', 'budgets', 'tripSheets', 'assets', 'financeMeta'];
+  'accounts', 'items', 'parties', 'projects', 'receipts', 'cheques', 'settlements', 'budgets', 'tripSheets', 'brooke', 'assets', 'financeMeta'];
 /** مجموعات تُحفظ في النسخة ولا تُسترجع آلياً: سجل التعديلات لا يُكتب إلا لحظة التعديل، والإقفال قرار المدير */
 const BACKUP_READ_ONLY = ['auditLog', 'periods'];
 const FINANCE_META = ['finance', 'financeLists'];

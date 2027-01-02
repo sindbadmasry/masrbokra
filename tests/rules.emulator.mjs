@@ -456,6 +456,10 @@ await t('إرجاع الدخول الأصلي', async () => {
   await t('السائق يقرأ كشفه هو فقط', async () => {
     await assertSucceeds(put(finance, 'tripSheets/e1_2025-03', { employeeId: 'e1', employeeUid: 't1', period: '2025-03', routes: [], days: {} }));
     await assertSucceeds(put(finance, 'tripSheets/e9_2025-03', { employeeId: 'e9', employeeUid: 'zz', period: '2025-03', routes: [], days: {} }));
+    const br = (status, total = 100) => ({ months: ['2025-03'], rows: [], total, status });
+    await assertSucceeds(put(finance, 'brooke/b1', br('draft'))); await assertFails(getDoc(doc(teacher, 'brooke/b1'))); await assertFails(put(teacher, 'brooke/b2', br('draft')));
+    await assertSucceeds(put(finance, 'brooke/b1', br('paid'))); await assertFails(put(finance, 'brooke/b1', br('paid', 500))); await assertFails(deleteDoc(doc(finance, 'brooke/b1')));
+    await assertSucceeds(put(finance, 'brooke/b1', br('draft'))); await assertSucceeds(deleteDoc(doc(finance, 'brooke/b1')));
     await assertSucceeds(getDoc(doc(teacher, 'tripSheets/e1_2025-03')));
     await assertFails(getDoc(doc(teacher, 'tripSheets/e9_2025-03')));
   });

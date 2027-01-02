@@ -16,6 +16,7 @@ import { initSettle } from './finance/settle.js';
 import { initFunderClaim } from './finance/funderclaim.js';
 import { initCloud } from './finance/cloud.js';
 import { initPeople } from './finance/people.js';
+import { initBrooke } from './finance/brooke.js';
 import { initReports } from './finance/reports.js';
 import { initSettings } from './finance/settings.js';
 import { initImport } from './finance/importui.js';
@@ -30,7 +31,7 @@ let monthUnsub = null;
 const S = {
   requests: [], claims: [], employees: [], adjustments: [], advances: [], payrolls: [], payslips: [],
   transactions: [], correspondence: [], leaves: [], documents: [], settings: {}, lists: {},
-  accounts: [], items: [], parties: [], projects: [], receipts: [], cheques: [], settlements: [], budgets: [], tripSheets: [], assets: [], periods: [], monthAttendance: [], monthAttendanceKey: ''
+  accounts: [], items: [], parties: [], projects: [], receipts: [], cheques: [], settlements: [], budgets: [], tripSheets: [], brooke: [], assets: [], periods: [], monthAttendance: [], monthAttendanceKey: ''
 };
 const UI = { panel: 'home' };
 
@@ -72,7 +73,8 @@ export function initOffice(context) {
   ctx = context;
   Object.assign(core, { ctx, me: () => me });
   const ui = core.ui = createUI(core);
-  const mods = [initCash(core), initSettle(core), initPeople(core), initReports(core), initSettings(core), initImport(core), initFunderClaim(core), initCloud(core)];
+  const mods = [initCash(core), initSettle(core), initPeople(core), initReports(core), initSettings(core), initImport(core), initFunderClaim(core), initCloud(core), initBrooke(core)];
+  core.brooke = mods[8];
   core.settle = mods[1];
   core.cash = mods[0];
   const models = { payroll: () => { const m = payTab() === 'drivers' ? driversModel(currentPayrollData()) : M.payrollTabModel(ui.data(), currentPayrollData(), payTab()); if (M.sheetsOf(m).length) return m; ctx.toast('لا يوجد سائقون في هذا الكشف', 'warning'); return null; }, payrollBook: () => { const m = M.payrollBook(ui.data(), currentPayrollData()); if (m.sheets.length) return m; ctx.toast('لا يوجد موظفون في الكشف', 'warning'); return null; }, claims: () => M.claimsModel(ui.data(), { status: UI.claimStatus }) };
@@ -124,7 +126,7 @@ export function startOffice(user) {
   };
   if (isFinance()) {
     ['requests', 'claims', 'employees', 'adjustments', 'advances', 'payrolls', 'payslips', 'transactions', 'correspondence', 'leaves', 'documents',
-      'accounts', 'items', 'parties', 'projects', 'receipts', 'cheques', 'settlements', 'budgets', 'tripSheets', 'assets', 'periods'].forEach(c => sub(c));
+      'accounts', 'items', 'parties', 'projects', 'receipts', 'cheques', 'settlements', 'budgets', 'tripSheets', 'brooke', 'assets', 'periods'].forEach(c => sub(c));
     unsubs.push(DB.watchFinanceSettings(s => { const u = S.settings.cloudUrl; S.settings = s || {}; schedule(); if (S.settings.cloudUrl !== u) core.cloud.work(); }, () => {}));
     unsubs.push(DB.watchOffice('attachments', core.cloud.setQueue, () => {}, 'cloud', 'wait'));
   } else {
@@ -599,8 +601,10 @@ const PANELS = {
       const driversHTML = () => !part.lines.length ? core.ui.empty('لا يوجد سائقون. اكتب الوظيفة «سائق» في بيانات الموظف.') : `
         <select class="input-field" data-of-change="payDriver" aria-label="السائق">${options([['', 'كل السائقين'], ...part.lines.map(l => [l.employeeId, l.name])], UI.payDriver)}</select>
         ${M.sheetsOf(driversModel(data)).map(m => `<h4 class="office-group">${esc(m.title)}</h4>${core.ui.modelHTML(m)}`).join('')}`;
-      return `
-        <div class="fin-chips" role="tablist">${PAY_TABS.map(([id, name]) => `<button type="button" role="tab" aria-selected="${id === tab}" class="chip ${id === tab ? 'on' : ''}" data-action="of-pay-tab" data-tab="${id}">${name} (${data.lines.filter(inTab(id)).length})</button>`).join('')}</div>
+      const tabsHTML = `
+        <div class="fin-chips" role="tablist">${PAY_TABS.map(([id, name]) => `<button type="button" role="tab" aria-selected="${id === tab}" class="chip ${id === tab ? 'on' : ''}" data-action="of-pay-tab" data-tab="${id}">${name} (${id === 'brooke' ? S.brooke.length : data.lines.filter(inTab(id)).length})</button>`).join('')}</div>`;
+      if (tab === 'brooke') return tabsHTML + core.brooke.html();
+      return `${tabsHTML}
         <div class="office-summary">
           <div class="stat-item"><span class="value">${part.totals.employees}</span><span class="label">موظف</span></div>
           <div class="stat-item"><span class="value" style="font-size:16px; color:var(--danger)">${money(part.totals.deductions)}</span><span class="label">الخصومات</span></div>
@@ -654,7 +658,7 @@ function computeMonthPayroll(month) {
   return F.computePayroll({ month, employees: S.employees, adjustments: S.adjustments, advances: S.advances, absences, tripSheets: S.tripSheets, settings: S.settings });
 }
 
-const PAY_TABS = [['teachers', 'كشف المدرسين'], ['drivers', 'كشف السائقين'], ['workers', 'كشف العمال'], ['bank', 'التحويل البنكي']];
+const PAY_TABS = [['teachers', 'كشف المدرسين'], ['drivers', 'كشف السائقين'], ['workers', 'كشف العمال'], ['bank', 'التحويل البنكي'], ['brooke', 'كشف بروك']];
 const payTab = () => UI.payTab || 'teachers';
 const driversModel = (data) => M.payrollTabModel(core.ui.data(), data, 'drivers', data.lines.some(l => l.employeeId === UI.payDriver && F.staffGroup(l) === 'drivers') ? UI.payDriver : '');
 
@@ -763,7 +767,7 @@ function afterSave(res) {
 }
 
 /** المجموعات التي يُسجل كل تعديل فيها بالقديم والجديد */
-const AUDITED = new Set(['transactions', 'receipts', 'cheques', 'settlements', 'budgets', 'projects', 'items', 'parties', 'accounts', 'employees', 'payrolls', 'advances', 'adjustments', 'claims', 'requests', 'periods', 'tripSheets', 'assets', 'meta', 'correspondence']);
+const AUDITED = new Set(['transactions', 'receipts', 'cheques', 'settlements', 'budgets', 'projects', 'items', 'parties', 'accounts', 'employees', 'payrolls', 'advances', 'adjustments', 'claims', 'requests', 'periods', 'tripSheets', 'brooke', 'assets', 'meta', 'correspondence']);
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 /** Firestore لا يقبل undefined */
 const clean = (v) => Array.isArray(v) ? v.map(clean) : v && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, clean(x)])) : v;

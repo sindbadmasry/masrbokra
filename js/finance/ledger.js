@@ -426,7 +426,7 @@ export function applyPlan(data, ops) {
 export function employeeRecords(id, D) {
   const has = (list) => (list || []).some(x => x.employeeId === id);
   return [
-    [(D.payrolls || []).some(p => has(p.lines)) || has(D.payslips), 'كشوف مرتبات معتمدة'], [has(D.advances), 'سلف'], [has(D.adjustments), 'خصومات أو مكافآت'], [has(D.tripSheets), 'كشوف حضور سائقين'],
+    [(D.payrolls || []).some(p => has(p.lines)) || has(D.payslips), 'كشوف مرتبات معتمدة'], [has(D.advances), 'سلف'], [has(D.adjustments), 'خصومات أو مكافآت'], [has(D.tripSheets), 'كشوف حضور سائقين'], [(D.brooke || []).some(b => has(b.rows)), 'كشوف بروك'],
     [has(D.assets) || (D.accounts || []).some(a => a.holderEmployeeId === id), 'عهد']
   ].filter(([found]) => found).map(([, name]) => name);
 }

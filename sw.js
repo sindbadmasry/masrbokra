@@ -1,5 +1,5 @@
 // غيّر رقم الإصدار عند أي تحديث للملفات ليتم مسح الكاش القديم
-const CACHE_NAME = 'masrbokra-v12.7';
+const CACHE_NAME = 'masrbokra-v12.8';
 const RUNTIME_CACHE = 'masrbokra-runtime-v1';
 // غيّر الرقم عند تحديث js/vendor/ocr أو js/vendor/pdfjs
 const ENGINE_CACHE = 'masrbokra-engines-v1';
@@ -25,6 +25,7 @@ const APP_SHELL = [
   './js/finance/funderclaim.js',
   './js/finance/cloud.js',
   './js/finance/people.js',
+  './js/finance/brooke.js',
   './js/finance/reports.js',
   './js/finance/settings.js',
   './js/finance/importer.js',

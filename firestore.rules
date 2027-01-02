@@ -327,6 +327,14 @@ service cloud.firestore {
       allow create, update: if isFinance() && validPeriod(request.resource.data.period) && request.resource.data.days is map
         && id == request.resource.data.employeeId + '_' + request.resource.data.period;
     }
+    // كشف بروك: المصروف مقفل، ولا يُعدّل أو يُحذف إلا بعد إلغاء الصرف (عودته مسودة)
+    match /brooke/{id} {
+      allow read: if isFinance();
+      allow create, update: if isFinance() && request.resource.data.rows is list && request.resource.data.months is list
+        && request.resource.data.total is number && request.resource.data.total > 0 && request.resource.data.status in ['draft', 'paid']
+        && (resource == null || resource.data.status == 'draft' || request.resource.data.status == 'draft');
+      allow delete: if isFinance() && resource.data.status == 'draft';
+    }
     match /assets/{id} {
       allow read: if isFinance() || owns('employeeUid');
       allow create, update: if isFinance() && hasName();

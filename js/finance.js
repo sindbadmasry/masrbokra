@@ -141,6 +141,22 @@ export function payrollPart(payroll, keep) {
   return Object.assign({}, payroll, { lines, totals: { employees: lines.length, gross: sum(lines, l => l.gross), deductions: sum(lines, l => l.deductions), net: sum(lines, l => l.net) } });
 }
 
+/* ---------------- كشف بروك ---------------- */
+
+/** «عن 3 أشهر: يناير، فبراير 2027، ...» وتُذكر السنة مرة واحدة لشهورها */
+export function monthsText(months) {
+  const list = [...months].sort(), n = list.length;
+  if (n === 1) return `عن شهر ${monthLabel(list[0])}`;
+  const years = [...new Set(list.map(m => m.slice(0, 4)))];
+  const names = years.map(y => `${list.filter(m => m.startsWith(y)).map(m => AR_MONTHS[+m.slice(5) - 1]).join('، ')} ${y}`).join('، ');
+  return `عن ${n === 2 ? 'شهرين' : `${n} ${n <= 10 ? 'أشهر' : 'شهراً'}`}: ${names}`;
+}
+/** من صُرف له نفس الشهر في كشف بروك آخر */
+export function brookeOverlap(sheet, all) {
+  const paid = (all || []).filter(b => b._id !== sheet._id && b.status === 'paid');
+  return sheet.rows.map(r => ({ name: r.name, months: sheet.months.filter(m => paid.some(b => b.months.includes(m) && b.rows.some(x => x.employeeId === r.employeeId))) })).filter(o => o.months.length);
+}
+
 /* ---------------- الزيادة السنوية ---------------- */
 
 /** الأساسي الساري في شهر: baseSalary هو الأحدث، وما قبل سريان زيادة يُحسب بالأساسي القديم */

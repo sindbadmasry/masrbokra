@@ -356,6 +356,14 @@ export function payrollBook(D, payroll) {
   return { fileName: `كشوف المرتبات - ${monthLabel(payroll.month)}`, title: `كشوف مرتبات شهر ${monthLabel(payroll.month)}`, sheets: ['teachers', 'drivers', 'workers', 'bank'].flatMap(t => sheetsOf(payrollTabModel(D, payroll, t))).filter(filled) };
 }
 
+export function brookeModel(D, b) {
+  return {
+    fileName: `كشف بروك - ${F.monthsText(b.months).replace(/^عن /, '')}`.slice(0, 120), title: 'كشف بروك', subtitle: F.monthsText(b.months), name: 'كشف بروك', kpis: [],
+    tables: [{ id: 'main', columns: [{ key: 'name', label: 'الاسم', width: 36 }, { key: 'amount', label: 'المبلغ', type: 'money', width: 20, total: true, strong: true }, { key: 'sign', label: 'التوقيع', width: 32 }], rows: b.rows.map(r => ({ name: r.name, amount: round2(r.amount) })) }],
+    words: `الإجمالي: ${F.amountInWords(b.total)}`, signatures: signs(D.settings)
+  };
+}
+
 /** كشف فارق الزيادة السنوية بأثر رجعي */
 export function raiseModel(D, r) {
   const rows = num(r.rows.filter(x => x.due)), groups = [...new Set(rows.map(F.staffGroup))], who = rows.length === 1 ? rows[0].name : groups.length === 1 ? F.STAFF_GROUPS[groups[0]] : 'الموظفين', span = `من ${monthLabel(r.from)} إلى ${monthLabel(r.reportMonth)}`;
