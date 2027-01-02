@@ -77,3 +77,9 @@ test('زيادة بنسبة مختلفة لعامل معين ثم زيادة ا�
   const rest = F.raisePlan({ ...base, who: 'workers', pct: 10, employees: [apply(a, one), b, T()] });
   assert.deepEqual(rest.rows.map(r => [r.employeeId, r.newBase]), [['b', 1100]]); assert.deepEqual(rest.skipped, ['أ']);
 });
+
+test('حذف موظف: مسموح لمن لا سجلات له فقط', () => {
+  const D = fixture();
+  assert.deepEqual(L.employeeRecords('new', D), []); assert.deepEqual(L.employeeRecords('e2', D), ['كشوف مرتبات معتمدة', 'كشوف حضور سائقين']);
+  assert.deepEqual(L.employeeRecords('x', { accounts: [{ holderEmployeeId: 'x' }], advances: [{ employeeId: 'x' }] }), ['سلف', 'عهد']);
+});

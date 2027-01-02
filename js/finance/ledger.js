@@ -422,6 +422,15 @@ export function applyPlan(data, ops) {
 /* ---------------- أرقام مكتوبة باليد ---------------- */
 
 /** ١٢٣٫٥ أو 1,234.50 أو 12،5 ← رقم. نص غير مفهوم يرجع NaN، والفارغ '' */
+/** السجلات التي تمنع حذف موظف نهائياً. فارغة = لا أثر له ويمكن حذفه */
+export function employeeRecords(id, D) {
+  const has = (list) => (list || []).some(x => x.employeeId === id);
+  return [
+    [(D.payrolls || []).some(p => has(p.lines)) || has(D.payslips), 'كشوف مرتبات معتمدة'], [has(D.advances), 'سلف'], [has(D.adjustments), 'خصومات أو مكافآت'], [has(D.tripSheets), 'كشوف حضور سائقين'],
+    [has(D.assets) || (D.accounts || []).some(a => a.holderEmployeeId === id), 'عهد']
+  ].filter(([found]) => found).map(([, name]) => name);
+}
+
 /** قائمة مدرسين ملصوقة: «الاسم  الأجر التأميني  إجمالي الاستحقاق» في كل سطر. الأجر التأميني صفر = غير مؤمن عليه */
 export function parseTeacherList(text, minWage = 0) {
   const rows = [], errors = [], seen = new Set();

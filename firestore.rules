@@ -219,7 +219,8 @@ service cloud.firestore {
     // بيانات الموظفين والمرتبات: سرية — المالية فقط، والموظف يرى ما يخصه
     match /employees/{id} {
       allow read: if isFinance() || owns('uid');
-      allow write: if isFinance();
+      allow create, update: if isFinance();
+      allow delete: if isAdmin();
     }
     match /adjustments/{id} {
       allow read: if isFinance() || owns('employeeUid');

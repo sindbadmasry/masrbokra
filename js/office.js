@@ -539,7 +539,7 @@ const PANELS = {
         table(['الاسم', 'الوظيفة', 'الأساسي', 'الحساب', ''], list.map(e => `<tr style="${e.active === false ? 'opacity:.5' : ''}">
           <td><b>${esc(e.name)}</b></td><td>${esc(e.jobTitle || '-')}<br><small class="text-muted">${esc(e.department || '')}</small></td>
           <td>${money(F.salaryFor(e, thisMonth()))}</td><td>${e.uid ? '<i class="fas fa-link" style="color:var(--success)" title="مرتبط بحساب"></i>' : '<span class="text-muted">-</span>'}</td>
-          <td>${mini('of-edit-employee', 'fa-pen', 'تعديل', 'var(--primary)', `data-id="${e._id}"`)}</td></tr>`), 'لا يوجد موظفون. أضفهم أو استوردهم من المستخدمين.');
+          <td>${mini('of-edit-employee', 'fa-pen', 'تعديل', 'var(--primary)', `data-id="${e._id}"`)}${me.role === 'Admin' ? mini('of-delete-employee', 'fa-trash', 'حذف', 'var(--danger)', `data-id="${e._id}"`) : ''}</td></tr>`), 'لا يوجد موظفون. أضفهم أو استوردهم من المستخدمين.');
     }
   },
 
@@ -1013,6 +1013,14 @@ const ACTIONS = {
   /* ----- الموظفون ----- */
   'of-new-employee': () => employeeForm(null),
   'of-edit-employee': (el) => employeeForm(S.employees.find(e => e._id === el.dataset.id)),
+  'of-delete-employee': async (el) => {
+    const e = S.employees.find(x => x._id === el.dataset.id);
+    if (!e || me.role !== 'Admin') return;
+    const used = L.employeeRecords(e._id, S);
+    if (used.length) return ctx.toast(`لا يمكن حذف ${e.name}: له ${used.join('، ')}. أوقفه من «تعديل» بإلغاء «على رأس العمل».`, 'warning');
+    if (!confirm(`حذف ملف الموظف «${e.name}» نهائياً؟ لا يمكن التراجع.${e.uid ? '\nحساب دخوله للبرنامج يبقى كما هو.' : ''}`)) return;
+    try { afterSave(await run([{ op: 'delete', col: 'employees', id: e._id }], `تم حذف ${e.name}`)); } catch (ex) { ctx.toast(ex.message, 'error'); }
+  },
   'of-paste-teachers': () => {
     const rate = F.ratesFor(S.settings.rates, thisMonth());
     openForm({

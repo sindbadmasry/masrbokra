@@ -5,7 +5,7 @@ import fs from 'fs';
 
 const env = await initializeTestEnvironment({
   projectId: 'demo-masrbokra',
-  firestore: { rules: fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8'), host: '127.0.0.1', port: 8080 }
+  firestore: { rules: fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8'), host: '127.0.0.1', port: +(process.env.RULES_PORT || 8080) }
 });
 
 let pass = 0, fail = 0;
@@ -144,6 +144,11 @@ await t('الموظف يقرأ ملفه الوظيفي فقط', async () => {
   await assertSucceeds(setDoc(doc(finance, 'employees/e2'), { name: 'آخر', uid: 'zz', baseSalary: 9000 }));
   await assertFails(getDoc(doc(teacher, 'employees/e2')));
   await assertFails(getDocs(collection(teacher, 'employees')));
+});
+await t('حذف ملف موظف للمدير فقط', async () => {
+  await assertSucceeds(setDoc(doc(finance, 'employees/gone'), { name: 'خطأ', baseSalary: 0 }));
+  await assertFails(deleteDoc(doc(finance, 'employees/gone')));
+  await assertSucceeds(deleteDoc(doc(admin, 'employees/gone')));
 });
 await t('الموظف لا يعدل راتبه', () => assertFails(updateDoc(doc(teacher, 'employees/e1'), { baseSalary: 99999 })));
 await t('المدرس العادي لا يرى الخزينة', () => assertFails(getDocs(collection(teacher, 'transactions'))));
