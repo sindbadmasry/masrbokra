@@ -75,7 +75,7 @@ export function initOffice(context) {
   const mods = [initCash(core), initSettle(core), initPeople(core), initReports(core), initSettings(core), initImport(core), initFunderClaim(core), initCloud(core)];
   core.settle = mods[1];
   core.cash = mods[0];
-  const models = { payroll: () => M.payrollModel(ui.data(), currentPayrollData()), claims: () => M.claimsModel(ui.data(), { status: UI.claimStatus }) };
+  const models = { payroll: () => { const m = payTab() === 'drivers' ? driversModel(currentPayrollData()) : M.payrollTabModel(ui.data(), currentPayrollData(), payTab()); if (M.sheetsOf(m).length) return m; ctx.toast('لا يوجد سائقون في هذا الكشف', 'warning'); return null; }, payrollBook: () => { const m = M.payrollBook(ui.data(), currentPayrollData()); if (m.sheets.length) return m; ctx.toast('لا يوجد موظفون في الكشف', 'warning'); return null; }, claims: () => M.claimsModel(ui.data(), { status: UI.claimStatus }) };
   mods.forEach(m => { Object.assign(PANELS, m.panels); Object.assign(ACTIONS, m.actions); Object.assign(models, m.models); });
   ACTIONS['fin-xl'] = (el) => { const m = models[el.dataset.model](); if (m) ui.excel(m); };
   ACTIONS['fin-print'] = (el) => { const m = models[el.dataset.model](); if (m) ui.printModel(m); };
@@ -527,6 +527,7 @@ const PANELS = {
   /* ---------- الموظفون ---------- */
   employees: {
     toolbar: () => `${btn('of-new-employee', 'موظف جديد', 'fa-user-plus')}
+      ${btn('of-paste-teachers', 'لصق قائمة مدرسين', 'fa-paste', 'btn-outline')}
       ${btn('of-import-users', 'إضافة المستخدمين كموظفين', 'fa-users', 'btn-outline')}
       <input type="search" class="input-field" placeholder="بحث..." data-of-input="empSearch" value="${esc(UI.empSearch || '')}">`,
     body: () => {
@@ -534,10 +535,10 @@ const PANELS = {
       const list = [...S.employees].filter(e => !term || String(e.name).toLowerCase().includes(term) || String(e.jobTitle || '').toLowerCase().includes(term))
         .sort((a, b) => (a.active === false) - (b.active === false) || String(a.name).localeCompare(String(b.name), 'ar'));
       const active = S.employees.filter(e => e.active !== false);
-      return `<p class="muted-note">${active.length} موظف نشط — إجمالي الرواتب الأساسية والبدلات: <b>${money(F.sum(active, e => (+e.baseSalary || 0) + (+e.allowances || 0)))}</b></p>` +
+      return `<p class="muted-note">${active.length} موظف نشط — إجمالي الرواتب الأساسية والبدلات: <b>${money(F.sum(active, e => F.salaryFor(e, thisMonth()) + (+e.allowances || 0)))}</b></p>` +
         table(['الاسم', 'الوظيفة', 'الأساسي', 'الحساب', ''], list.map(e => `<tr style="${e.active === false ? 'opacity:.5' : ''}">
           <td><b>${esc(e.name)}</b></td><td>${esc(e.jobTitle || '-')}<br><small class="text-muted">${esc(e.department || '')}</small></td>
-          <td>${money(e.baseSalary)}</td><td>${e.uid ? '<i class="fas fa-link" style="color:var(--success)" title="مرتبط بحساب"></i>' : '<span class="text-muted">-</span>'}</td>
+          <td>${money(F.salaryFor(e, thisMonth()))}</td><td>${e.uid ? '<i class="fas fa-link" style="color:var(--success)" title="مرتبط بحساب"></i>' : '<span class="text-muted">-</span>'}</td>
           <td>${mini('of-edit-employee', 'fa-pen', 'تعديل', 'var(--primary)', `data-id="${e._id}"`)}</td></tr>`), 'لا يوجد موظفون. أضفهم أو استوردهم من المستخدمين.');
     }
   },
@@ -590,20 +591,29 @@ const PANELS = {
         : status === 'approved'
           ? btn('of-pay-payroll', 'تسجيل الصرف في الخزينة', 'fa-money-bill-wave', 'btn-success') + btn('of-reopen-payroll', 'إعادة فتح الكشف', 'fa-undo', 'btn-outline')
           : `<span class="muted-note">تم الصرف ${stored.paidAt ? 'بتاريخ ' + esc(ctx.fmtDate(stored.paidDate)) : ''}</span>`;
-      return `
-        <div class="office-summary">
-          <div class="stat-item"><span class="value">${data.totals.employees}</span><span class="label">موظف</span></div>
-          <div class="stat-item"><span class="value" style="font-size:16px; color:var(--danger)">${money(data.totals.deductions)}</span><span class="label">الخصومات</span></div>
-          <div class="stat-item"><span class="value" style="font-size:16px; color:var(--success)">${money(data.totals.net)}</span><span class="label">صافي المستحق</span></div>
-        </div>
-        <div class="btn-row" style="align-items:center;">${badge(status)} ${actions}
-          ${btn('of-print-payroll', 'طباعة الكشف', 'fa-print', 'btn-outline')} ${btn('fin-xl', 'Excel', 'fa-file-excel', 'btn-success', 'data-model="payroll"')}</div>
-        ${!stored ? absenceAlertHTML(data) : ''}
-        ${!stored ? '<p class="muted-note">هذه معاينة محسوبة تلقائياً من بيانات الموظفين والخصومات والسلف والغياب. بعد الاعتماد يُحفظ الكشف كما هو ويستطيع كل موظف رؤية قسيمته.</p>' : ''}
-        ${table(['الموظف', 'الإجمالي', 'الخصومات', 'الصافي', ''], data.lines.map((l, i) => `<tr>
+      const tab = payTab(), inTab = (t) => (l) => t === 'bank' ? F.isBankPaid(l) && l.net > 0 : F.staffGroup(l) === t, part = F.payrollPart(data, inTab(tab));
+      const rows = part.lines.map(l => `<tr>
           <td style="text-align:right;"><b>${esc(l.name)}</b><br><small class="text-muted">${esc(l.jobTitle)}</small></td>
           <td>${money(l.gross)}</td><td style="color:var(--danger)">${money(l.deductions)}</td><td><b>${money(l.net)}</b></td>
-          <td>${mini('of-view-line', 'fa-eye', 'التفاصيل', 'var(--primary)', `data-idx="${i}"`)}</td></tr>`), 'لا يوجد موظفون نشطون. أضفهم من "شؤون الموظفين".')}`;
+          <td>${mini('of-view-line', 'fa-eye', 'التفاصيل', 'var(--primary)', `data-idx="${l.idx}"`)}</td></tr>`);
+      const driversHTML = () => !part.lines.length ? core.ui.empty('لا يوجد سائقون. اكتب الوظيفة «سائق» في بيانات الموظف.') : `
+        <select class="input-field" data-of-change="payDriver" aria-label="السائق">${options([['', 'كل السائقين'], ...part.lines.map(l => [l.employeeId, l.name])], UI.payDriver)}</select>
+        ${M.sheetsOf(driversModel(data)).map(m => `<h4 class="office-group">${esc(m.title)}</h4>${core.ui.modelHTML(m)}`).join('')}`;
+      return `
+        <div class="fin-chips" role="tablist">${PAY_TABS.map(([id, name]) => `<button type="button" role="tab" aria-selected="${id === tab}" class="chip ${id === tab ? 'on' : ''}" data-action="of-pay-tab" data-tab="${id}">${name} (${data.lines.filter(inTab(id)).length})</button>`).join('')}</div>
+        <div class="office-summary">
+          <div class="stat-item"><span class="value">${part.totals.employees}</span><span class="label">موظف</span></div>
+          <div class="stat-item"><span class="value" style="font-size:16px; color:var(--danger)">${money(part.totals.deductions)}</span><span class="label">الخصومات</span></div>
+          <div class="stat-item"><span class="value" style="font-size:16px; color:var(--success)">${money(part.totals.net)}</span><span class="label">صافي المستحق</span></div>
+        </div>
+        <p class="muted-note">صافي كل الكشوف: <b>${money(data.totals.net)}</b> لعدد ${data.totals.employees} موظف. الاعتماد والصرف يشملان كل التبويبات.</p>
+        <div class="btn-row" style="align-items:center;">${badge(status)} ${actions}
+          ${btn('of-print-payroll', 'طباعة الكشف', 'fa-print', 'btn-outline')} ${btn('fin-xl', 'Excel', 'fa-file-excel', 'btn-success', 'data-model="payroll"')} ${btn('fin-xl', 'Excel كل الكشوف', 'fa-file-excel', 'btn-outline', 'data-model="payrollBook"')}</div>
+        ${!stored ? absenceAlertHTML(data) : ''}
+        ${!stored ? '<p class="muted-note">هذه معاينة محسوبة تلقائياً من بيانات الموظفين والخصومات والسلف والغياب. بعد الاعتماد يُحفظ الكشف كما هو ويستطيع كل موظف رؤية قسيمته.</p>' : ''}
+        ${tab === 'drivers' ? driversHTML()
+          : tab === 'bank' ? table(['الاسم', 'مبلغ التحويل'], part.lines.map(l => `<tr><td style="text-align:right;"><b>${esc(l.name)}</b></td><td><b>${money(l.net)}</b></td></tr>`), 'لا يوجد من يستلم بتحويل بنكي. اختر «تحويل بنكي» في طريقة صرف المرتب ببيانات الموظف.')
+            : table(['الموظف', 'الإجمالي', 'الخصومات', 'الصافي', ''], rows, tab === 'teachers' ? 'لا يوجد مدرسون نشطون. اكتب الوظيفة «مدرس» في بيانات الموظف.' : 'لا يوجد عمال نشطون. أضفهم من «بيانات الموظفين».')}`;
     }
   },
 
@@ -643,6 +653,10 @@ function computeMonthPayroll(month) {
   });
   return F.computePayroll({ month, employees: S.employees, adjustments: S.adjustments, advances: S.advances, absences, tripSheets: S.tripSheets, settings: S.settings });
 }
+
+const PAY_TABS = [['teachers', 'كشف المدرسين'], ['drivers', 'كشف السائقين'], ['workers', 'كشف العمال'], ['bank', 'التحويل البنكي']];
+const payTab = () => UI.payTab || 'teachers';
+const driversModel = (data) => M.payrollTabModel(core.ui.data(), data, 'drivers', data.lines.some(l => l.employeeId === UI.payDriver && F.staffGroup(l) === 'drivers') ? UI.payDriver : '');
 
 function currentPayrollData() {
   const month = core.ui.month('payMonth');
@@ -785,10 +799,13 @@ const employeeOptions = () => [['', 'اختر الموظف...'], ...S.employees.
 
 /* ================= الطباعة ================= */
 
-function printDoc(title, inner, landscape) {
+function printDoc(title, inner, landscape) { printPages([{ title, inner }], landscape); }
+
+/** كل عنصر صفحة مستقلة بترويستها وتوقيعاتها. sign: توقيع إضافي قبل توقيعات الإدارة */
+function printPages(pages, landscape) {
   const area = $('print-area');
   const s = S.settings || {};
-  area.innerHTML = `<div class="print-doc">
+  area.innerHTML = pages.map(({ title, inner, sign }) => `<div class="print-doc">
     <div class="print-head">
       <img src="logo.jpg" alt="" onerror="this.remove()">
       <div><h2>جمعية مصر بكرة للتنمية</h2><small>مشهرة برقم 5198 لسنة 2013 - وزارة التضامن الاجتماعي</small></div>
@@ -797,10 +814,10 @@ function printDoc(title, inner, landscape) {
     <h3 class="print-title">${title}</h3>
     ${inner}
     <div class="print-signs">
-      <div><b>المسؤول المالي</b><span>${esc(s.financeOfficer || '')}</span></div>
+      ${sign ? `<div><b>${esc(sign.label)}</b><span>${esc(sign.name || '')}</span></div>` : ''}<div><b>المسؤول المالي</b><span>${esc(s.financeOfficer || '')}</span></div>
       <div><b>يعتمد، رئيس مجلس الإدارة</b><span>${esc(s.chairman || '')}</span></div>
     </div>
-  </div>`;
+  </div>`).join('');
   document.body.classList.add('printing-area');
   let page = $('print-page');
   if (!page) { page = document.createElement('style'); page.id = 'print-page'; document.head.appendChild(page); }
@@ -996,6 +1013,29 @@ const ACTIONS = {
   /* ----- الموظفون ----- */
   'of-new-employee': () => employeeForm(null),
   'of-edit-employee': (el) => employeeForm(S.employees.find(e => e._id === el.dataset.id)),
+  'of-paste-teachers': () => {
+    const rate = F.ratesFor(S.settings.rates, thisMonth());
+    openForm({
+      title: 'لصق قائمة مدرسين', wide: true, submitLabel: 'معاينة وحفظ',
+      fields: [
+        { id: 'i', type: 'info', html: `كل مدرس في سطر: الاسم ثم الأجر التأميني (صفر لغير المؤمن عليه) ثم إجمالي الاستحقاق شاملاً البدلات الثابتة. الاسم المسجل من قبل يُحدَّث ولا يتكرر.${rate && +rate.employeeInsPct ? '' : '<br><b>لم تُدخل نسبة التأمينات بعد:</b> لن تُخصم حصة الموظف حتى تضيفها من الإعدادات ← الضرائب والتأمينات.'}` },
+        { id: 'text', label: 'القائمة', type: 'textarea', rows: 12, required: true, wide: true },
+        { id: 'min', label: 'الحد الأدنى للأجر التأميني', type: 'number', min: 0, value: (rate && rate.insMin) || '', help: 'من يقل أجره التأميني عنه يُرفع إليه' }
+      ],
+      onSubmit: (v) => {
+        const { rows, errors } = L.parseTeacherList(v.text, v.min);
+        if (errors.length) throw new Error(errors.join(' — '));
+        const same = (r) => S.employees.filter(e => L.norm(e.name) === L.norm(r.name)), twice = rows.find(r => same(r).length > 1);
+        if (twice) throw new Error(`يوجد أكثر من موظف باسم ${twice.name}. عدّله من بياناته`);
+        if (!confirm(`حفظ ${rows.length} مدرس بإجمالي ${moneyText(F.sum(rows, r => r.total))}؟\n\n${rows.map(r => `• ${r.name}: ${plain(r.total)}${r.insured ? ` — تأميني ${plain(r.insuranceWage)}` : ''}${same(r).length ? ' (تحديث)' : ''}`).join('\n')}`)) return core.STAY;
+        return run(rows.map(r => {
+          const [old] = same(r), data = { baseSalary: r.total, allowances: 0, payType: 'monthly', insured: r.insured, insuranceWage: r.insuranceWage, insurance: 0 };
+          if (old) return { op: 'update', col: 'employees', id: old._id, data: Object.assign(data, F.staffGroup(old) === 'teachers' ? {} : { jobTitle: 'مدرس' }) };
+          return { op: 'add', col: 'employees', data: Object.assign(data, { name: r.name, jobTitle: 'مدرس', active: true, paymentMethod: 'نقدي', deductAbsence: false }) };
+        }), `تم حفظ ${rows.length} مدرس`);
+      }
+    });
+  },
   'of-import-users': async () => {
     const linked = new Set(S.employees.map(e => e.uid).filter(Boolean));
     const users = ctx.getUsers().filter(u => !linked.has(u.uid) && u.active !== false);
@@ -1127,13 +1167,21 @@ const ACTIONS = {
     });
   },
   'of-print-payroll': () => {
-    const d = currentPayrollData();
-    printDoc(`كشف مرتبات شهر ${F.monthLabel(d.month)}`, `<table class="report-table">
+    const d = currentPayrollData(), tab = payTab(), month = F.monthLabel(d.month);
+    if (tab === 'bank') return core.ui.printModel(M.bankModel(core.ui.data(), d));
+    if (tab === 'drivers') {
+      const list = M.sheetsOf(driversModel(d));
+      if (!list.length) return ctx.toast('لا يوجد سائقون في هذا الكشف', 'warning');
+      return printPages(list.map(m => ({ title: esc(m.title), inner: core.ui.modelHTML(m), sign: m.signatures[0] })));
+    }
+    const p = F.payrollPart(d, l => F.staffGroup(l) === tab);
+    printDoc(`كشف مرتبات ${F.STAFF_GROUPS[tab]} عن شهر ${month}`, `<table class="report-table">
       <thead><tr><th>م</th><th>الاسم</th><th>الوظيفة</th><th>الإجمالي</th><th>الخصومات</th><th>الصافي</th><th>التوقيع</th></tr></thead>
-      <tbody>${d.lines.map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.name)}</td><td>${esc(l.jobTitle)}</td><td>${money(l.gross)}</td><td>${money(l.deductions)}</td><td><b>${money(l.net)}</b></td><td style="width:18%"></td></tr>`).join('')}
-      <tr style="font-weight:900;"><td colspan="3">الإجمالي</td><td>${money(d.totals.gross)}</td><td>${money(d.totals.deductions)}</td><td>${money(d.totals.net)}</td><td></td></tr></tbody></table>
-      <p><b>صافي الإجمالي:</b> ${esc(F.amountInWords(d.totals.net))}</p>`);
+      <tbody>${p.lines.map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.name)}</td><td>${esc(l.jobTitle)}</td><td>${money(l.gross)}</td><td>${money(l.deductions)}</td><td><b>${money(l.net)}</b></td><td style="width:18%"></td></tr>`).join('')}
+      <tr style="font-weight:900;"><td colspan="3">الإجمالي</td><td>${money(p.totals.gross)}</td><td>${money(p.totals.deductions)}</td><td>${money(p.totals.net)}</td><td></td></tr></tbody></table>
+      <p><b>صافي الإجمالي:</b> ${esc(F.amountInWords(p.totals.net))}</p>`);
   },
+  'of-pay-tab': (el) => { UI.payTab = el.dataset.tab; core.refresh(true); },
   /* ----- الصادر والوارد ----- */
   'of-new-cor': (el) => corForm(null, el.dataset.dir),
   'of-edit-cor': (el) => { const c = S.correspondence.find(x => x._id === el.dataset.id); if (c) corForm(c, c.direction); },
@@ -1202,13 +1250,13 @@ function employeeForm(e) {
     fields: [
       { id: 'name', label: 'الاسم', type: 'text', value: e ? e.name : '', required: true },
       { id: 'uid', label: 'مرتبط بحساب في التطبيق', type: 'select', options: [['', 'بدون حساب'], ...users.filter(u => !linked.has(u.uid)).map(u => [u.uid, `${u.name} (${u.username || ''})`])], value: e ? e.uid || '' : '', help: 'الربط يسمح للموظف برؤية قسائم مرتبه، ويُستخدم لحساب غيابه من سجلات الحضور' },
-      { id: 'jobTitle', label: 'الوظيفة', type: 'text', value: e ? e.jobTitle || '' : '' },
+      { id: 'jobTitle', label: 'الوظيفة', type: 'text', value: e ? e.jobTitle || '' : '', suggest: ['مدرس', 'سائق', 'عامل'], help: 'تحدد كشف المرتبات: مدرس أو سائق، وما عداهما في كشف العمال' },
       { id: 'department', label: 'القسم / البرنامج', type: 'text', value: e ? e.department || '' : '' },
       { id: 'hireDate', label: 'تاريخ التعيين', type: 'date', value: e ? e.hireDate || '' : '' },
       { id: 'nationalId', label: 'الرقم القومي', type: 'text', value: e ? e.nationalId || '' : '', dir: 'ltr' },
       { id: 'phone', label: 'الهاتف', type: 'tel', value: e ? e.phone || '' : '', dir: 'ltr' },
       { id: 'payType', label: 'طريقة حساب الأجر', type: 'select', options: Object.entries(PAY_TYPES), value: e ? e.payType || 'monthly' : 'monthly', help: 'السائق يُحسب أجره من «حضور السائقين»: عدد المرات × سعر الخط' },
-      { id: 'baseSalary', label: 'الراتب الأساسي الشهري', type: 'number', value: e ? e.baseSalary || 0 : 0, min: 0, showIf: v => v.payType === 'monthly' },
+      { id: 'baseSalary', label: 'الراتب الأساسي الشهري', type: 'number', value: e ? e.baseSalary || 0 : 0, min: 0, showIf: v => v.payType === 'monthly', help: e && F.salaryFor(e, thisMonth()) !== F.round2(e.baseSalary) ? `بعد الزيادة السنوية. الساري هذا الشهر: ${moneyText(F.salaryFor(e, thisMonth()))}` : '' },
       { id: 'allowances', label: 'بدلات ثابتة شهرية', type: 'number', value: e ? e.allowances || 0 : 0, min: 0 },
       { id: 'insured', label: 'مؤمن عليه (بنسب الإعدادات)', type: 'checkbox', value: e ? !!e.insured : false },
       { id: 'insuranceNumber', label: 'الرقم التأميني', type: 'text', value: e ? e.insuranceNumber || '' : '', dir: 'ltr', showIf: v => v.insured },

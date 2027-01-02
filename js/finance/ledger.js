@@ -422,6 +422,19 @@ export function applyPlan(data, ops) {
 /* ---------------- أرقام مكتوبة باليد ---------------- */
 
 /** ١٢٣٫٥ أو 1,234.50 أو 12،5 ← رقم. نص غير مفهوم يرجع NaN، والفارغ '' */
+/** قائمة مدرسين ملصوقة: «الاسم  الأجر التأميني  إجمالي الاستحقاق» في كل سطر. الأجر التأميني صفر = غير مؤمن عليه */
+export function parseTeacherList(text, minWage = 0) {
+  const rows = [], errors = [], seen = new Set();
+  String(text || '').split('\n').map(s => s.trim()).filter(Boolean).forEach((line) => {
+    const m = line.match(/^(.*?\D)[\s]+([\d٠-٩][\d٠-٩.,٬٫]*)\s+([\d٠-٩][\d٠-٩.,٬٫]*)$/), wage = m && parseNum(m[2]), total = m && parseNum(m[3]), name = m && m[1].replace(/\s+/g, ' ').trim();
+    if (!m || !name || !Number.isFinite(wage) || !Number.isFinite(total) || !total) return errors.push(`سطر غير مفهوم: ${line}`);
+    if (seen.has(norm(name))) return errors.push(`اسم مكرر: ${name}`);
+    seen.add(norm(name));
+    rows.push({ name, insured: wage > 0, insuranceWage: wage > 0 ? Math.max(wage, +minWage || 0) : 0, total: round2(total) });
+  });
+  return { rows, errors };
+}
+
 export function parseNum(text) {
   let s = String(text ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[\s\u00a0\u066C]/g, '').replace(/\u066B/g, '.').replace(/،/g, ',');
   if (!s) return '';

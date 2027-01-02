@@ -298,6 +298,7 @@ export function monthsCompare(D, f = {}) {
 
 /* ---------------- المرتبات والالتزامات ---------------- */
 
+const payStatus = (p) => ({ approved: 'معتمد', paid: 'تم الصرف' })[p.status] || 'معاينة قبل الاعتماد';
 function payLine(l) {
   const c = L.payrollCost(l), base = round2(l.baseSalary);
   return { name: l.name, job: l.jobTitle || '', base, trips: l.trips || 0, extra: round2(l.gross - base), absence: c.unearned, ins: c.held.insurance, tax: c.held.tax, advance: c.held.advance, penalty: c.held.penalty, net: round2(l.net), cost: c.cost, employer: round2(l.employerInsurance), insured: l.insured || c.held.insurance ? 'نعم' : 'لا' };
@@ -305,13 +306,64 @@ function payLine(l) {
 const NET = X => `${X.c('base')}+${X.c('extra')}-${X.c('absence')}-${X.c('ins')}-${X.c('tax')}-${X.c('advance')}-${X.c('penalty')}`;
 const M = (key, label, o) => Object.assign({ key, label, type: 'money', total: true, width: 13 }, o);
 
-export function payrollModel(D, payroll) {
+export function payrollModel(D, payroll, group = '') {
   const rows = num(payroll.lines.map(payLine)), t = payroll.totals;
   return {
-    fileName: `كشف المرتبات - ${monthLabel(payroll.month)}`, title: `كشف مرتبات شهر ${monthLabel(payroll.month)}`, subtitle: { approved: 'معتمد', paid: 'تم الصرف' }[payroll.status] || 'معاينة قبل الاعتماد', name: 'المرتبات', portrait: false,
+    fileName: `${group ? `كشف مرتبات ${group}` : 'كشف المرتبات'} - ${monthLabel(payroll.month)}`, title: `كشف مرتبات ${group ? `${group} عن ` : ''}شهر ${monthLabel(payroll.month)}`, subtitle: payStatus(payroll), name: group || 'المرتبات', portrait: false,
     kpis: [{ label: 'عدد الموظفين', v: rows.length, type: 'int' }, { label: 'إجمالي المستحقات', v: round2(t.gross), f: X => `${X.total('base')}+${X.total('extra')}` }, { label: 'صافي المنصرف', v: sum(rows, r => r.net), f: X => X.total('net') }],
     tables: [{ id: 'main', columns: [N, { key: 'name', label: 'الموظف', width: 26 }, { key: 'job', label: 'الوظيفة', width: 16 }, M('base', 'الأساسي'), M('extra', 'بدلات ومكافآت'), M('absence', 'غياب'), M('ins', 'تأمينات'), M('tax', 'ضرائب'), M('advance', 'سلف'), M('penalty', 'جزاءات'), M('net', 'الصافي', { strong: true, width: 15, f: NET }), { key: 'sign', label: 'التوقيع', width: 18 }], rows }],
     words: `صافي المنصرف: ${F.amountInWords(sum(rows, r => r.net))}`, signatures: signs(D.settings)
+  };
+}
+
+/** كشف سائق واحد: سطر لكل خط في كل يوم، ثم الإضافات والخصومات والصافي والتوقيع */
+export function driverPayModel(D, payroll, l) {
+  const s = l.tripSheet || (l.payType === 'trip' || l.payType === 'day' ? (D.tripSheets || []).find(t => t.employeeId === l.employeeId && t.period === payroll.month) : null), routes = (s && s.routes) || [], base = round2(l.baseSalary);
+  let rows = Object.keys((s && s.days) || {}).sort().flatMap(d => routes.map((r, i) => ({ route: r.name, day: `${payroll.month}-${d}`, count: +(s.days[d] || [])[i] || 0, rate: +r.rate || 0 })).filter(r => r.count).map(r => Object.assign(r, { amount: round2(r.count * r.rate) })));
+  // مرتب شهري، أو كشف اعتُمد قبل حفظ تفصيل الأيام ثم تغير الحضور: المعتمد هو المرجع
+  if (Math.abs(sum(rows, r => r.amount) - base) > 0.05) rows = base ? [{ route: l.trips ? `أجر ${l.trips} مرة (المعتمد)` : 'الراتب الشهري', day: '', count: 1, rate: base, amount: base }] : [];
+  const main = (l.items || []).slice(base ? 1 : 0), extra = main.map((i, k) => ({ id: `x${k}`, label: i.label, v: i.kind === 'deduction' ? -i.amount : i.amount }));
+  const footer = extra.length ? [...extra.map(x => ({ id: x.id, label: x.label, cells: { amount: { v: x.v } } })), { id: 'net', label: 'الصافي المستحق', strong: true, cells: { amount: { v: round2(l.net), f: X => [X.total('amount'), ...extra.map(x => X.foot(x.id, 'amount'))].join('+') } } }] : [];
+  return {
+    fileName: `كشف السائق ${l.name} - ${monthLabel(payroll.month)}`, title: `كشف مرتب السائق / ${l.name} — ${monthLabel(payroll.month)}`, subtitle: payStatus(payroll), name: l.name,
+    kpis: [{ label: 'عدد المرات', v: l.trips || 0, type: 'int' }, { label: 'الصافي المستحق', v: round2(l.net), f: X => extra.length ? X.foot('net', 'amount') : X.total('amount') }],
+    tables: [{ id: 'main', columns: [{ key: 'route', label: 'خط السير', width: 26 }, { key: 'day', label: 'اليوم', type: 'date', width: 16 }, { key: 'count', label: 'عدد المرات', type: 'int', width: 12, total: true }, { key: 'rate', label: 'السعر', type: 'money' }, { key: 'amount', label: 'الإجمالي', type: 'money', total: true, strong: true, f: X => `ROUND(${X.c('count')}*${X.c('rate')},2)` }], rows, footer }],
+    words: `الصافي المستحق: ${F.amountInWords(round2(l.net))}`, onePage: true, signatures: [{ label: 'توقيع السائق', name: l.name }, ...signs(D.settings).slice(1)]
+  };
+}
+
+/** كشف البنك: الاسم ومبلغ التحويل فقط */
+export function bankModel(D, payroll) {
+  const rows = payroll.lines.filter(l => F.isBankPaid(l) && l.net > 0).map(l => ({ name: l.name, net: round2(l.net) }));
+  return {
+    fileName: `كشف التحويل البنكي - ${monthLabel(payroll.month)}`, title: `كشف التحويل البنكي — مرتبات شهر ${monthLabel(payroll.month)}`, subtitle: payStatus(payroll), name: 'التحويل البنكي', kpis: [],
+    tables: [{ id: 'main', columns: [{ key: 'name', label: 'الاسم', span: 2 }, { key: 'net', label: 'مبلغ التحويل', type: 'money', width: 24, total: true, strong: true }], rows }],
+    words: `إجمالي التحويل: ${F.amountInWords(sum(rows, r => r.net))}`, signatures: signs(D.settings)
+  };
+}
+
+/** نموذج تبويب من كشف الشهر. driverId: سائق واحد بدل الكل */
+export function payrollTabModel(D, payroll, tab, driverId = '') {
+  if (tab === 'bank') return bankModel(D, payroll);
+  const part = F.payrollPart(payroll, l => F.staffGroup(l) === tab && (tab !== 'drivers' || !driverId || l.employeeId === driverId));
+  if (tab !== 'drivers') return payrollModel(D, part, F.STAFF_GROUPS[tab]);
+  const sheets = part.lines.map(l => driverPayModel(D, payroll, l));
+  return sheets.length === 1 ? sheets[0] : { fileName: `كشف مرتبات السائقين - ${monthLabel(payroll.month)}`, title: `كشف مرتبات السائقين — ${monthLabel(payroll.month)}`, sheets };
+}
+/** ملف واحد: المدرسون، كل سائق في ورقة، العمال، والبنك. الفئة الفارغة لا ورقة لها */
+export function payrollBook(D, payroll) {
+  const filled = (m) => m.tables[0].rows.length || m.kpis.some(k => k.v);
+  return { fileName: `كشوف المرتبات - ${monthLabel(payroll.month)}`, title: `كشوف مرتبات شهر ${monthLabel(payroll.month)}`, sheets: ['teachers', 'drivers', 'workers', 'bank'].flatMap(t => sheetsOf(payrollTabModel(D, payroll, t))).filter(filled) };
+}
+
+/** كشف فارق الزيادة السنوية بأثر رجعي */
+export function raiseModel(D, r) {
+  const rows = num(r.rows.filter(x => x.due)), span = `من ${monthLabel(r.from)} إلى ${monthLabel(r.reportMonth)}`;
+  return {
+    fileName: `فارق الزيادة السنوية - ${monthLabel(r.reportMonth)}`, title: 'كشف مرتبات المدرسين — فارق الزيادة السنوية بأثر رجعي', subtitle: `زيادة ${r.pct}% — ${span}`, name: 'فارق الزيادة', portrait: false,
+    kpis: [{ label: 'عدد المدرسين', v: rows.length, type: 'int' }, { label: 'إجمالي الفارق المستحق', v: sum(rows, x => x.due), f: X => X.total('due') }],
+    tables: [{ id: 'main', columns: [N, { key: 'name', label: 'المدرس', width: 28 }, M('oldBase', 'الأساسي قبل الزيادة', { width: 16 }), M('newBase', 'الأساسي بعد الزيادة', { width: 16 }), M('monthly', 'الفارق الشهري', { width: 15, f: X => `${X.c('newBase')}-${X.c('oldBase')}` }), { key: 'months', label: 'عدد الشهور', type: 'int', width: 11 }, M('due', 'الفارق المستحق', { width: 17, strong: true, f: X => `ROUND(${X.c('monthly')}*${X.c('months')},2)` }), { key: 'sign', label: 'التوقيع', width: 20 }], rows }],
+    words: `إجمالي الفارق المستحق: ${F.amountInWords(sum(rows, x => x.due))}`, notes: [`الفارق شامل شهر ${monthLabel(r.reportMonth)}، ومُضاف ضمن مرتب هذا الشهر. الأساسي الجديد يسري من ${monthLabel(r.effective)}.`], signatures: signs(D.settings)
   };
 }
 

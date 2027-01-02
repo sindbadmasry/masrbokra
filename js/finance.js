@@ -124,6 +124,69 @@ export function adjustmentKind(category, reducing = COST_REDUCING) {
   return reducing.includes(category) ? 'absence' : 'penalty';
 }
 
+/* ---------------- فئات كشوف المرتبات ---------------- */
+
+export const STAFF_GROUPS = { teachers: 'المدرسين', drivers: 'السائقين', workers: 'العمال' };
+/** فئة الموظف من وظيفته: مدرس، سائق، وكل من عداهما عامل. يقبل الموظف أو سطره في الكشف */
+export function staffGroup(x) {
+  const job = String(x.jobTitle || '').replace(/[\u064B-\u0652\u0640]/g, '').trim();
+  if (/(^|\s)(ال)?سا[ئي]ق/.test(job)) return 'drivers';
+  if (/(^|\s)(ال)?(مدرس|معلم)/.test(job) && !/^(عامل|حارس)/.test(job)) return 'teachers';
+  return x.payType === 'trip' ? 'drivers' : 'workers';
+}
+export const isBankPaid = (line) => /بنك/.test(line.paymentMethod || '');
+/** جزء من الكشف بإجمالياته. idx: مكان السطر في الكشف الكامل */
+export function payrollPart(payroll, keep) {
+  const lines = payroll.lines.map((l, idx) => Object.assign({}, l, { idx })).filter(keep);
+  return Object.assign({}, payroll, { lines, totals: { employees: lines.length, gross: sum(lines, l => l.gross), deductions: sum(lines, l => l.deductions), net: sum(lines, l => l.net) } });
+}
+
+/* ---------------- الزيادة السنوية ---------------- */
+
+/** الأساسي الساري في شهر: baseSalary هو الأحدث، وما قبل سريان زيادة يُحسب بالأساسي القديم */
+export function salaryFor(employee, month) {
+  const next = (employee.raises || []).filter(r => r.effective > month).sort((a, b) => a.effective.localeCompare(b.effective))[0];
+  return round2(next ? next.oldBase : employee.baseSalary);
+}
+
+/**
+ * خطة زيادة المدرسين بنسبة من شهر.
+ * بأثر رجعي: فرق الشهور من from حتى reportMonth يُصرف مكافأة واحدة في كشف reportMonth،
+ * والأساسي الجديد يسري من الشهر التالي له حتى لا يُصرف فرق شهر الكشف مرتين.
+ */
+export function raisePlan({ employees = [], payrolls = [], pct, from, retro = false, reportMonth = '' }) {
+  const isMonth = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m || ''), fail = (error) => ({ error, rows: [], total: 0, approved: [] });
+  if (!(pct > 0 && pct <= 100)) return fail('اكتب نسبة الزيادة (من 0 إلى 100)');
+  if (!isMonth(from)) return fail('اختر شهر بداية الزيادة');
+  if (retro) {
+    if (!isMonth(reportMonth) || reportMonth < from) return fail('شهر إنشاء الكشف يجب ألا يسبق شهر بداية الزيادة');
+    const last = payrolls.map(p => p.month).filter(m => m >= reportMonth).sort().pop();
+    if (last) return fail(`كشف مرتبات ${monthLabel(last)} معتمد. اختر شهراً بعده لصرف الفارق، أو أعد فتح الكشف أولاً`);
+  }
+  const effective = retro ? addMonths(reportMonth, 1) : from;
+  const list = employees.filter(e => e.active !== false && staffGroup(e) === 'teachers' && (e.payType || 'monthly') === 'monthly' && +e.baseSalary > 0);
+  if (!list.length) return fail('لا يوجد مدرسون لهم راتب أساسي شهري. راجع الوظيفة والراتب في بيانات الموظفين');
+  const done = list.find(e => (e.raises || []).some(r => r.effective >= from));
+  if (done) return fail(`توجد زيادة مطبقة بالفعل على ${done.name} تغطي هذا الشهر. اختر شهراً بعدها أو ألغِ الزيادة السابقة`);
+  const rows = list.map(e => {
+    const oldBase = round2(e.baseSalary), newBase = round2(oldBase * (1 + pct / 100)), monthly = round2(newBase - oldBase);
+    const hired = (e.hireDate || '').slice(0, 7), start = hired > from ? hired : from;
+    const months = retro ? Math.max(0, monthDiff(start, reportMonth) + 1) : 0;
+    return { employeeId: e._id, name: e.name, jobTitle: e.jobTitle || '', oldBase, newBase, monthly, months, due: round2(monthly * months) };
+  }).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+  return { error: '', pct, from, retro, reportMonth: retro ? reportMonth : '', effective, rows, total: sum(rows, r => r.due), approved: payrolls.map(p => p.month).filter(m => m >= from).sort() };
+}
+
+/** الزيادات المطبقة مجمعة من سجلات الموظفين، الأحدث أولاً */
+export function raiseHistory(employees) {
+  const m = new Map();
+  (employees || []).forEach(e => (e.raises || []).forEach(r => {
+    if (!m.has(r.id)) m.set(r.id, { id: r.id, pct: r.pct, from: r.from, effective: r.effective, reportMonth: r.reportMonth || '', retro: !!r.reportMonth, date: r.date, rows: [] });
+    m.get(r.id).rows.push(Object.assign({}, r, { employeeId: e._id, name: e.name, jobTitle: e.jobTitle || '' }));
+  }));
+  return [...m.values()].map(x => Object.assign(x, { rows: x.rows.sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar')), total: sum(x.rows, r => r.due) })).sort((a, b) => b.effective.localeCompare(a.effective));
+}
+
 /* ---------------- المرتبات ---------------- */
 
 /**
@@ -146,8 +209,10 @@ export function computePayroll(p) {
 
   const lines = (p.employees || [])
     .filter(e => e.active !== false && (!e.hireDate || e.hireDate.slice(0, 7) <= month))
+    .map(e => (e.raises ? Object.assign({}, e, { baseSalary: salaryFor(e, month) }) : e))
     .map(e => {
-      const trips = e.payType === 'trip' || e.payType === 'day' ? tripTotals((p.tripSheets || []).find(t => t.employeeId === e._id && t.period === month)) : null;
+      const sheet = (p.tripSheets || []).find(t => t.employeeId === e._id && t.period === month);
+      const trips = e.payType === 'trip' || e.payType === 'day' ? tripTotals(sheet) : null;
       const base = trips ? trips.amount : round2(e.baseSalary);
       const allowances = round2(e.allowances);
       const daily = trips ? 0 : round2(base / workDays);
@@ -194,6 +259,7 @@ export function computePayroll(p) {
         employeeId: e._id, employeeUid: e.uid || '', name: e.name, jobTitle: e.jobTitle || '',
         paymentMethod: e.paymentMethod || 'نقدي',
         payType: e.payType || 'monthly', trips: trips ? trips.count : 0, insured: !!e.insured, insuranceBase: ins.base, employerInsurance: ins.employer, tax,
+        ...(trips && sheet ? { tripSheet: { routes: sheet.routes || [], days: sheet.days || {} } } : {}),
         baseSalary: base, dailyRate: daily, absentDays, unpaidLeaveDays: unpaidDays, absence,
         items, gross, deductions, net: round2(gross - deductions)
       };

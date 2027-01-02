@@ -349,6 +349,7 @@ button.chip { font-family: inherit; }
   body.printing-area > *:not(#print-area) { display: none !important; }
   body.printing-area #print-area { display: block !important; }
   .print-doc { font-family: 'Cairo', sans-serif; color: #000; padding: 10px; direction: rtl; }
+  .print-doc + .print-doc { break-before: page; }
   .print-head { display: flex; align-items: center; gap: 12px; border-bottom: 2px solid #000; padding-bottom: 8px; }
   .print-head img { width: 60px; height: 60px; object-fit: contain; }
   .print-head h2 { margin: 0; font-size: 18px; }

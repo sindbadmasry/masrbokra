@@ -9,7 +9,7 @@ import { DEFAULT_ITEMS, ACCOUNT_TYPES, COST_REDUCING } from './defaults.js';
 
 const TABS = [
   ['general', 'بيانات عامة وتوقيعات', 'fa-building'], ['projects', 'المشاريع والممولون', 'fa-diagram-project'], ['items', 'بنود المصروفات والإيرادات', 'fa-tags'], ['parties', 'الجهات والمتبرعون', 'fa-address-book'],
-  ['accounts', 'الخزن والبنوك والعهد', 'fa-building-columns'], ['rates', 'الضرائب والتأمينات', 'fa-percent'], ['lists', 'القوائم والتصنيفات', 'fa-list-check'], ['rules', 'قواعد الحساب والتنبيهات', 'fa-sliders'],
+  ['accounts', 'الخزن والبنوك والعهد', 'fa-building-columns'], ['raise', 'الزيادة السنوية للمدرسين', 'fa-arrow-trend-up'], ['rates', 'الضرائب والتأمينات', 'fa-percent'], ['lists', 'القوائم والتصنيفات', 'fa-list-check'], ['rules', 'قواعد الحساب والتنبيهات', 'fa-sliders'],
   ['excel', 'شكل ملفات Excel', 'fa-file-excel'], ['cloud', 'Google Drive والإيميل', 'fa-cloud'], ['emails', 'إيميلات الجهات', 'fa-at'], ['import', 'استيراد من Excel', 'fa-file-import'], ['upgrade', 'الترقية والنسخ الاحتياطي', 'fa-database'], ['audit', 'سجل التعديلات', 'fa-clock-rotate-left']
 ];
 const ROLES = { funder: 'ممول', donor: 'متبرع', supplier: 'مورد', government: 'جهة حكومية', contact: 'جهة مراسلات' };
@@ -19,7 +19,7 @@ const LISTS = [
 ];
 const COLS = { transactions: 'حركة', receipts: 'إيصال', cheques: 'شيك', settlements: 'تسوية', budgets: 'ميزانية', projects: 'مشروع', items: 'بند', parties: 'جهة', accounts: 'حساب', employees: 'موظف', payrolls: 'كشف مرتبات', advances: 'سلفة', adjustments: 'خصم/مكافأة', claims: 'مطالبة', requests: 'طلب', periods: 'شهر', tripSheets: 'كشف سائق', assets: 'عهدة', meta: 'إعدادات', correspondence: 'خطاب', students: 'طالب', attendance: 'كشف حضور', performance: 'أداء يومي', activities: 'اختيار منهج', leaves: 'إجازة' };
 const ACTS = { add: 'إضافة', set: 'حفظ', update: 'تعديل', delete: 'حذف', void: 'إلغاء', bulk: 'عملية مجمعة' };
-const FIELD = { amount: 'المبلغ', date: 'التاريخ', party: 'الجهة', partyName: 'الجهة', description: 'البيان', status: 'الحالة', voidReason: 'سبب الإلغاء', period: 'الشهر', category: 'البند', name: 'الاسم', accountId: 'الحساب', lines: 'التوزيع', allocations: 'توزيع الشيك', overrides: 'التعديل اليدوي', reason: 'السبب', baseSalary: 'الأساسي', method: 'الطريقة', active: 'نشط', funders: 'الممولون', chequeNo: 'رقم الشيك', receiptNo: 'رقم الإيصال', openingBalance: 'الرصيد الافتتاحي', void: 'ملغي', studentIds: 'أكواد الطلاب', programs: 'البرامج', teacherNames: 'المدرسون', program: 'البرنامج', teacher: 'المدرس', kids: 'عدد الأولاد', items: 'الأنشطة', stories: 'قصص النجاح', keyword: 'النص', level: 'المستوى', newLevel: 'المستوى الجديد', shift: 'الفترة' };
+const FIELD = { amount: 'المبلغ', date: 'التاريخ', party: 'الجهة', partyName: 'الجهة', description: 'البيان', status: 'الحالة', voidReason: 'سبب الإلغاء', period: 'الشهر', category: 'البند', name: 'الاسم', accountId: 'الحساب', lines: 'التوزيع', allocations: 'توزيع الشيك', overrides: 'التعديل اليدوي', reason: 'السبب', baseSalary: 'الأساسي', raises: 'الزيادات السنوية', method: 'الطريقة', active: 'نشط', funders: 'الممولون', chequeNo: 'رقم الشيك', receiptNo: 'رقم الإيصال', openingBalance: 'الرصيد الافتتاحي', void: 'ملغي', studentIds: 'أكواد الطلاب', programs: 'البرامج', teacherNames: 'المدرسون', program: 'البرنامج', teacher: 'المدرس', kids: 'عدد الأولاد', items: 'الأنشطة', stories: 'قصص النجاح', keyword: 'النص', level: 'المستوى', newLevel: 'المستوى الجديد', shift: 'الفترة' };
 
 export function initSettings(core) {
   const { S, UI, ui, esc, money, today, run, openForm, btn, mini, options, afterSave, ctx } = core;
@@ -112,6 +112,61 @@ export function initSettings(core) {
     });
   }
 
+  /* ---------------- الزيادة السنوية للمدرسين ---------------- */
+  const raiseInput = () => ({ pct: L.parseNum(UI.rsPct), from: UI.rsFrom || core.thisMonth(), retro: !!UI.rsRetro, reportMonth: UI.rsMonth || core.thisMonth() });
+  const raiseNow = () => F.raisePlan(Object.assign({ employees: S.employees, payrolls: S.payrolls }, raiseInput()));
+  function raisePreview() {
+    if (!UI.rsPct) return '<p class="muted-note">اكتب النسبة لتظهر معاينة المرتبات الجديدة قبل التطبيق.</p>';
+    const p = raiseNow();
+    if (p.error) return `<p class="fin-note warn">${esc(p.error)}</p>`;
+    return `${!p.retro && p.approved.length ? `<p class="fin-note warn">كشوف معتمدة بالمرتب القديم: ${esc(p.approved.map(F.monthLabel).join('، '))}. فارقها لن يُصرف إلا باختيار «أثر رجعي».</p>` : ''}
+      <p class="muted-note">${p.retro ? `الفارق من ${esc(F.monthLabel(p.from))} حتى ${esc(F.monthLabel(p.reportMonth))} يُضاف لمرتب ${esc(F.monthLabel(p.reportMonth))}: <b>${money(p.total)}</b>. الأساسي الجديد يسري من ${esc(F.monthLabel(p.effective))}.` : `الأساسي الجديد يسري من كشف ${esc(F.monthLabel(p.effective))}.`}</p>
+      ${core.table(['المدرس', 'قبل', 'بعد', 'الفارق الشهري', ...(p.retro ? ['الشهور', 'المستحق'] : [])], p.rows.map(r => `<tr><td class="t"><b>${esc(r.name)}</b></td><td>${money(r.oldBase)}</td><td><b>${money(r.newBase)}</b></td><td>${money(r.monthly)}</td>${p.retro ? `<td>${r.months}</td><td><b>${money(r.due)}</b></td>` : ''}</tr>`), '')}`;
+  }
+  const raiseCancelable = (r) => !S.payrolls.some(p => p.month >= (r.reportMonth || r.effective)) && r.rows.every(x => { const e = S.employees.find(y => y._id === x.employeeId); return !e.raises.some(y => y.effective > r.effective); });
+  function raiseHTML() {
+    const v = raiseInput(), list = F.raiseHistory(S.employees);
+    return `<div class="card" id="raise-form">
+        <div class="input-group"><label for="rs-pct">نسبة الزيادة %</label><input id="rs-pct" class="input-field" inputmode="decimal" autocomplete="off" data-raise="rsPct" value="${esc(UI.rsPct || '')}"></div>
+        <div class="input-group"><label for="rs-from">بداية من شهر</label><input id="rs-from" type="month" class="input-field" data-raise="rsFrom" value="${esc(v.from)}"></div>
+        <label class="inline-check"><input type="checkbox" id="rs-retro" data-raise="rsRetro" ${v.retro ? 'checked' : ''}> عمل كشف التطبيق بأثر رجعي</label>
+        <div class="input-group ${v.retro ? '' : 'hidden'}" id="rs-month-box" style="margin-top:12px;"><label for="rs-month">شهر إنشاء الكشف (يدخل ضمن الفارق)</label><input id="rs-month" type="month" class="input-field" data-raise="rsMonth" value="${esc(v.reportMonth)}"></div>
+        <div class="btn-row" style="margin-top:12px;">${btn('raise-apply', 'تطبيق الزيادة', 'fa-check', 'btn-success')}</div>
+      </div><div id="raise-preview">${raisePreview()}</div>
+      <h4 class="office-group">الزيادات المطبقة</h4><div class="fin-list">${list.map(r => `<div class="fin-item"><div class="fin-item-main"><b>زيادة ${r.pct}% من ${esc(F.monthLabel(r.from))}</b><small>${r.rows.length} مدرس — الأساسي الجديد من ${esc(F.monthLabel(r.effective))}</small>${r.retro ? `<small>فارق بأثر رجعي ضمن مرتب ${esc(F.monthLabel(r.reportMonth))}: ${money(r.total)}</small>` : ''}</div><div class="fin-item-side"><div class="fin-item-actions">${r.retro ? btn('raise-print', 'طباعة كشف الفارق', 'fa-print', 'btn-outline', `data-id="${esc(r.id)}"`) + btn('raise-xl', 'Excel', 'fa-file-excel', 'btn-success', `data-id="${esc(r.id)}"`) : ''}${raiseCancelable(r) ? btn('raise-cancel', 'إلغاء الزيادة', 'fa-undo', 'btn-outline', `data-id="${esc(r.id)}"`) : ''}</div></div></div>`).join('') || ui.empty('لم تُطبق زيادة بعد')}</div>`;
+  }
+  // المعاينة وحدها تتحدث أثناء الكتابة حتى لا تضيع ضغطة زر التطبيق
+  document.addEventListener('input', (e) => {
+    const k = e.target.dataset && e.target.dataset.raise; if (!k) return;
+    UI[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    document.getElementById('rs-month-box').classList.toggle('hidden', !UI.rsRetro);
+    document.getElementById('raise-preview').innerHTML = raisePreview();
+  });
+  const raiseOf = (el) => F.raiseHistory(S.employees).find(r => r.id === el.dataset.id);
+  async function applyRaise() {
+    const p = raiseNow();
+    if (p.error) return ctx.toast(p.error, 'warning');
+    if (!confirm(`تطبيق زيادة ${p.pct}% على ${p.rows.length} مدرس؟\nالأساسي الجديد يسري من ${F.monthLabel(p.effective)}${p.retro ? `\nفارق بأثر رجعي ${core.moneyText(p.total)} يُضاف لمرتب ${F.monthLabel(p.reportMonth)}` : ''}`)) return;
+    const id = DB.newId('adjustments'), ops = p.rows.flatMap(r => {
+      const e = S.employees.find(x => x._id === r.employeeId), adjId = r.due ? DB.newId('adjustments') : '';
+      const raise = { id, pct: p.pct, from: p.from, effective: p.effective, reportMonth: p.reportMonth, oldBase: r.oldBase, newBase: r.newBase, monthly: r.monthly, months: r.months, due: r.due, adjId, date: today() };
+      return [{ op: 'update', col: 'employees', id: e._id, data: { baseSalary: r.newBase, raises: [...(e.raises || []), raise] } },
+        ...(adjId ? [{ op: 'add', col: 'adjustments', id: adjId, data: { employeeId: e._id, employeeUid: e.uid || '', name: e.name, kind: 'bonus', category: 'فارق الزيادة السنوية', amount: r.due, month: p.reportMonth, reason: `${p.pct}% من ${F.monthLabel(p.from)} (${r.months} شهر)` } }] : [])];
+    });
+    try { const res = await run(ops, 'تم تطبيق الزيادة'); UI.rsPct = ''; UI.rsRetro = false; afterSave(res); core.refresh(); } catch (e) { fail(e); }
+  }
+  async function cancelRaise(r) {
+    if (!r || !raiseCancelable(r)) return;
+    if (!confirm(`إلغاء زيادة ${r.pct}%؟ يعود الأساسي القديم لعدد ${r.rows.length} مدرس${r.retro ? ' ويُحذف الفارق من الكشف' : ''}.`)) return;
+    const ops = r.rows.flatMap(x => {
+      const e = S.employees.find(y => y._id === x.employeeId), raises = e.raises.filter(y => y.id !== r.id);
+      // أساسي عُدّل يدوياً بعد الزيادة يبقى كما هو
+      return [{ op: 'update', col: 'employees', id: e._id, data: Object.assign({ raises }, round2(e.baseSalary) === x.newBase ? { baseSalary: x.oldBase } : {}) },
+        ...(S.adjustments.some(a => a._id === x.adjId) ? [{ op: 'delete', col: 'adjustments', id: x.adjId }] : [])];
+    });
+    try { afterSave(await run(ops, 'تم إلغاء الزيادة')); } catch (e) { fail(e); }
+  }
+
   /* ---------------- محتوى كل قسم ---------------- */
   const tabs = {
     general: () => { const s = S.settings, n = names(); return kv([['المحاسب', esc(s.accountant || '')], ['المسؤول المالي', esc(s.financeOfficer || '')], ['رئيس مجلس الإدارة', esc(s.chairman || '')], ['عنوان الجمعية', esc(s.orgAddress || '')], ['تليفون الجمعية', `<span dir="ltr">${esc(s.orgPhone || '')}</span>`], ['المشروع الافتراضي', esc(n.project(s.defaultProjectId))], ['الحساب الافتراضي', esc(n.account(ui.defaultAccount()))]]) + btn('of-edit-settings', 'تعديل', 'fa-pen') + '<p class="muted-note">الأسماء والعنوان تظهر في كل ملفات Excel والمطبوعات. من يرى المالية: المدير، ومن له صلاحية «الشؤون الإدارية والمالية» من الإدارة ← المستخدمون.</p>'; },
@@ -120,6 +175,7 @@ export function initSettings(core) {
     parties: () => { const l = listOf.parties().filter(p => q(`${p.name} ${p.phone}`) && (!UI.setRole || (p.roles || []).includes(UI.setRole))); return `<div class="office-toolbar">${btn('set-new', 'جهة جديدة', 'fa-plus', 'btn-primary', 'data-col="parties"')}<select class="input-field" data-of-change="setRole" aria-label="الصفة">${options([['', 'كل الصفات'], ...Object.entries(ROLES)], UI.setRole)}</select></div><p class="muted-note">${l.length} جهة</p><div class="fin-list tight">${l.slice(0, 200).map(p => card('parties', p, esc(p.name), [(p.roles || []).map(r => ROLES[r]).filter(Boolean).join('، '), p.phone ? `<span dir="ltr">${esc(p.phone)}</span>` : ''])).join('') || ui.empty('لا توجد جهات. تُضاف أيضاً تلقائياً عند كتابة اسم جديد في أي إيصال أو مصروف.')}</div>`; },
     accounts: () => { const D = ui.data(), n = names(); return `<div class="office-toolbar">${btn('set-new', 'حساب جديد', 'fa-plus', 'btn-primary', 'data-col="accounts"')}</div><div class="fin-list">${listOf.accounts().map(a => card('accounts', a, esc(a.name), [`${ACCOUNT_TYPES[a.type]}${a._id === ui.defaultAccount() ? ' • الافتراضي' : ''}${a.holderEmployeeId ? ' • ' + esc(n.employee(a.holderEmployeeId)) : ''}`, a.accountNumber ? `${esc(a.bankName || '')} <span dir="ltr">${esc(a.accountNumber)}</span>` : '', `افتتاحي ${core.plain(a.openingBalance)}`], `<b>${money(L.balanceOf(a._id, D))}</b>`)).join('')}</div>`; },
     rates: () => { const r = S.settings.rates || []; return `<div class="office-toolbar">${btn('rate-new', 'نسب جديدة', 'fa-plus')}</div>${r.length ? '' : '<p class="fin-note">لم تُدخل نسب بعد. قالب كشف المرتبات القديم كان يستخدم 11% للموظف و18.75% للجمعية: راجعها مع المحاسب قبل إدخالها.</p>'}<div class="fin-list">${r.map((x, i) => `<div class="fin-item"><div class="fin-item-main"><b>من ${esc(ctx.fmtDate(x.from))}</b><small>تأمينات: الموظف ${x.employeeInsPct}% — الجمعية ${x.employerInsPct}%${x.insMin || x.insMax ? ` — الأجر التأميني من ${core.plain(x.insMin)} إلى ${core.plain(x.insMax)}` : ''}</small><small>${(x.taxBrackets || []).length ? `ضرائب: ${x.taxBrackets.map(b => `${b.upTo ? 'حتى ' + core.plain(b.upTo) : 'ما زاد'} ← ${b.pct}%`).join('، ')}` : 'الضريبة تُكتب يدوياً لكل موظف'}</small></div><div class="fin-item-side"><div class="fin-item-actions">${mini('rate-edit', 'fa-pen', 'تعديل', 'var(--primary)', `data-i="${i}"`)}${mini('rate-del', 'fa-trash', 'حذف', 'var(--danger)', `data-i="${i}"`)}</div></div></div>`).join('')}</div><p class="muted-note">من عليه تأمينات أو ضرائب، وأجره التأميني: من الموظفون ← بيانات الموظف.</p>`; },
+    raise: () => raiseHTML(),
     lists: () => `<div class="fin-list">${LISTS.map(([k, name, def, note]) => `<div class="fin-item"><div class="fin-item-main"><b>${name}</b>${note ? `<small>${note}</small>` : ''}<div class="fin-chips">${ui.list(k, def).map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div></div><div class="fin-item-side">${btn('list-edit', 'تعديل', 'fa-pen', 'btn-outline', `data-k="${k}"`)}</div></div>`).join('')}</div>`,
     rules: () => { const s = S.settings, red = s.costReducing || COST_REDUCING; return kv([['أيام الشهر لحساب أجر اليوم', esc(s.workDaysPerMonth || 30)], ['خصومات تُنقص تكلفة المشروع', esc(red.join('، ') || 'لا شيء')], ['تنبيه عند تجاوز الميزانية', s.warnBudget === false ? 'لا' : 'نعم'], ['تنبيه عند مبلغ أكبر من ضعف المعتاد', s.warnUnusual === false ? 'لا' : 'نعم'], ['حصة الجمعية في التأمينات تُحمَّل على', s.insuranceLine ? `${esc(names().item(s.insuranceLine.itemId))} — ${esc(names().funder(s.insuranceLine.funderId))}` : 'تأمينات — الجمعية']]) + btn('rules-edit', 'تعديل', 'fa-pen') + '<p class="muted-note">المرتب يُحمَّل على الممول كاملاً شاملاً الضرائب والتأمينات. الجزاء الإداري لا يُنقص التكلفة، والغياب والإجازة بدون أجر يُنقصانها.</p>'; },
     excel: () => { const s = S.settings; return kv([['لون الملفات', esc((core.themes.find(x => x[0] === (s.excelTheme || 'navy')) || core.themes[0])[1])], ['شعار الجمعية', s.excelLogo === false ? 'لا' : 'نعم'], ['خانات التوقيع', s.excelSignatures === false ? 'لا' : 'نعم'], ['مسمى التوقيع الأول', esc(s.accountantTitle || 'المحاسب')], ['مسمى التوقيع الثاني', esc(s.financeOfficerTitle || 'المسؤول المالي')], ['مسمى التوقيع الثالث', esc(s.chairmanTitle || 'يعتمد، رئيس مجلس الإدارة')]]) + btn('excel-edit', 'تعديل', 'fa-pen'); },
@@ -147,6 +203,7 @@ export function initSettings(core) {
   const rec = (el) => listOf[el.dataset.col]().find(r => r._id === el.dataset.id);
   const actions = {
     'fin-settings': (el) => { UI.setTab = el.dataset.tab; UI.setSearch = ''; if (UI.panel !== 'settings') core.open('settings', true); else core.refresh(); window.scrollTo({ top: 0 }); },
+    'raise-apply': () => applyRaise(), 'raise-cancel': (el) => cancelRaise(raiseOf(el)), 'raise-xl': (el) => ui.excel(M.raiseModel(ui.data(), raiseOf(el))), 'raise-print': (el) => ui.printModel(M.raiseModel(ui.data(), raiseOf(el))),
     'set-new': (el) => forms[el.dataset.col](null), 'set-edit': (el) => forms[el.dataset.col](rec(el)),
     'set-toggle': async (el) => { const { col, id } = el.dataset, r = rec(el); if (col === 'accounts' && id === ui.defaultAccount() && r.active !== false) return ctx.toast('اختر حساباً افتراضياً آخر أولاً', 'warning'); try { afterSave(await run([...seedOps(col), { op: 'update', col, id, data: { active: r.active === false } }], r.active === false ? 'تم التفعيل' : 'تم الإيقاف: لن يظهر في الاختيارات، وبياناته السابقة باقية')); } catch (e) { fail(e); } },
     'set-delete': async (el) => { const { col, id } = el.dataset, r = rec(el), n = usedBy[col](id); if (n) return ctx.toast(`لا يمكن حذف «${r.name}» لأنه مستخدم في ${n} سجل. يمكنك إيقافه.`, 'warning'); if (!confirm(`حذف «${r.name}» نهائياً؟`)) return; try { afterSave(await run([...seedOps(col), { op: 'delete', col, id }], 'تم الحذف')); } catch (e) { fail(e); } },

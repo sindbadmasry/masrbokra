@@ -205,15 +205,37 @@ await panel(B, 'trips'); await B.click('[data-action="tr-routes"]'); await B.fil
 for (let i = 0; i < 3; i++) await B.click('.fin-tap >> nth=0'); await B.click('.fin-tap >> nth=1'); await wait(1800);
 ok('كشف السائق: 4 مرات × 150', await has(B, '600'), await text(B)); await shot(B, 'm-trips');
 await panel(A, 'trips'); ok('كشف السائق يظهر على الجهاز الآخر', await has(A, '600')); await A.click('.fin-tap >> nth=0', { button: 'right' }); await wait(1500); ok('زر الماوس الأيمن ينقص مرة', await has(A, '450'), await text(A));
-await panel(A, 'payroll'); await wait(400);
+await panel(A, 'payroll'); await wait(400); await A.click('[data-tab="workers"]');
 // 450 للسائق + 4000 − 400 تأمينات = 4050
 ok('كشف المرتبات يشمل السائق والتأمينات', await has(A, '4,050'), await text(A));
 await A.click('[data-action="of-approve-payroll"]'); await wait(1000); await A.click('[data-action="of-pay-payroll"]'); await submit(A, 'صرف المرتبات');
 await shot(A, 'payroll');
+ok('السائق والموظفة في تبويبين', await has(A, 'كشف العمال (1)') && await has(A, 'كشف السائقين (1)'));
+await A.click('[data-tab="drivers"]'); ok('كشف السائق: خط السير والأيام', await has(A, 'خط السير') && await has(A, 'خط المدرسة')); await shot(A, 'payroll-drivers');
+await A.click('[data-action="of-print-payroll"]'); ok('طباعة السائق بتوقيعه', /توقيع السائق/.test(await A.evaluate(() => window.printed)));
+for (const m of ['payroll', 'payrollBook']) { const [d] = await Promise.all([A.waitForEvent('download').catch(() => null), A.click(`[data-action="fin-xl"][data-model="${m}"]`).then(async () => { const b = A.locator('.sf button:has-text("تنزيل")'); if (await b.count()) await b.first().click(); })]); ok(`Excel ${m}`, !!d); await A.keyboard.press('Escape'); }
 await panel(A, 'liabilities'); ok('التأمينات المستحقة: 400 + 800', await has(A, '1,200'), await text(A));
 await A.click('[data-action="lb-pay"][data-kind="insurance"]'); await submit(A, 'سداد التأمينات'); ok('سداد التأمينات يقفل الالتزام', await has(A, 'مسدد'), await text(A));
 await panel(A, 'settlement'); ok('المرتب محمل كاملاً (4000 + 450) والتسوية المعتمدة تنبه للتغيير', await has(A, '4,450') || /تغير|اختلف|مراجعة/.test(await text(A)), await text(A));
 await panel(A, 'assets'); await A.click('[data-action="as-new"]'); await A.fill('#of-f-name', 'لابتوب تجريبي'); await A.selectOption('#of-f-employeeId', { label: 'موظفة تجريبية' }); await submit(A, 'عهدة'); ok('العهدة مسجلة', await has(A, 'لابتوب تجريبي') && await has(A, 'عهدة سامي'));
+});
+
+/* ---------- الزيادة السنوية وكشف البنك ---------- */
+await step('الزيادة السنوية', async () => {
+const iso = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+await panel(A, 'employees'); await A.click('[data-action="of-new-employee"]'); await A.fill('#of-f-name', 'مدرسة الزيادة'); await A.fill('#of-f-jobTitle', 'مدرسة'); await A.fill('#of-f-baseSalary', '3000'); await A.selectOption('#of-f-paymentMethod', 'تحويل بنكي'); await submit(A, 'مدرسة');
+await panel(A, 'settings'); await A.click('[data-action="fin-settings"][data-tab="raise"]');
+await A.fill('#rs-pct', '10'); await A.fill('#rs-from', iso(-1)); await A.check('#rs-retro'); await A.fill('#rs-month', iso(1));
+ok('معاينة الفارق: 3 شهور × 300', await has(A, '900'), await text(A)); await shot(A, 'raise');
+await A.click('[data-action="raise-apply"]'); ok('الزيادة مطبقة', await has(A, 'زيادة 10%'), await text(A));
+await A.click('[data-action="raise-print"]'); ok('كشف الفارق يُطبع', /مدرسة الزيادة/.test(await A.evaluate(() => window.printed)));
+await panel(A, 'payroll'); await A.click('[data-tab="bank"]'); await A.fill('[data-of-change="payMonth"]', iso(1)); await A.dispatchEvent('[data-of-change="payMonth"]', 'change');
+ok('البنك: 3000 + فارق 900', await has(A, '3,900'), await text(A)); await shot(A, 'payroll-bank');
+await A.fill('[data-of-change="payMonth"]', iso(2)); await A.dispatchEvent('[data-of-change="payMonth"]', 'change'); ok('الشهر التالي بالأساسي الجديد', await has(A, '3,300'), await text(A));
+await panel(B, 'payroll'); ok('التبويبات لا تخرج عن عرض الهاتف', await overflow(B) <= 1); await shot(B, 'm-payroll');
+await panel(A, 'settings'); await A.click('[data-action="fin-settings"][data-tab="raise"]'); await A.click('[data-action="raise-cancel"]'); ok('إلغاء الزيادة', await has(A, 'لم تُطبق زيادة بعد'), await text(A));
+await panel(A, 'employees'); await A.click('[data-action="of-paste-teachers"]'); await A.fill('#of-f-text', 'مدرسة اللصق\t2,300.00\t10,000.00\nمدرس اللصق\t0.00\t2,035.00'); await A.fill('#of-f-min', '3200'); await submit(A, 'لصق القائمة'); ok('القائمة الملصوقة في الموظفين', await has(A, 'مدرسة اللصق') && await has(A, '10,000'));
+await panel(A, 'payroll'); await A.click('[data-tab="teachers"]');
 });
 
 /* ---------- المستندات: كاميرا، دمج، Drive، روابط، وإيميل ---------- */
