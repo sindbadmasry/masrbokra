@@ -1,5 +1,5 @@
 /* =========================================================
-   كشف بروك: مبلغ إضافي لمدرسين مختارين عن شهر أو أكثر
+   كشف بروك: مبلغ إضافي لعاملين مختارين عن شهر أو أكثر
    منفصل عن المرتب الشهري، ويُسجَّل مصروفاً واحداً عند الصرف
    ========================================================= */
 import * as DB from '../data.js';
@@ -16,10 +16,12 @@ export function initBrooke(core) {
   /* ---------------- الإعدادات الثلاثة: المبلغ، المستحقون، الشهور ---------------- */
   function sheetForm(b) {
     const months = new Set(b ? b.months : []), old = new Map((b ? b.rows : []).map(r => [r.employeeId, r]));
-    const people = S.employees.filter(e => old.has(e._id) || (e.active !== false && F.staffGroup(e) === 'teachers')).map(e => ({ employeeId: e._id, name: e.name }));
-    old.forEach((r, id) => { if (!people.some(p => p.employeeId === id)) people.push({ employeeId: id, name: r.name }); });
-    people.sort((x, y) => String(x.name).localeCompare(String(y.name), 'ar'));
-    if (!people.length) return ctx.toast('لا يوجد مدرسون نشطون. اكتب الوظيفة «مدرس» في بيانات الموظف.', 'warning');
+    const people = S.employees.filter(e => old.has(e._id) || e.active !== false).map(e => ({ employeeId: e._id, name: e.name, job: e.jobTitle || '', group: F.staffGroup(e) }));
+    old.forEach((r, id) => { if (!people.some(p => p.employeeId === id)) people.push({ employeeId: id, name: r.name, job: '', group: 'workers' }); });
+    // المدرسون أولاً ثم العمال ثم السائقون
+    const groups = ['teachers', 'workers', 'drivers'];
+    people.sort((x, y) => groups.indexOf(x.group) - groups.indexOf(y.group) || String(x.name).localeCompare(String(y.name), 'ar'));
+    if (!people.length) return ctx.toast('لا يوجد عاملون نشطون. أضفهم من بيانات الموظفين.', 'warning');
     const list = people.map(p => { const r = old.get(p.employeeId); return Object.assign(p, { on: !!r, manual: r && r.manual ? r.amount : '' }); });
     const now = +today().slice(0, 4), years = [...new Set([now - 2, now - 1, now, now + 1, ...[...months].map(m => +m.slice(0, 4))])].sort();
     let year = b ? +b.months[b.months.length - 1].slice(0, 4) : now;
@@ -29,6 +31,7 @@ export function initBrooke(core) {
       document.querySelectorAll('#br-people [data-k]').forEach(x => { const r = list[+x.dataset.k]; if (r.manual === '' && x !== document.activeElement) x.value = auto() || ''; x.classList.toggle('br-manual', r.manual !== ''); });
       document.getElementById('br-months-text').textContent = months.size ? F.monthsText([...months]) : 'لم تُختر شهور بعد';
       const on = list.filter(r => r.on);
+      const box = document.getElementById('br-people'); document.getElementById('br-all').checked = on.length === list.length; box.querySelectorAll('[data-group]').forEach(x => { x.checked = list.every(r => r.group !== x.dataset.group || r.on); });
       document.getElementById('br-total').innerHTML = `${on.length} مستحق — الإجمالي <b>${money(sum(on, r => amountOf(r) || 0))}</b>`;
     };
     openForm({
@@ -45,11 +48,13 @@ export function initBrooke(core) {
             box.addEventListener('change', (e) => { if (e.target.checked) months.add(e.target.value); else months.delete(e.target.value); sync(); });
           }, read: () => [...months].sort() },
         { id: 'rows', label: '3. المستحقون', type: 'custom', wide: true,
-          html: () => `<label class="inline-check"><input type="checkbox" id="br-all"> اختيار الكل</label><div id="br-people">${list.map((r, k) => `<div class="br-row"><label class="inline-check"><input type="checkbox" data-on="${k}" ${r.on ? 'checked' : ''}> ${esc(r.name)}</label><input class="input-field" inputmode="decimal" autocomplete="off" data-k="${k}" value="${esc(r.manual)}" aria-label="مبلغ ${esc(r.name)}"></div>`).join('')}</div><small class="muted-note">المبلغ = مبلغ الشهر × عدد الشهور. اكتب مبلغاً مختلفاً لمن تريد، وامسحه ليعود للحساب التلقائي.</small><p id="br-total"></p>`,
+          html: () => `<input type="search" class="input-field" id="br-find" placeholder="بحث بالاسم أو الوظيفة..." aria-label="بحث في العاملين" autocomplete="off"><label class="inline-check"><input type="checkbox" id="br-all"> اختيار الكل</label><div id="br-people">${list.map((r, k) => `${k && list[k - 1].group === r.group ? '' : `<label class="inline-check br-group"><input type="checkbox" data-group="${r.group}"> كل ${F.STAFF_GROUPS[r.group]} (${list.filter(x => x.group === r.group).length})</label>`}<div class="br-row"><label class="inline-check"><input type="checkbox" data-on="${k}" ${r.on ? 'checked' : ''}> <span>${esc(r.name)}${r.job ? ` <small class="muted-note">${esc(r.job)}</small>` : ''}</span></label><input class="input-field" inputmode="decimal" autocomplete="off" data-k="${k}" value="${esc(r.manual)}" aria-label="مبلغ ${esc(r.name)}"></div>`).join('')}</div><small class="muted-note">المبلغ = مبلغ الشهر × عدد الشهور. اكتب مبلغاً مختلفاً لمن تريد، وامسحه ليعود للحساب التلقائي.</small><p id="br-total"></p>`,
           mount: () => {
             const box = document.getElementById('br-people'), all = document.getElementById('br-all');
-            all.addEventListener('change', () => { list.forEach(r => { r.on = all.checked; }); box.querySelectorAll('[data-on]').forEach(x => { x.checked = all.checked; }); sync(); });
-            box.addEventListener('change', (e) => { const k = e.target.dataset.on; if (k !== undefined) list[+k].on = e.target.checked; sync(); });
+            const set = (on, test = () => true) => { list.forEach((r, k) => { if (test(r)) { r.on = on; box.querySelector(`[data-on="${k}"]`).checked = on; } }); sync(); };
+            all.addEventListener('change', () => set(all.checked));
+            document.getElementById('br-find').addEventListener('input', (e) => { const q = L.norm(e.target.value); box.querySelectorAll('.br-row').forEach((x, k) => { x.hidden = !!q && !L.norm(`${list[k].name} ${list[k].job}`).includes(q); }); box.querySelectorAll('.br-group').forEach(x => { x.hidden = !!q; }); });
+            box.addEventListener('change', (e) => { const g = e.target.dataset.group; if (g) return set(e.target.checked, r => r.group === g); const k = e.target.dataset.on; if (k !== undefined) list[+k].on = e.target.checked; sync(); });
             box.addEventListener('input', (e) => { const k = e.target.dataset.k; if (k === undefined) return; const r = list[+k]; r.manual = e.target.value.trim(); if (r.manual !== '' && !r.on) { r.on = true; box.querySelector(`[data-on="${k}"]`).checked = true; } sync(); });
             box.addEventListener('focusout', () => setTimeout(() => { if (document.getElementById('br-people')) sync(); }));
             document.getElementById('of-f-rate').addEventListener('input', sync);
@@ -58,7 +63,7 @@ export function initBrooke(core) {
       ],
       onSubmit: (v) => {
         if (!v.months.length) throw new Error('اختر شهراً واحداً على الأقل');
-        if (!v.rows.length) throw new Error('اختر مدرساً واحداً على الأقل');
+        if (!v.rows.length) throw new Error('اختر مستحقاً واحداً على الأقل');
         const bad = v.rows.find(r => !(r.amount > 0));
         if (bad) throw new Error(bad.manual ? `مبلغ غير صحيح: ${bad.name}` : 'اكتب مبلغ المرتب');
         const rows = v.rows.map(r => Object.assign(r, { amount: round2(r.amount) }));
@@ -87,7 +92,7 @@ export function initBrooke(core) {
         const txId = DB.newId('transactions');
         return run([
           { op: 'update', col: 'brooke', id: b._id, data: { status: 'paid', paidDate: v.date, transactionId: txId } },
-          { op: 'add', col: 'transactions', id: txId, data: { date: v.date, period: v.date.slice(0, 7), type: 'expense', category: 'مرتبات', amount: b.total, party: `${b.rows.length} مدرس`, method: v.method, reference: v.reference, accountId: v.accountId, voucherNo: core.cash.nextVoucher(), lines: v.lines.lines, description: `كشف بروك — ${F.monthsText(b.months)}`, source: { kind: 'brooke', id: b._id } } }
+          { op: 'add', col: 'transactions', id: txId, data: { date: v.date, period: v.date.slice(0, 7), type: 'expense', category: 'مرتبات', amount: b.total, party: `${b.rows.length} مستحق`, method: v.method, reference: v.reference, accountId: v.accountId, voucherNo: core.cash.nextVoucher(), lines: v.lines.lines, description: `كشف بروك — ${F.monthsText(b.months)}`, source: { kind: 'brooke', id: b._id } } }
         ], 'تم تسجيل صرف كشف بروك في الخزينة', 'payBrooke');
       }
     });
