@@ -235,7 +235,7 @@ await A.fill('[data-of-change="payMonth"]', iso(2)); await A.dispatchEvent('[dat
 await panel(B, 'payroll'); ok('التبويبات لا تخرج عن عرض الهاتف', await overflow(B) <= 1); await shot(B, 'm-payroll');
 await panel(A, 'settings'); await A.click('[data-action="fin-settings"][data-tab="raise"]'); await A.click('[data-action="raise-cancel"]'); ok('إلغاء الزيادة', await has(A, 'لم تُطبق زيادة بعد'), await text(A));
 await panel(A, 'employees'); await A.click('[data-action="of-paste-teachers"]'); await A.fill('#of-f-text', 'مدرسة اللصق\t2,300.00\t10,000.00\nمدرس اللصق\t0.00\t2,035.00'); await A.fill('#of-f-min', '3200'); await submit(A, 'لصق القائمة'); ok('القائمة الملصوقة في الموظفين', await has(A, 'مدرسة اللصق') && await has(A, '10,000'));
-await panel(A, 'payroll'); await A.click('[data-tab="teachers"]');
+await panel(A, 'payroll'); await A.click('[data-action="of-pay-tab"][data-tab="teachers"]'); ok('كشف المدرسين يشمل القائمة', await has(A, 'مدرسة اللصق'));
 });
 
 /* ---------- المستندات: كاميرا، دمج، Drive، روابط، وإيميل ---------- */
