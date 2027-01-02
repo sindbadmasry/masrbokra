@@ -225,7 +225,8 @@ await step('الزيادة السنوية', async () => {
 const iso = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 await panel(A, 'employees'); await A.click('[data-action="of-new-employee"]'); await A.fill('#of-f-name', 'مدرسة الزيادة'); await A.fill('#of-f-jobTitle', 'مدرسة'); await A.fill('#of-f-baseSalary', '3000'); await A.selectOption('#of-f-paymentMethod', 'تحويل بنكي'); await submit(A, 'مدرسة');
 await panel(A, 'settings'); await A.click('[data-action="fin-settings"][data-tab="raise"]');
-await A.fill('#rs-pct', '10'); await A.fill('#rs-from', iso(-1)); await A.check('#rs-retro'); await A.fill('#rs-month', iso(1));
+await A.selectOption('#rs-who', { label: 'موظفة تجريبية' }); await A.fill('#rs-from', iso(1)); await A.fill('#rs-pct', '25'); ok('معاينة زيادة خاصة بموظفة', await has(A, '5,000'), await text(A)); await A.click('[data-action="raise-apply"]'); ok('زيادة خاصة مطبقة', await has(A, 'زيادة 25%')); await A.click('[data-action="raise-cancel"]'); ok('إلغاء الزيادة الخاصة', await has(A, 'لم تُطبق زيادة بعد'));
+await A.selectOption('#rs-who', 'teachers'); await A.fill('#rs-pct', '10'); await A.fill('#rs-from', iso(-1)); await A.check('#rs-retro'); await A.fill('#rs-month', iso(1));
 ok('معاينة الفارق: 3 شهور × 300', await has(A, '900'), await text(A)); await shot(A, 'raise');
 await A.click('[data-action="raise-apply"]'); ok('الزيادة مطبقة', await has(A, 'زيادة 10%'), await text(A));
 await A.click('[data-action="raise-print"]'); ok('كشف الفارق يُطبع', /مدرسة الزيادة/.test(await A.evaluate(() => window.printed)));

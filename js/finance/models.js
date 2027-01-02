@@ -358,11 +358,11 @@ export function payrollBook(D, payroll) {
 
 /** كشف فارق الزيادة السنوية بأثر رجعي */
 export function raiseModel(D, r) {
-  const rows = num(r.rows.filter(x => x.due)), span = `من ${monthLabel(r.from)} إلى ${monthLabel(r.reportMonth)}`;
+  const rows = num(r.rows.filter(x => x.due)), groups = [...new Set(rows.map(F.staffGroup))], who = rows.length === 1 ? rows[0].name : groups.length === 1 ? F.STAFF_GROUPS[groups[0]] : 'الموظفين', span = `من ${monthLabel(r.from)} إلى ${monthLabel(r.reportMonth)}`;
   return {
-    fileName: `فارق الزيادة السنوية - ${monthLabel(r.reportMonth)}`, title: 'كشف مرتبات المدرسين — فارق الزيادة السنوية بأثر رجعي', subtitle: `زيادة ${r.pct}% — ${span}`, name: 'فارق الزيادة', portrait: false,
-    kpis: [{ label: 'عدد المدرسين', v: rows.length, type: 'int' }, { label: 'إجمالي الفارق المستحق', v: sum(rows, x => x.due), f: X => X.total('due') }],
-    tables: [{ id: 'main', columns: [N, { key: 'name', label: 'المدرس', width: 28 }, M('oldBase', 'الأساسي قبل الزيادة', { width: 16 }), M('newBase', 'الأساسي بعد الزيادة', { width: 16 }), M('monthly', 'الفارق الشهري', { width: 15, f: X => `${X.c('newBase')}-${X.c('oldBase')}` }), { key: 'months', label: 'عدد الشهور', type: 'int', width: 11 }, M('due', 'الفارق المستحق', { width: 17, strong: true, f: X => `ROUND(${X.c('monthly')}*${X.c('months')},2)` }), { key: 'sign', label: 'التوقيع', width: 20 }], rows }],
+    fileName: `فارق الزيادة السنوية - ${who} - ${monthLabel(r.reportMonth)}`, title: `كشف مرتبات ${who} — فارق الزيادة السنوية بأثر رجعي`, subtitle: `زيادة ${r.pct}% — ${span}`, name: 'فارق الزيادة', portrait: false,
+    kpis: [{ label: 'العدد', v: rows.length, type: 'int' }, { label: 'إجمالي الفارق المستحق', v: sum(rows, x => x.due), f: X => X.total('due') }],
+    tables: [{ id: 'main', columns: [N, { key: 'name', label: 'الاسم', width: 28 }, M('oldBase', 'الأساسي قبل الزيادة', { width: 16 }), M('newBase', 'الأساسي بعد الزيادة', { width: 16 }), M('monthly', 'الفارق الشهري', { width: 15, f: X => `${X.c('newBase')}-${X.c('oldBase')}` }), { key: 'months', label: 'عدد الشهور', type: 'int', width: 11 }, M('due', 'الفارق المستحق', { width: 17, strong: true, f: X => `ROUND(${X.c('monthly')}*${X.c('months')},2)` }), { key: 'sign', label: 'التوقيع', width: 20 }], rows }],
     words: `إجمالي الفارق المستحق: ${F.amountInWords(sum(rows, x => x.due))}`, notes: [`الفارق شامل شهر ${monthLabel(r.reportMonth)}، ومُضاف ضمن مرتب هذا الشهر. الأساسي الجديد يسري من ${monthLabel(r.effective)}.`], signatures: signs(D.settings)
   };
 }

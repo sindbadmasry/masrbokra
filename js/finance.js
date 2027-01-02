@@ -150,12 +150,14 @@ export function salaryFor(employee, month) {
 }
 
 /**
- * خطة زيادة المدرسين بنسبة من شهر.
+ * خطة زيادة بنسبة من شهر. who: teachers أو workers أو معرّف موظف واحد.
+ * من له زيادة تغطي الشهر (كنسبة خاصة به) يُستثنى من الزيادة الجماعية.
  * بأثر رجعي: فرق الشهور من from حتى reportMonth يُصرف مكافأة واحدة في كشف reportMonth،
  * والأساسي الجديد يسري من الشهر التالي له حتى لا يُصرف فرق شهر الكشف مرتين.
  */
-export function raisePlan({ employees = [], payrolls = [], pct, from, retro = false, reportMonth = '' }) {
-  const isMonth = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m || ''), fail = (error) => ({ error, rows: [], total: 0, approved: [] });
+export const canRaise = (e) => e.active !== false && (e.payType || 'monthly') === 'monthly' && +e.baseSalary > 0;
+export function raisePlan({ who = 'teachers', employees = [], payrolls = [], pct, from, retro = false, reportMonth = '' }) {
+  const isMonth = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m || ''), fail = (error) => ({ error, rows: [], skipped: [], total: 0, approved: [] });
   if (!(pct > 0 && pct <= 100)) return fail('اكتب نسبة الزيادة (من 0 إلى 100)');
   if (!isMonth(from)) return fail('اختر شهر بداية الزيادة');
   if (retro) {
@@ -164,17 +166,17 @@ export function raisePlan({ employees = [], payrolls = [], pct, from, retro = fa
     if (last) return fail(`كشف مرتبات ${monthLabel(last)} معتمد. اختر شهراً بعده لصرف الفارق، أو أعد فتح الكشف أولاً`);
   }
   const effective = retro ? addMonths(reportMonth, 1) : from;
-  const list = employees.filter(e => e.active !== false && staffGroup(e) === 'teachers' && (e.payType || 'monthly') === 'monthly' && +e.baseSalary > 0);
-  if (!list.length) return fail('لا يوجد مدرسون لهم راتب أساسي شهري. راجع الوظيفة والراتب في بيانات الموظفين');
-  const done = list.find(e => (e.raises || []).some(r => r.effective >= from));
-  if (done) return fail(`توجد زيادة مطبقة بالفعل على ${done.name} تغطي هذا الشهر. اختر شهراً بعدها أو ألغِ الزيادة السابقة`);
+  const all = employees.filter(e => canRaise(e) && (STAFF_GROUPS[who] ? staffGroup(e) === who : e._id === who));
+  if (!all.length) return fail('لا يوجد موظف له راتب أساسي شهري في هذا الاختيار. راجع الوظيفة والراتب في بيانات الموظفين');
+  const covered = (e) => (e.raises || []).some(r => r.effective >= from), list = all.filter(e => !covered(e)), skipped = all.filter(covered).map(e => e.name);
+  if (!list.length) return fail(`توجد زيادة مطبقة بالفعل على ${all.length === 1 ? all[0].name : 'كل المختارين'} تغطي هذا الشهر. اختر شهراً بعدها أو ألغِ الزيادة السابقة`);
   const rows = list.map(e => {
     const oldBase = round2(e.baseSalary), newBase = round2(oldBase * (1 + pct / 100)), monthly = round2(newBase - oldBase);
     const hired = (e.hireDate || '').slice(0, 7), start = hired > from ? hired : from;
     const months = retro ? Math.max(0, monthDiff(start, reportMonth) + 1) : 0;
     return { employeeId: e._id, name: e.name, jobTitle: e.jobTitle || '', oldBase, newBase, monthly, months, due: round2(monthly * months) };
   }).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
-  return { error: '', pct, from, retro, reportMonth: retro ? reportMonth : '', effective, rows, total: sum(rows, r => r.due), approved: payrolls.map(p => p.month).filter(m => m >= from).sort() };
+  return { error: '', pct, from, retro, reportMonth: retro ? reportMonth : '', effective, rows, skipped, total: sum(rows, r => r.due), approved: payrolls.map(p => p.month).filter(m => m >= from).sort() };
 }
 
 /** الزيادات المطبقة مجمعة من سجلات الموظفين، الأحدث أولاً */

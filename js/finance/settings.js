@@ -9,7 +9,7 @@ import { DEFAULT_ITEMS, ACCOUNT_TYPES, COST_REDUCING } from './defaults.js';
 
 const TABS = [
   ['general', 'بيانات عامة وتوقيعات', 'fa-building'], ['projects', 'المشاريع والممولون', 'fa-diagram-project'], ['items', 'بنود المصروفات والإيرادات', 'fa-tags'], ['parties', 'الجهات والمتبرعون', 'fa-address-book'],
-  ['accounts', 'الخزن والبنوك والعهد', 'fa-building-columns'], ['raise', 'الزيادة السنوية للمدرسين', 'fa-arrow-trend-up'], ['rates', 'الضرائب والتأمينات', 'fa-percent'], ['lists', 'القوائم والتصنيفات', 'fa-list-check'], ['rules', 'قواعد الحساب والتنبيهات', 'fa-sliders'],
+  ['accounts', 'الخزن والبنوك والعهد', 'fa-building-columns'], ['raise', 'الزيادة السنوية', 'fa-arrow-trend-up'], ['rates', 'الضرائب والتأمينات', 'fa-percent'], ['lists', 'القوائم والتصنيفات', 'fa-list-check'], ['rules', 'قواعد الحساب والتنبيهات', 'fa-sliders'],
   ['excel', 'شكل ملفات Excel', 'fa-file-excel'], ['cloud', 'Google Drive والإيميل', 'fa-cloud'], ['emails', 'إيميلات الجهات', 'fa-at'], ['import', 'استيراد من Excel', 'fa-file-import'], ['upgrade', 'الترقية والنسخ الاحتياطي', 'fa-database'], ['audit', 'سجل التعديلات', 'fa-clock-rotate-left']
 ];
 const ROLES = { funder: 'ممول', donor: 'متبرع', supplier: 'مورد', government: 'جهة حكومية', contact: 'جهة مراسلات' };
@@ -112,28 +112,30 @@ export function initSettings(core) {
     });
   }
 
-  /* ---------------- الزيادة السنوية للمدرسين ---------------- */
-  const raiseInput = () => ({ pct: L.parseNum(UI.rsPct), from: UI.rsFrom || core.thisMonth(), retro: !!UI.rsRetro, reportMonth: UI.rsMonth || core.thisMonth() });
+  /* ---------------- الزيادة السنوية ---------------- */
+  const raiseInput = () => ({ who: UI.rsWho || 'teachers', pct: L.parseNum(UI.rsPct), from: UI.rsFrom || core.thisMonth(), retro: !!UI.rsRetro, reportMonth: UI.rsMonth || core.thisMonth() });
   const raiseNow = () => F.raisePlan(Object.assign({ employees: S.employees, payrolls: S.payrolls }, raiseInput()));
   function raisePreview() {
     if (!UI.rsPct) return '<p class="muted-note">اكتب النسبة لتظهر معاينة المرتبات الجديدة قبل التطبيق.</p>';
     const p = raiseNow();
     if (p.error) return `<p class="fin-note warn">${esc(p.error)}</p>`;
-    return `${!p.retro && p.approved.length ? `<p class="fin-note warn">كشوف معتمدة بالمرتب القديم: ${esc(p.approved.map(F.monthLabel).join('، '))}. فارقها لن يُصرف إلا باختيار «أثر رجعي».</p>` : ''}
+    return `${p.skipped.length ? `<p class="fin-note">لهم زيادة مطبقة تغطي هذا الشهر فلن تُكرر: ${esc(p.skipped.join('، '))}.</p>` : ''}${!p.retro && p.approved.length ? `<p class="fin-note warn">كشوف معتمدة بالمرتب القديم: ${esc(p.approved.map(F.monthLabel).join('، '))}. فارقها لن يُصرف إلا باختيار «أثر رجعي».</p>` : ''}
       <p class="muted-note">${p.retro ? `الفارق من ${esc(F.monthLabel(p.from))} حتى ${esc(F.monthLabel(p.reportMonth))} يُضاف لمرتب ${esc(F.monthLabel(p.reportMonth))}: <b>${money(p.total)}</b>. الأساسي الجديد يسري من ${esc(F.monthLabel(p.effective))}.` : `الأساسي الجديد يسري من كشف ${esc(F.monthLabel(p.effective))}.`}</p>
-      ${core.table(['المدرس', 'قبل', 'بعد', 'الفارق الشهري', ...(p.retro ? ['الشهور', 'المستحق'] : [])], p.rows.map(r => `<tr><td class="t"><b>${esc(r.name)}</b></td><td>${money(r.oldBase)}</td><td><b>${money(r.newBase)}</b></td><td>${money(r.monthly)}</td>${p.retro ? `<td>${r.months}</td><td><b>${money(r.due)}</b></td>` : ''}</tr>`), '')}`;
+      ${core.table(['الاسم', 'قبل', 'بعد', 'الفارق الشهري', ...(p.retro ? ['الشهور', 'المستحق'] : [])], p.rows.map(r => `<tr><td class="t"><b>${esc(r.name)}</b></td><td>${money(r.oldBase)}</td><td><b>${money(r.newBase)}</b></td><td>${money(r.monthly)}</td>${p.retro ? `<td>${r.months}</td><td><b>${money(r.due)}</b></td>` : ''}</tr>`), '')}`;
   }
   const raiseCancelable = (r) => !S.payrolls.some(p => p.month >= (r.reportMonth || r.effective)) && r.rows.every(x => { const e = S.employees.find(y => y._id === x.employeeId); return !e.raises.some(y => y.effective > r.effective); });
   function raiseHTML() {
     const v = raiseInput(), list = F.raiseHistory(S.employees);
+    const people = S.employees.filter(F.canRaise).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar')).map(e => [e._id, `${e.name}${e.jobTitle ? ` — ${e.jobTitle}` : ''}`]);
     return `<div class="card" id="raise-form">
+        <div class="input-group"><label for="rs-who">تُطبق على</label><select id="rs-who" class="input-field" data-raise="rsWho">${options([['teachers', 'كل المدرسين'], ['workers', 'كل العمال'], ...people], v.who)}</select><small class="muted-note">لنسبة مختلفة لموظف معين: اختر اسمه وطبّقها أولاً، ثم طبّق نسبة الباقين ولن تتكرر عليه.</small></div>
         <div class="input-group"><label for="rs-pct">نسبة الزيادة %</label><input id="rs-pct" class="input-field" inputmode="decimal" autocomplete="off" data-raise="rsPct" value="${esc(UI.rsPct || '')}"></div>
         <div class="input-group"><label for="rs-from">بداية من شهر</label><input id="rs-from" type="month" class="input-field" data-raise="rsFrom" value="${esc(v.from)}"></div>
         <label class="inline-check"><input type="checkbox" id="rs-retro" data-raise="rsRetro" ${v.retro ? 'checked' : ''}> عمل كشف التطبيق بأثر رجعي</label>
         <div class="input-group ${v.retro ? '' : 'hidden'}" id="rs-month-box" style="margin-top:12px;"><label for="rs-month">شهر إنشاء الكشف (يدخل ضمن الفارق)</label><input id="rs-month" type="month" class="input-field" data-raise="rsMonth" value="${esc(v.reportMonth)}"></div>
         <div class="btn-row" style="margin-top:12px;">${btn('raise-apply', 'تطبيق الزيادة', 'fa-check', 'btn-success')}</div>
       </div><div id="raise-preview">${raisePreview()}</div>
-      <h4 class="office-group">الزيادات المطبقة</h4><div class="fin-list">${list.map(r => `<div class="fin-item"><div class="fin-item-main"><b>زيادة ${r.pct}% من ${esc(F.monthLabel(r.from))}</b><small>${r.rows.length} مدرس — الأساسي الجديد من ${esc(F.monthLabel(r.effective))}</small>${r.retro ? `<small>فارق بأثر رجعي ضمن مرتب ${esc(F.monthLabel(r.reportMonth))}: ${money(r.total)}</small>` : ''}</div><div class="fin-item-side"><div class="fin-item-actions">${r.retro ? btn('raise-print', 'طباعة كشف الفارق', 'fa-print', 'btn-outline', `data-id="${esc(r.id)}"`) + btn('raise-xl', 'Excel', 'fa-file-excel', 'btn-success', `data-id="${esc(r.id)}"`) : ''}${raiseCancelable(r) ? btn('raise-cancel', 'إلغاء الزيادة', 'fa-undo', 'btn-outline', `data-id="${esc(r.id)}"`) : ''}</div></div></div>`).join('') || ui.empty('لم تُطبق زيادة بعد')}</div>`;
+      <h4 class="office-group">الزيادات المطبقة</h4><div class="fin-list">${list.map(r => `<div class="fin-item"><div class="fin-item-main"><b>زيادة ${r.pct}% من ${esc(F.monthLabel(r.from))}</b><small>${r.rows.length === 1 ? esc(r.rows[0].name) : `${r.rows.length} موظف`} — الأساسي الجديد من ${esc(F.monthLabel(r.effective))}</small>${r.retro ? `<small>فارق بأثر رجعي ضمن مرتب ${esc(F.monthLabel(r.reportMonth))}: ${money(r.total)}</small>` : ''}</div><div class="fin-item-side"><div class="fin-item-actions">${r.retro ? btn('raise-print', 'طباعة كشف الفارق', 'fa-print', 'btn-outline', `data-id="${esc(r.id)}"`) + btn('raise-xl', 'Excel', 'fa-file-excel', 'btn-success', `data-id="${esc(r.id)}"`) : ''}${raiseCancelable(r) ? btn('raise-cancel', 'إلغاء الزيادة', 'fa-undo', 'btn-outline', `data-id="${esc(r.id)}"`) : ''}</div></div></div>`).join('') || ui.empty('لم تُطبق زيادة بعد')}</div>`;
   }
   // المعاينة وحدها تتحدث أثناء الكتابة حتى لا تضيع ضغطة زر التطبيق
   document.addEventListener('input', (e) => {
@@ -146,7 +148,7 @@ export function initSettings(core) {
   async function applyRaise() {
     const p = raiseNow();
     if (p.error) return ctx.toast(p.error, 'warning');
-    if (!confirm(`تطبيق زيادة ${p.pct}% على ${p.rows.length} مدرس؟\nالأساسي الجديد يسري من ${F.monthLabel(p.effective)}${p.retro ? `\nفارق بأثر رجعي ${core.moneyText(p.total)} يُضاف لمرتب ${F.monthLabel(p.reportMonth)}` : ''}`)) return;
+    if (!confirm(`تطبيق زيادة ${p.pct}% على ${p.rows.length === 1 ? p.rows[0].name : `${p.rows.length} موظف`}؟\nالأساسي الجديد يسري من ${F.monthLabel(p.effective)}${p.retro ? `\nفارق بأثر رجعي ${core.moneyText(p.total)} يُضاف لمرتب ${F.monthLabel(p.reportMonth)}` : ''}`)) return;
     const id = DB.newId('adjustments'), ops = p.rows.flatMap(r => {
       const e = S.employees.find(x => x._id === r.employeeId), adjId = r.due ? DB.newId('adjustments') : '';
       const raise = { id, pct: p.pct, from: p.from, effective: p.effective, reportMonth: p.reportMonth, oldBase: r.oldBase, newBase: r.newBase, monthly: r.monthly, months: r.months, due: r.due, adjId, date: today() };
@@ -157,7 +159,7 @@ export function initSettings(core) {
   }
   async function cancelRaise(r) {
     if (!r || !raiseCancelable(r)) return;
-    if (!confirm(`إلغاء زيادة ${r.pct}%؟ يعود الأساسي القديم لعدد ${r.rows.length} مدرس${r.retro ? ' ويُحذف الفارق من الكشف' : ''}.`)) return;
+    if (!confirm(`إلغاء زيادة ${r.pct}%؟ يعود الأساسي القديم لعدد ${r.rows.length} موظف${r.retro ? ' ويُحذف الفارق من الكشف' : ''}.`)) return;
     const ops = r.rows.flatMap(x => {
       const e = S.employees.find(y => y._id === x.employeeId), raises = e.raises.filter(y => y.id !== r.id);
       // أساسي عُدّل يدوياً بعد الزيادة يبقى كما هو

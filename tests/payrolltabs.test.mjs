@@ -70,3 +70,10 @@ test('لصق قائمة مدرسين: الأجر التأميني يُرفع ل�
   const line = F.computePayroll({ month: '2027-01', employees: [T({ baseSalary: 10500.5, insured: true, insuranceWage: 3200 })], settings: { rates: [{ from: '2027-01-01', employeeInsPct: 11, insMin: 3200 }] } }).lines[0];
   assert.equal(line.net, 10148.5);
 });
+
+test('زيادة بنسبة مختلفة لعامل معين ثم زيادة الباقين', () => {
+  const W = (o) => T(Object.assign({ jobTitle: 'عامل', baseSalary: 1000 }, o)), a = W({ _id: 'a', name: 'أ' }), b = W({ _id: 'b', name: 'ب' }), base = { payrolls: [], from: '2027-01' };
+  const one = F.raisePlan({ ...base, who: 'a', pct: 20, employees: [a, b, T()] }); assert.deepEqual(one.rows.map(r => [r.employeeId, r.newBase]), [['a', 1200]]);
+  const rest = F.raisePlan({ ...base, who: 'workers', pct: 10, employees: [apply(a, one), b, T()] });
+  assert.deepEqual(rest.rows.map(r => [r.employeeId, r.newBase]), [['b', 1100]]); assert.deepEqual(rest.skipped, ['أ']);
+});
